@@ -111,6 +111,10 @@ export class AgentSession {
         await withTimeout(agent.init(), START_MS, proc);
         const r = await withTimeout(agent.open({ cwd: this.cwd, resume: this.ref, model: this.model }), START_MS, proc);
         if (this.ref && !r.resumed) this.emit({ type: 'local', text: `${this.name} could not take up its earlier conversation: this is a new one in the same folder (the page still shows the earlier one).` });
+        // (a thread that did not resume, so a new one: the old one's rollout is Codex's still, and is not this session's any more —
+        // forgotten, so that it is not listed as a separate Terminal session. A session the page lost to its 300-session limit is the
+        // other way round, intended: Codex has it, and it is listed as a readable Terminal one.)
+        if (this.harness === 'codex' && this.ref && r.ref !== this.ref) this.mgr.agentStore?.forgetThread(this.account ?? null, this.ref);
         this.ref = r.ref; this.hasTranscript = true;
         this.models = agent.models;
         if (this.model && this.model !== agent.model && agent.models.some((m) => m.id === this.model)) await agent.setModel(this.model).catch(() => {});

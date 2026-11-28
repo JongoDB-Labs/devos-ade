@@ -298,3 +298,25 @@ test('adopt, delete, then a stale tab renames, resumes or deletes the same id: n
   assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 404, 'a second delete: no such session, not "Codex keeps it"');
   assert.ok(!(await listed()).some((x) => x.id === id));
 });
+
+const T10 = '01984a00-0000-7000-8000-00000000000a';
+test('resume that falls back to a new thread: the old thread is forgotten, so its rollout is not a second Terminal row', async () => {
+  const seen = tmp('bncxseen2') + '/seen';
+  Object.assign(process.env, { FAKE_THREAD: T2, FAKE_SEEN: seen });   // (Codex has no rollout for T10: its resume fails, a new thread starts)
+  state.claude = []; state.codex = [row(T10, '/workspace')];
+  state.loads[`:${T10}`] = { entries: ROLLOUT.slice(1, 2) };
+  const id = idOf(null, T10);
+  await listed();
+  const r = await req('POST', '/api/sessions', { resume: id });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const t0 = Date.now();
+  while (srv.mgr.get(id)?.state !== 'idle' && Date.now() - t0 < 5000) await new Promise((x) => setTimeout(x, 20));
+  assert.notEqual(store.get(id).ref, T10, 'the record follows the new thread');
+  assert.equal(store.isForgotten(null, T10), true);
+  assert.equal((await listed()).filter((x) => x.id === id).length, 1);
+  // deleted from the page: the old thread's rollout (Codex keeps it) does not come back as a Terminal row, nor does the new one
+  srv.mgr.get(id).close();
+  assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
+  assert.ok(!(await listed()).some((x) => x.id === id));
+  assert.ok(!(await listed()).some((x) => x.harness === 'codex' && x.title === 'in /workspace' && x.id === idOf(null, T10)));
+});
