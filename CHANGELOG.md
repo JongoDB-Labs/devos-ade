@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chat: ready as soon as it opens.** Each time Chat opened, it waited up to about 3.5 s for its list of models. The list of models on your subscriptions was checking again, there and then, which subscriptions are signed in (once a minute), and trying again any list it could not read, such as Copilot's while it is not signed in (every 30 s). It now answers at once with what it knows and checks again in the background. It also reads them shortly after it starts, so the first Chat after an update is ready at once too. On the test host, Chat is now ready as its message box appears (it took 1.3 to 4.2 s), so a call started right away is no longer ended by Chat's own setup. (JON-1490)
+
 ## [0.81.1] - 2026-11-28
 
 ### Changed
