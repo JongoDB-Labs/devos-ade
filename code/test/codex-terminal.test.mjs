@@ -276,3 +276,25 @@ test('the forgotten threads are bounded: the newest MAX_FORGOTTEN', () => {
   assert.equal(s.loadForgotten().length, MAX_FORGOTTEN);
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+const T9 = '01984a00-0000-7000-8000-000000000009';
+test('adopt, delete, then a stale tab renames, resumes or deletes the same id: nothing is made again', async () => {
+  state.claude = []; state.codex = [row(T9, '/workspace')];
+  state.loads[`:${T9}`] = { entries: ROLLOUT.slice(1, 2) };
+  const id = idOf(null, T9);
+  await listed();
+  assert.equal((await req('POST', `/api/sessions/${id}/title`, { title: 'Mine' })).status, 200);   // (adopted)
+  assert.equal(store.get(id).ref, T9);
+  assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
+  assert.equal(store.get(id), null);
+  // the sandbox still lists the rollout (Codex keeps it), and a tab still has the id
+  const spawned = spawns.length;
+  assert.equal((await req('POST', `/api/sessions/${id}/title`, { title: 'Again' })).status, 404);
+  assert.equal(store.get(id), null, 'a rename does not make the record again');
+  const r = await req('POST', '/api/sessions', { resume: id });
+  assert.notEqual(r.status, 200);
+  assert.equal(store.get(id), null, 'a resume does not make it again');
+  assert.equal(spawns.length, spawned);
+  assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 404, 'a second delete: no such session, not "Codex keeps it"');
+  assert.ok(!(await listed()).some((x) => x.id === id));
+});

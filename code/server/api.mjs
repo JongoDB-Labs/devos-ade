@@ -112,6 +112,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   // for each — made of the account and the thread id (derivedId), never one the sandbox names — -> {thread, account, cwd,
   // title, created}. Until the page takes one up (adoptTerminalCodex) it has no record of its own.
   const codexTerm = new Map();
+  const codexDeleted = new Set();   // ids of Codex sessions deleted here (a stale page's second delete is 404)
   async function listSessions(q) {
     const { result } = await call({ op: 'sessions.list' });
     let planned = [];
@@ -309,7 +310,10 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   async function terminalCodex(id) {
     if (!isUuid(id) || agentStore?.get(id) || sessions.get?.(id)) return null;
     if (!codexTerm.has(id) && !cwds.has(id)) { try { await listSessions(''); } catch { /* none */ } }
-    return codexTerm.get(id) ?? null;
+    const t = codexTerm.get(id) ?? null;
+    // (a thread the page's menu deleted is not offered again, whatever an earlier list put here)
+    if (t && agentStore?.isForgotten(t.account ?? null, t.thread)) { codexTerm.delete(id); return null; }
+    return t;
   }
   // its conversation as the page's events (bn-coded's codex.load: Codex's rollout, found by its thread id and account)
   async function codexHistory(id, t) {
@@ -321,6 +325,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
    *  id, its folder, its account, its conversation as the page's events), so that it is resumed through the same path
    *  as the page's own and the record owns it from then on. Refused (409) for a folder no longer added: read only. */
   async function adoptTerminalCodex(id) {
+    if (codexDeleted.has(id) && !agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted here: a stale page)
     const t = await terminalCodex(id);
     if (!t || !agentStore) return false;
     if (!cwdOk(t.cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
@@ -328,6 +333,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (agentStore.get(id)) return false;   // (taken up meanwhile)
     agentStore.put(id, { harness: 'codex', ...(t.account ? { account: t.account } : {}), ref: t.thread, cwd: t.cwd, title: t.title, model: null, ...(t.created ? { created: t.created } : {}) });
     for (const ev of h.events) agentStore.append(id, ev);
+    codexTerm.delete(id);   // (the page's record owns it now)
     return true;
   }
   async function messages(id, offset, limit, tail) {
@@ -371,10 +377,14 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (!isUuid(id)) throw new HttpError(400, 'bad session id');
     const t = typeof body?.title === 'string' ? body.title.trim() : '';
     if (!t || t.length > 200 || /[\x00-\x1f\x7f]/.test(t)) throw new HttpError(400, 'a title of 1 to 200 characters, one line');
+    if (codexDeleted.has(id) && !agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted here: a stale page)
     const s = sessions.get?.(id);
     if (s) s.title = t;
     // (a Codex session of the terminal's: the page takes it up first — the title is the page's own record's)
-    if (!agentStore?.get(id) && codexTerm.has(id)) await adoptTerminalCodex(id);
+    if (!agentStore?.get(id) && codexTerm.has(id)) {
+      await adoptTerminalCodex(id);
+      if (!agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted meanwhile)
+    }
     if (agentStore?.get(id)) { agentStore.put(id, { title: t }); return { ok: true }; }
     if (s && !s.hasTranscript) { s.pendingTitle = t; return { ok: true, pending: true }; }
     try {
@@ -1078,13 +1088,17 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     const s = sessions.get?.(id);
     if (s && (s.state === 'busy' || s.state === 'starting')) throw new HttpError(409, 'a turn is running in this session: stop it first');
     const a = agentStore?.get(id);
+    if (!a && codexDeleted.has(id)) throw new HttpError(404, 'no such session');
     if (!a && codexTerm.has(id)) throw new HttpError(409, 'Codex keeps this session (started in the terminal): remove it there — here it can be archived');
     const cwd = await cwdFor(id);
     if (!cwdOk(cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
     if (!a) await notRunning(id);
     if (s?.open) s.close();
     let none = false;
-    if (a) { if (a.harness === 'codex' && a.ref) agentStore.forgetThread(a.account ?? null, a.ref); agentStore.remove(id); }
+    if (a) {
+      if (a.harness === 'codex' && a.ref) { agentStore.forgetThread(a.account ?? null, a.ref); codexDeleted.add(id); }
+      codexTerm.delete(id); agentStore.remove(id);
+    }
     else {
       try {
         await call({ op: 'sessions.delete', id, ...cwdField(cwd), ...storeField(id) });
