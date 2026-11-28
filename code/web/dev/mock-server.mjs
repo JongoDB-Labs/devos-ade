@@ -763,6 +763,10 @@ const saved = new Map(); // id -> {id, title, firstPrompt, branch, modified, tra
 // projects: [{id, name, root, created}]; the sessions filed by hand (id -> project id); the project folders that are
 // repositories of their own (root -> {remote: url | null}); what the project endpoints were asked
 const keepDeclined = new Set();   // projects the owner said "Not for this project" to (keep.mjs)
+// /__mock/keep?kept=1: the Workspace kept on a connected built-in git server (the Git panel's kept part); &hold=MS answers its
+// switches (automatic pushes, automatic commits) that much later; &refuse=TEXT refuses them in those words (409); GET shows it.
+const keepKeptNew = () => ({ kept: false, auto: true, autoCommit: false, hold: 0, refuse: '' });
+let keepKept = keepKeptNew();
 let projectsMock = [];
 const filedMock = new Map();
 const archivedMock = new Set();   // sessions archived by hand (the item menus)
@@ -2447,6 +2451,20 @@ async function api(req, res, url) {
   if (km) {
     const kp = km[1] === 'ws' ? { id: 'ws', name: 'Workspace' } : projectsMock.find((x) => x.id === km[1]) ?? hostMock.find((x) => x.id === km[1] && !x.gone) ?? (HOSTILE_MODE && km[1] === 'p_0bad0baf' ? { id: km[1], name: 'hostile' } : null);
     if (!kp) return json(res, 404, { error: 'no such project (it was removed?)' });
+    if (keepKept.kept && km[1] === 'ws') {
+      const kv = () => ({ available: true, owner: 'devos', suggested: 'workspace', state: 'kept', repo: 'devos/workspace', remote: 'local', made: true,
+        auto: keepKept.auto, autoCommit: keepKept.autoCommit, pushedAt: Date.now() - 60_000, lastError: null, busy: false, unpushed: [], rejected: [] });
+      if (!km[2] && m === 'GET') return json(res, 200, kv());
+      if ((km[2] === 'auto' || km[2] === 'autocommit') && m === 'POST') {
+        const b = await jsonBody(req);
+        if (typeof b.on !== 'boolean') return json(res, 400, { error: 'on: true or false' });
+        await sleep(keepKept.hold);
+        if (keepKept.refuse) return json(res, 409, { error: keepKept.refuse });
+        keepKept[km[2] === 'auto' ? 'auto' : 'autoCommit'] = b.on;
+        projectLog.push(`keep ${km[2]} ${b.on ? 'on' : 'off'}`);
+        return json(res, 200, kv());
+      }
+    }
     const kview = () => ({ available: false, owner: null, suggested: String(kp.name).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^[^A-Za-z0-9]+|[-.]+$/g, '').slice(0, 100) || 'project', state: keepDeclined.has(km[1]) ? 'declined' : null });
     if (!km[2] && m === 'GET') return json(res, 200, kview());
     if (km[2] === 'decline' && m === 'POST') { keepDeclined.add(km[1]); return json(res, 200, kview()); }
@@ -3119,6 +3137,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/__mock/beacons' && req.method === 'GET') return json(res, 200, { beacons });
     if (url.pathname === '/__mock/drafts' && req.method === 'GET') return json(res, 200, { drafts: draftCount });
+    if (url.pathname === '/__mock/keep' && req.method === 'GET') return json(res, 200, keepKept);
     if (url.pathname === '/__mock/terminal-log' && req.method === 'GET') return json(res, 200, { typed: terminalLog });
     if (url.pathname === '/__mock/prompts' && req.method === 'GET') return json(res, 200, { prompts: promptLog });
     if (url.pathname === '/__mock/answers' && req.method === 'GET') return json(res, 200, { answers: answerLog });
@@ -3159,6 +3178,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/__mock/git-mirrors') {
         if (url.searchParams.get('none') === '1') mirrorsMock = [];
+        return json(res, 200, { ok: true });
+      }
+      if (url.pathname === '/__mock/keep') {
+        const q = url.searchParams;
+        if (q.has('kept')) keepKept.kept = q.get('kept') === '1';
+        if (q.has('hold')) keepKept.hold = Math.min(10_000, Math.max(0, Number(q.get('hold')) || 0));
+        if (q.has('refuse')) keepKept.refuse = String(q.get('refuse')).slice(0, 200);
         return json(res, 200, { ok: true });
       }
       if (url.pathname === '/__mock/git-hosts-hold') {
@@ -3336,7 +3362,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/__mock/reset') {
         importMock.clear(); importRequests.clear(); importLog.length = 0; importHelper = true; suggestionsMock = null;
         setupMock.index = null; setupMock.staged.clear(); setupMock.copied.clear(); setupMock.listMs = 0;
-        projectsMock = []; keepDeclined.clear();
+        projectsMock = []; keepDeclined.clear(); keepKept = keepKeptNew();
         for (const k of [...fsState.keys()]) if (k.startsWith('/')) fsState.delete(k);
         for (const h of hostMock) for (const [k, v] of [...saved]) if (v.cwd === h.root || v.cwd?.startsWith(`${h.root}/`)) saved.delete(k);
         hostMock = [];

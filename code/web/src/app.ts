@@ -2646,11 +2646,17 @@ export function keepNextCloneOnLocalGit(on: boolean): void {
 // --- keeping a project on the built-in git server (keep.ts; the Git panel's offer and its kept part) ---
 const setKeep = (fn: (k: AppState['keep']) => AppState['keep']): void => set((s) => ({ ...s, keep: fn(s.keep) }));
 const putKeep = (id: string, v: KeepView): void => setKeep((k) => ({ ...k, views: { ...k.views, [id]: v } }));
+/** Counts the switches flipped in the kept part: an answer to an ask made before one, or that comes while one is saved, is out of
+ *  date (it would put the switch back while its change is saved — JON-1475). */
+let keepEdits = 0;
 /** The project's standing with the built-in git server, asked again (the panel shows it; a failure to ask shows nothing). */
 export async function refreshKeep(id: string = get().project): Promise<KeepView | null> {
+  const edits = keepEdits;
   try {
     const v = await api.getProjectKeep(id);
-    putKeep(id, v);
+    const b = get().keep.busy;
+    const saving = b?.id === id && (b.what === 'auto' || b.what === 'autocommit');
+    if (edits === keepEdits && !saving) putKeep(id, v);
     return v;
   } catch {
     return null;
@@ -2690,10 +2696,30 @@ export async function pushKept(id: string): Promise<void> {
   if (v && !v.lastError && !v.rejected.length) toast('Pushed to your local git server.', 'ok');
   void refreshGit();
 }
+/** A switch of the kept part (JON-1475): it shows the new setting at once, while the change is saved (the part's controls wait
+ *  meanwhile), then the server's answer; a refused change goes back, and the part says why. A click it cannot take now (another
+ *  action of the part runs) shows the setting as it is again. */
+async function keepSwitch(id: string, field: 'auto' | 'autoCommit', on: boolean, save: () => Promise<KeepView>): Promise<KeepView | null> {
+  const was = get().keep.views[id];
+  if (!was) return null;
+  if (get().keep.busy) {
+    putKeep(id, { ...was });
+    return null;
+  }
+  keepEdits++;
+  putKeep(id, { ...was, [field]: on });
+  const v = await keepAct(id, field === 'auto' ? 'auto' : 'autocommit', save);
+  if (!v) {
+    const now = get().keep.views[id];
+    if (now) putKeep(id, { ...now, [field]: was[field] });
+  }
+  return v;
+}
 /** Automatic pushes on or off. */
-export const setKeepAuto = (id: string, on: boolean): Promise<KeepView | null> => keepAct(id, 'auto', () => api.keepAuto(id, on));
+export const setKeepAuto = (id: string, on: boolean): Promise<KeepView | null> => keepSwitch(id, 'auto', on, () => api.keepAuto(id, on));
 /** Commit my work at the end of each agent turn, on or off (off until asked for). */
-export const setKeepAutoCommit = (id: string, on: boolean): Promise<KeepView | null> => keepAct(id, 'autocommit', () => api.keepAutoCommit(id, on));
+export const setKeepAutoCommit = (id: string, on: boolean): Promise<KeepView | null> =>
+  keepSwitch(id, 'autoCommit', on, () => api.keepAutoCommit(id, on));
 /** Stop keeping it here: the remote and the record go; the repository stays on the server with what was pushed. */
 export async function stopKeeping(id: string): Promise<boolean> {
   if (get().keep.busy) return false;

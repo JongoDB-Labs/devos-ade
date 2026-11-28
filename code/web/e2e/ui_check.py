@@ -3965,6 +3965,52 @@ def git_mirrors(browser):
     post(NORMAL + "/__mock/reset")
 
 
+@check("git panel, a kept project (JON-1475): its switches show the new setting at once while it is saved (a slow answer) and keep it; the part waits meanwhile; a refused change goes back and says why")
+def keep_switches(browser):
+    post(NORMAL + "/__mock/reset")
+    post(NORMAL + "/__mock/keep?kept=1&hold=2500")
+    p = Page(browser, NORMAL, "keep-switches", **DESKTOP)
+    page = p.open()
+    page.keyboard.press("Control+Shift+G")
+    expect(page.get_by_test_id("keep-kept")).to_be_visible(timeout=10_000)
+    auto, commit, push = page.get_by_test_id("keep-auto"), page.get_by_test_id("keep-autocommit"), page.get_by_test_id("keep-push")
+    expect(auto).to_be_checked()
+    expect(commit).not_to_be_checked()
+    # automatic pushes off: the switch shows it at once (Playwright's uncheck fails when a click does not change it) and keeps it
+    # while the change is saved; the part's controls wait meanwhile
+    t0 = time.time()
+    auto.uncheck()
+    expect(auto).not_to_be_checked()
+    expect(auto).to_be_disabled()
+    expect(commit).to_be_disabled()
+    expect(push).to_be_disabled()
+    page.wait_for_timeout(1200)
+    expect(auto).not_to_be_checked()
+    expect(auto).to_be_enabled(timeout=10_000)
+    assert time.time() - t0 >= 2.0, f"saved in {time.time() - t0:.1f} s: the mock holds the answer 2.5 s"
+    expect(auto).not_to_be_checked()
+    assert mock_get(NORMAL, "/__mock/keep")["auto"] is False
+    # automatic commits on: the same
+    commit.check()
+    expect(commit).to_be_checked()
+    expect(commit).to_be_disabled()
+    expect(commit).to_be_enabled(timeout=10_000)
+    expect(commit).to_be_checked()
+    assert mock_get(NORMAL, "/__mock/keep")["autoCommit"] is True
+    p.shot("keep-switches.png")
+    # refused: the switch goes back, the part says why; nothing was changed
+    post(NORMAL + "/__mock/keep?hold=800&refuse=" + urllib.parse.quote("the local git server did not answer"))
+    auto.check()
+    expect(auto).to_be_checked()
+    expect(page.get_by_test_id("keep-error")).to_contain_text("the local git server did not answer", timeout=10_000)
+    expect(auto).not_to_be_checked()
+    expect(auto).to_be_enabled()
+    assert mock_get(NORMAL, "/__mock/keep")["auto"] is False
+    p.shot("keep-switch-refused.png")
+    p.assert_clean()
+    p.close()
+
+
 @check("git import: the dialog names ./stack git-host import gh (Copy); an imported gh login's row (account, scopes, every repository, gh goes on using it); the remote and the plan name it; Remove says where to revoke it; desktop and phone")
 def git_import(browser):
     post(NORMAL + "/__mock/reset")
