@@ -6,6 +6,8 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.81.1] - 2026-11-28
+
 ### Changed
 
 - **Release tests: LiteLLM's shared admin sign-in is checked to stay off.** Since v0.2.0, once setup has made LiteLLM's own admin account, LiteLLM refuses the shared `admin` name with its password. A release check now proves that on every release, for both of LiteLLM's sign-in routes, and that your own admin account still signs in. Nothing changes for you. (JON-817)
@@ -13,6 +15,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 ### Fixed
 
 - **Updates: a new install's first Update now no longer repeats three steps.** When setup turns the Terminal and the Code page on, it restarts LiteLLM and Open WebUI after the web search check, the web app sign-in and the Open WebUI syncs have run against them. Setup now runs those again in that case, so the first Update now skips them, and what they put in Open WebUI's memory, such as the budget banner, is there as soon as setup ends. (JON-1488)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.81.0] - 2026-11-28
 
