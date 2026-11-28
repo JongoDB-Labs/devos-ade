@@ -899,33 +899,39 @@ function zstHead(fd, size, n) {
   }
   return out.subarray(0, n);
 }
-// zstTail(fd) -> Promise<{buf (the last MAX_TRANSCRIPT bytes of what the file expands to), cut}>: streamed, only the end kept;
-// refused (rejected) when it expands past ZST_OUT_MAX or takes longer than ZST_MS, or is not zstd
-function zstTail(fd, outMax = ZST_OUT_MAX) {
-  return new Promise((resolve, reject) => {
-    const src = fs.createReadStream(null, { fd, autoClose: false, highWaterMark: 64 << 10 });
-    const dec = zlib.createZstdDecompress();
-    const chunks = []; let kept = 0, total = 0, over = false;
-    // (answered only when the file stream has closed: no read of it is still in flight when the caller closes fd — its number
-    // may be taken by another file or a connection by then)
-    const end = (err, v) => {
-      clearTimeout(t); dec.destroy(); if (over) return; over = true;
-      const done = () => { if (err) reject(err); else resolve(v); };
-      if (src.closed) return done();
-      src.once('close', done);
-      src.destroy();
-    };
-    const t = setTimeout(() => end(new Error(ZST_WHY.slow)), ZST_MS);
-    src.on('error', end); dec.on('error', end);
-    dec.on('data', (c) => {
-      total += c.length;
-      if (total > outMax) return end(new Error(ZST_WHY.big));
-      chunks.push(c); kept += c.length;
-      while (chunks.length > 1 && kept - chunks[0].length >= MAX_TRANSCRIPT) kept -= chunks.shift().length;
-    });
-    dec.on('end', () => { const all = Buffer.concat(chunks); end(null, { buf: all.subarray(Math.max(0, all.length - MAX_TRANSCRIPT)), cut: total > MAX_TRANSCRIPT }); });
-    src.pipe(dec);
+// zstTail(fd, outMax) -> Promise<{buf (the last MAX_TRANSCRIPT bytes of what the file expands to), cut}>: the file read here, 64 KiB
+// at a time with fs.readSync, and fed to the decompressor; only the end kept. fd has one owner (the caller, who closes it):
+// it is never handed to a stream, since a stream closes the descriptor it is given when it is destroyed. Refused (rejected)
+// when it expands past outMax or takes longer than ZST_MS, or is not zstd.
+async function zstTail(fd, outMax = ZST_OUT_MAX) {
+  const dec = zlib.createZstdDecompress();
+  const chunks = []; let kept = 0, total = 0, failed = null;
+  const finished = new Promise((r) => dec.once('close', r));
+  const fail = (e) => { failed ??= e; dec.destroy(); };
+  const timer = setTimeout(() => fail(new Error(ZST_WHY.slow)), ZST_MS);
+  const deadline = Date.now() + ZST_MS;
+  dec.on('error', fail);
+  dec.on('data', (c) => {
+    total += c.length;
+    if (total > outMax) return fail(new Error(ZST_WHY.big));
+    chunks.push(c); kept += c.length;
+    while (chunks.length > 1 && kept - chunks[0].length >= MAX_TRANSCRIPT) kept -= chunks.shift().length;
   });
+  try {
+    const buf = Buffer.alloc(64 << 10);
+    for (let at = 0; !failed && !dec.destroyed;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, at);
+      if (n <= 0) break;
+      at += n;
+      if (Date.now() > deadline) { fail(new Error(ZST_WHY.slow)); break; }
+      if (!dec.write(Buffer.from(buf.subarray(0, n)))) await Promise.race([once(dec, 'drain').catch(() => {}), finished]);
+    }
+    if (!failed && !dec.destroyed) dec.end();
+    await finished;
+  } catch (e) { fail(e); await finished; } finally { clearTimeout(timer); }
+  if (failed) throw failed;
+  const all = Buffer.concat(chunks);
+  return { buf: all.subarray(Math.max(0, all.length - MAX_TRANSCRIPT)), cut: total > MAX_TRANSCRIPT };
 }
 // a user's words in a rollout: a response_item message of the user, not what Codex adds to the conversation itself (the
 // environment, AGENTS.md's instructions: they start with a tag or a heading of their own)

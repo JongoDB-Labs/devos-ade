@@ -328,3 +328,22 @@ test('the op over the socket opens a compressed rollout, and answers a refused o
   assert.match((await call({ op: 'codex.load', id: junk })).error, /cannot be opened/);
   assert.deepEqual((await call({ op: 'codex.sessions' })).sessions.map((r) => r.id), [z.id]);
 });
+
+test('a compressed rollout is read through one descriptor with one owner: closed once, however many opens run at once', async () => {
+  wipe();
+  const a = zrollout({}), b = zrollout({});
+  const opened = [], closed = [];
+  const o = { openSync: fs.openSync, closeSync: fs.closeSync, close: fs.close };
+  fs.openSync = (f, ...r) => { const fd = o.openSync(f, ...r); if (String(f).endsWith('.jsonl.zst')) opened.push(fd); return fd; };
+  fs.closeSync = (fd, ...r) => { closed.push(fd); return o.closeSync(fd, ...r); };
+  fs.close = (fd, ...r) => { closed.push(fd); return o.close(fd, ...r); };
+  try {
+    const got = await Promise.all([coded.codexLoad(a.id, null, opts), coded.codexLoad(b.id, null, opts)]);
+    assert.deepEqual(got.map((g) => g.entries.length), [2, 2]);
+    // a refused one too (a bomb), and one read after them
+    await assert.rejects(async () => coded.codexLoad(a.id, null, { ...opts, outMax: 10 }), /cannot be opened/);
+    await coded.codexLoad(b.id, null, opts);
+  } finally { Object.assign(fs, o); }
+  assert.ok(opened.length >= 4);
+  for (const fd of new Set(opened)) assert.equal(closed.filter((c) => c === fd).length, opened.filter((c) => c === fd).length, `descriptor ${fd}: closed as often as opened`);
+});
