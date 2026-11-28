@@ -65,7 +65,8 @@
 //                   and whether a process other than this one's children runs a session now (the terminal, after Open
 //                   in the terminal: the page then does not resume it a second time)
 //   codex.sessions / codex.load
-//                   Codex's own rollouts (<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl, the first account's ~/.codex and
+//                   Codex's own rollouts (<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl, or .jsonl.zst once Codex compressed it
+//                   after a week: at most 16 MiB, expanded bounded and streamed), the first account's ~/.codex and
 //                   each ~/.subscriptions/codex/NAME that is a folder): listed for the Code page's history, and one read by
 //                   its thread id and account — never a path from a request, never through a link, and nothing else in
 //                   CODEX_HOME (its login is never opened)
@@ -839,8 +840,9 @@ export function sessionsSearch(q, store, { sessions = SEARCH_SESSIONS, bytes = S
 // --- "response_item" lines (payload.type message / reasoning / function_call / local_shell_call / custom_tool_call and
 // --- their *_output). CODEX_HOME is ~/.codex (the first account) or ~/.subscriptions/codex/NAME (terminal/bin/codex).
 // --- Only the sessions/ folder is read here — never auth.json or anything else of CODEX_HOME. A rollout that is cold
-// --- (a week) may be compressed to .jsonl.zst by Codex: those are not listed (the name does not match). ---
-const ROLLOUT = /^rollout-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.jsonl$/;
+// --- (a week) is compressed to .jsonl.zst by Codex: listed (head only) and opened, both bounded (ZST_MAX, ZST_OUT_MAX). ---
+const ROLLOUT = /^rollout-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.jsonl(\.zst)?$/;
+const ZST_MAX = 16 << 20, ZST_OUT_MAX = 512 << 20, ZST_MS = 20000;   // a compressed rollout: its size, what it may expand to when opened, the time it may take
 const isRealDir = (p) => { try { const st = fs.lstatSync(p); return st.isDirectory() && !st.isSymbolicLink(); } catch { return false; } };
 // codexHomes({home, root}) -> [{account, dir}]: the first account's ~/.codex, then each folder of ~/.subscriptions/codex that
 // is a real folder with an account's name (the names come from the folders that are there, never from a request)
@@ -855,7 +857,7 @@ function codexHomes({ home = os.homedir(), root = SUBS_ROOT } = {}) {
   }
   return out.slice(0, CODEX_ACCOUNTS + 1);
 }
-// codexRollouts(sessionsDir) -> [[path, thread id, stat]] newest day first: the date folders (year, month, day: real
+// codexRollouts(sessionsDir) -> [[path, thread id, stat, compressed?]] newest day first: the date folders (year, month, day: real
 // folders only) and files looked at are bounded (CODEX_DIRS, CODEX_FILES); none through a link
 function codexRollouts(sdir, { dirs: maxDirs = CODEX_DIRS, files: maxFiles = CODEX_FILES } = {}) {
   const out = [];
@@ -873,10 +875,55 @@ function codexRollouts(sdir, { dirs: maxDirs = CODEX_DIRS, files: maxFiles = COD
     for (const n of names) {
       const mm = n.match(ROLLOUT);
       if (!mm || out.length >= maxFiles) continue;
-      try { const st = fs.lstatSync(path.join(day, n)); if (st.isFile()) out.push([path.join(day, n), mm[2], st]); } catch { /* gone */ }
+      try { const st = fs.lstatSync(path.join(day, n)); if (st.isFile() && !(mm[3] && st.size > ZST_MAX)) out.push([path.join(day, n), mm[2], st, !!mm[3]]); } catch { /* gone */ }
     }
   }
   return out;
+}
+// zstHead(fd, size, n) -> the first n bytes (at most) of what a compressed rollout expands to, from a growing prefix of the
+// file (16 KiB, 64 KiB, … — each cut prefix expanded as far as it goes, finishFlush: ZSTD_e_flush, at most 4 MiB at a time, so a
+// small file that expands to a great deal is cut, never read whole). Throws when a bomb leaves nothing readable, or on a bad file.
+function zstHead(fd, size, n) {
+  let out = Buffer.alloc(0), ok = false;
+  for (let k = 16 << 10; ; k *= 4) {
+    const take = Math.min(k, size);
+    let got;
+    try { got = zlib.zstdDecompressSync(readSlice(fd, 0, take), { finishFlush: zlib.constants.ZSTD_e_flush, maxOutputLength: 4 << 20 }); } catch (e) {
+      if (ok && e && e.code === 'ERR_BUFFER_TOO_LARGE') break;     // (more than there is room for: what was read before is kept)
+      throw e;
+    }
+    out = got; ok = true;
+    if (out.length >= n || take >= size) break;
+  }
+  return out.subarray(0, n);
+}
+// zstTail(fd) -> Promise<{buf (the last MAX_TRANSCRIPT bytes of what the file expands to), cut}>: streamed, only the end kept;
+// refused (rejected) when it expands past ZST_OUT_MAX or takes longer than ZST_MS, or is not zstd
+function zstTail(fd, outMax = ZST_OUT_MAX) {
+  return new Promise((resolve, reject) => {
+    const src = fs.createReadStream(null, { fd, autoClose: false, highWaterMark: 64 << 10 });
+    const dec = zlib.createZstdDecompress();
+    const chunks = []; let kept = 0, total = 0, over = false;
+    // (answered only when the file stream has closed: no read of it is still in flight when the caller closes fd — its number
+    // may be taken by another file or a connection by then)
+    const end = (err, v) => {
+      clearTimeout(t); dec.destroy(); if (over) return; over = true;
+      const done = () => { if (err) reject(err); else resolve(v); };
+      if (src.closed) return done();
+      src.once('close', done);
+      src.destroy();
+    };
+    const t = setTimeout(() => end(new Error('too slow to expand')), ZST_MS);
+    src.on('error', end); dec.on('error', end);
+    dec.on('data', (c) => {
+      total += c.length;
+      if (total > outMax) return end(new Error('too large to open here'));
+      chunks.push(c); kept += c.length;
+      while (chunks.length > 1 && kept - chunks[0].length >= MAX_TRANSCRIPT) kept -= chunks.shift().length;
+    });
+    dec.on('end', () => { const all = Buffer.concat(chunks); end(null, { buf: all.subarray(Math.max(0, all.length - MAX_TRANSCRIPT)), cut: total > MAX_TRANSCRIPT }); });
+    src.pipe(dec);
+  });
 }
 // a user's words in a rollout: a response_item message of the user, not what Codex adds to the conversation itself (the
 // environment, AGENTS.md's instructions: they start with a tag or a heading of their own)
@@ -897,18 +944,20 @@ const inChatDir = (cwd) => [CHAT_DIR, '/home/claude/.bn-chat'].some((c) => cwd =
 export function codexSessions(opts = {}) {
   const stats = [];
   const rowsMax = opts.rows ?? MAX_SESSIONS;
-  for (const { account, dir } of codexHomes(opts)) for (const [file, id, st] of codexRollouts(path.join(dir, 'sessions'), opts)) stats.push([account, file, id, st]);
+  for (const { account, dir } of codexHomes(opts)) for (const [file, id, st, z] of codexRollouts(path.join(dir, 'sessions'), opts)) stats.push([account, file, id, st, z]);
   stats.sort((a, b) => b[3].mtimeMs - a[3].mtimeMs);
   const rows = [], seen = new Set();
-  for (const [account, file, id, st] of stats) {
+  for (const [account, file, id, st, z] of stats) {
     if (rows.length >= rowsMax) break;
     if (seen.has(`${account}:${id}`)) continue;
     let fd;
     try {
       fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       const size = fs.fstatSync(fd).size, span = 64 << 10;
-      const head = lines(readSlice(fd, 0, Math.min(size, span)));
-      const tail = size > span ? lines(readSlice(fd, Math.max(span, size - span), Math.min(span, size - span))) : [];
+      // (a compressed rollout: only its head — the first 64 KiB of what it expands to; its tail would need all of it
+      // expanded, so its last prompt is the last one of the head: a long compressed session may show an earlier one)
+      const head = lines(z ? zstHead(fd, size, span) : readSlice(fd, 0, Math.min(size, span)));
+      const tail = !z && size > span ? lines(readSlice(fd, Math.max(span, size - span), Math.min(span, size - span))) : [];
       const meta = head.find((e) => e.type === 'session_meta');
       const m = meta && meta.payload && typeof meta.payload === 'object' ? meta.payload : null;
       if (!m || m.id !== id || typeof m.cwd !== 'string' || !storeCwdOk(m.cwd)) continue;   // (no session_meta, or not this file's thread: not listed)
@@ -938,18 +987,28 @@ export function codexLoad(id, account, opts = {}) {
   if (!found) return { entries: null };
   let fd;
   try { fd = fs.openSync(found[0], fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return { entries: null }; }
-  try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile()) return { entries: null };
-    const n = Math.min(st.size, MAX_TRANSCRIPT);
-    const all = lines(readSlice(fd, st.size - n, n));
-    const first = n === st.size ? all.find((e) => e.type === 'session_meta') : null;
+  // the response_item lines of what was read, the last 3 MiB of them (whole lines, so that the answer stays in one frame)
+  const shape = (all, whole, cut) => {
+    const first = whole ? all.find((e) => e.type === 'session_meta') : null;
     const entries = all.filter((e) => e.type === 'response_item' && e.payload && typeof e.payload === 'object' && !Array.isArray(e.payload))
       .map((e) => ({ type: 'response_item', timestamp: typeof e.timestamp === 'string' ? e.timestamp.slice(0, 40) : null, payload: e.payload }));
-    // (kept whole lines of the last part, so that the answer stays in one frame)
     let room = MAX_TRANSCRIPT, from = entries.length;
     while (from > 0 && (room -= JSON.stringify(entries[from - 1]).length) >= 0) from--;
-    return { entries: entries.slice(from), truncated: st.size > n || from > 0, ...(first && typeof first.payload?.cwd === 'string' ? { cwd: first.payload.cwd } : {}) };
+    return { entries: entries.slice(from), truncated: cut || from > 0, ...(first && typeof first.payload?.cwd === 'string' ? { cwd: first.payload.cwd } : {}) };
+  };
+  let st;
+  try {
+    st = fs.fstatSync(fd);
+    if (!st.isFile() || (found[3] && st.size > ZST_MAX)) { fs.closeSync(fd); return { entries: null }; }
+  } catch (e) { fs.closeSync(fd); throw e; }
+  if (found[3]) {
+    // (compressed: streamed, the end kept — a Promise; a bad or too large one is refused with a reason)
+    return zstTail(fd, opts.outMax).then(({ buf, cut }) => shape(lines(buf), !cut, cut), (e) => { throw new Error(`this rollout cannot be opened: ${printable(e.message, 100)}`); })
+      .finally(() => { try { fs.closeSync(fd); } catch { /* closed */ } });
+  }
+  try {
+    const n = Math.min(st.size, MAX_TRANSCRIPT);
+    return shape(lines(readSlice(fd, st.size - n, n)), n === st.size, st.size > n);
   } finally { fs.closeSync(fd); }
 }
 
@@ -6364,7 +6423,7 @@ export function serve(sock) {
         case 'sessions.search': return finish(T.RESULT, sessionsSearch(req.q, storeArg(req.store)));
         case 'sessions.load': return finish(T.RESULT, sessionsLoad(req.id, req.cwd, storeArg(req.store)));
         case 'codex.sessions': return finish(T.RESULT, { sessions: codexSessions() });
-        case 'codex.load': return finish(T.RESULT, codexLoad(req.id, req.account ?? null));
+        case 'codex.load': Promise.resolve(codexLoad(req.id, req.account ?? null)).then((r) => finish(T.RESULT, r), (e) => fail(e.message)); return undefined;
         case 'sessions.title': return finish(T.RESULT, sessionsTitle(req.id, req.title, req.cwd, storeArg(req.store)));
         case 'sessions.delete': return finish(T.RESULT, sessionsDelete(req.id, req.cwd, storeArg(req.store)));
         // (a copy into the store — its data follows as STDIN frames; and one read whole, for a fork into another folder)

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { tmp, talk, open, result, TERMINAL_DIR } from './helpers.mjs';
 
 const ROOT = tmp('bncodex');
@@ -125,7 +126,7 @@ test('no link is followed: a rollout, a day folder, sessions/, an account folder
   fs.rmSync(other, { recursive: true, force: true });
 });
 
-test('what is not a rollout is not listed: other names, a compressed file, a folder, a file of a year or day folder\'s level', () => {
+test('what is not a rollout is not listed: other names, a .zst that is not zstd, a folder, a file of a year or day folder\'s level', () => {
   wipe();
   const ok = rollout();
   const dir = path.join(home(null), 'sessions/2026/11/28');
@@ -235,4 +236,95 @@ test('the ops: codex.sessions and codex.load over the socket, as the code contai
   assert.equal((await call({ op: 'codex.load', id: w.id, account: 'work' })).entries.length, 2);
   assert.match((await call({ op: 'codex.load', id: a.id, account: '../..' })).error, /no such account/);
   assert.match((await call({ op: 'codex.load', id: a.file })).error, /bad session id/);
+});
+
+// --- compressed rollouts (.jsonl.zst: what Codex makes of a rollout after a week) ---
+// zrollout(...) -> a rollout written compressed, made here (never a checked-in binary)
+function zrollout(o = {}) {
+  const id = o.id ?? uuid7(), day = o.day ?? '2026/11/04';
+  const { file } = rollout({ ...o, id, day });
+  const zf = `${file}.zst`;
+  fs.writeFileSync(zf, zlib.zstdCompressSync(fs.readFileSync(file)));
+  fs.unlinkSync(file);
+  const t = new Date(Date.now() - (o.ageS ?? ++ago) * 1000);
+  fs.utimesSync(zf, t, t);
+  return { id, file: zf };
+}
+
+test('a compressed rollout is listed and placed like a plain one (head only: its last prompt is the last of the head); opened like one', () => {
+  wipe();
+  const id = uuid7(), out = uuid7(), ch = uuid7();
+  zrollout({ id, account: 'work', lines: [meta(id, path.join(WS, 'app')), said('<environment_context>x</environment_context>'), said('First prompt'), answered('ok'), said('Second prompt')] });
+  zrollout({ id: out, cwd: '/elsewhere/project' });
+  zrollout({ id: ch, cwd: path.join(HOME, '.bn-chat', 'a'.repeat(32)) });
+  const plain = rollout({ ageS: 5000 });
+  const rows = list();
+  assert.deepEqual(rows.map((r) => r.id).sort(), [id, out, plain.id].sort(), 'Chat\'s not listed');
+  const r = rows.find((x) => x.id === id);
+  assert.deepEqual([r.account, r.cwd, r.originator, r.firstPrompt, r.lastPrompt, r.createdAt, r.outside], ['work', path.join(WS, 'app'), 'codex_cli_rs', 'First prompt', 'Second prompt', '2026-11-28T10:00:00.000Z', undefined]);
+  assert.equal(rows.find((x) => x.id === out).outside, true);
+  const o = coded.codexLoad(id, 'work', opts);
+  return Promise.resolve(o).then((got) => {
+    assert.deepEqual(got.entries.map((e) => [e.payload.role, e.payload.content[0].text]).slice(-2), [['assistant', 'ok'], ['user', 'Second prompt']]);
+    assert.deepEqual([got.truncated, got.cwd], [false, path.join(WS, 'app')]);
+  });
+});
+
+test('a compressed rollout: the head of a long one is enough to list it; opened, only the last 3 MiB of whole lines are kept', async () => {
+  wipe();
+  const id = uuid7();
+  const lines = [meta(id, path.join(WS, 'app')), said('the very first')];
+  for (let i = 0; i < 120; i++) lines.push(answered(`answer ${i} ${crypto.randomBytes(30000).toString('base64')}`));   // (about 5 MiB, hard to compress)
+  zrollout({ id, lines });
+  assert.equal(list()[0].firstPrompt, 'the very first');
+  const r = await coded.codexLoad(id, null, opts);
+  assert.equal(r.truncated, true);
+  assert.ok(JSON.stringify(r.entries).length <= 3 << 20);
+  assert.ok(r.entries.at(-1).payload.content[0].text.startsWith('answer 119 '));
+  assert.ok(!r.entries.some((e) => e.payload.content?.[0]?.text === 'the very first'));
+  assert.equal(r.cwd, undefined);
+});
+
+test('a compressed rollout that is a bomb, not zstd, cut or oversized is left out of the list and refused when opened; a link is not followed', async () => {
+  wipe();
+  const good = zrollout({});
+  // a bomb: a few bytes that expand to far more than is read (listing: cut, nothing readable first: left out; opened: refused past the bound)
+  const bomb = uuid7();
+  const dir = path.dirname(good.file);
+  const bombFile = path.join(dir, `rollout-2026-11-04T10-00-00-${bomb}.jsonl.zst`);
+  fs.writeFileSync(bombFile, zlib.zstdCompressSync(Buffer.alloc(40 << 20, 0x20)));
+  assert.ok(fs.statSync(bombFile).size < 4096);
+  // not zstd, and zstd cut off inside its first block
+  const junk = uuid7(), cut = uuid7();
+  fs.writeFileSync(path.join(dir, `rollout-2026-11-04T10-00-00-${junk}.jsonl.zst`), `${JSON.stringify(meta(junk, path.join(WS, 'app')))}\n`);
+  const full = zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(meta(cut, path.join(WS, 'app')))}\n${'x'.repeat(300000)}`));
+  fs.writeFileSync(path.join(dir, `rollout-2026-11-04T10-00-00-${cut}.jsonl.zst`), full.subarray(0, 12));
+  // oversized: over 16 MiB (a sparse file)
+  const big = uuid7();
+  const bigFile = path.join(dir, `rollout-2026-11-04T10-00-00-${big}.jsonl.zst`);
+  fs.writeFileSync(bigFile, zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(meta(big, path.join(WS, 'app')))}\n`)));
+  fs.truncateSync(bigFile, (16 << 20) + 1);
+  // a link to a good one elsewhere
+  const link = uuid7(), other = path.join(ROOT, 'zother');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'x.zst'), zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(meta(link, path.join(WS, 'app')))}\n`)));
+  fs.symlinkSync(path.join(other, 'x.zst'), path.join(dir, `rollout-2026-11-04T10-00-00-${link}.jsonl.zst`));
+  assert.deepEqual(list().map((r) => r.id), [good.id]);
+  // opened: the bomb is refused (the bound lowered for the test: the real one is 512 MiB), junk and a cut file are errors, big and the link are none
+  await assert.rejects(async () => coded.codexLoad(bomb, null, { ...opts, outMax: 1 << 20 }), /cannot be opened: too large/);
+  await assert.rejects(async () => coded.codexLoad(junk, null, opts), /cannot be opened/);
+  assert.deepEqual(await coded.codexLoad(big, null, opts), { entries: null });
+  assert.deepEqual(await coded.codexLoad(link, null, opts), { entries: null });
+  fs.rmSync(other, { recursive: true, force: true });
+});
+
+test('the op over the socket opens a compressed rollout, and answers a refused one with an error (never hangs)', async () => {
+  wipe();
+  const z = zrollout({});
+  const junk = uuid7();
+  fs.writeFileSync(path.join(path.dirname(z.file), `rollout-2026-11-04T10-00-00-${junk}.jsonl.zst`), 'not zstd');
+  const call = async (req) => result(await talk(SOCK, [open(req)]));
+  assert.equal((await call({ op: 'codex.load', id: z.id })).entries.length, 2);
+  assert.match((await call({ op: 'codex.load', id: junk })).error, /cannot be opened/);
+  assert.deepEqual((await call({ op: 'codex.sessions' })).sessions.map((r) => r.id), [z.id]);
 });
