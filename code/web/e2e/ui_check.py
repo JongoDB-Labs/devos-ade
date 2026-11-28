@@ -6834,6 +6834,55 @@ def short_titles(browser):
     p.close()
 
 
+def codex_terminal_flow(browser, name, phone):
+    """A Codex session started in the terminal (the mock's /__mock/codex-terminal): listed under its project with the Codex
+    tag, and opening it shows the conversation — what was asked, the command and its result, the patch, the answer."""
+    post(NORMAL + "/__mock/reset")
+    post(NORMAL + "/__mock/codex-terminal")
+    web = project_ids()["website"]
+    if phone:
+        p = Page(browser, NORMAL, name, viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme="light")
+    else:
+        p = Page(browser, NORMAL, name, **DESKTOP)
+    page = p.open()
+    if phone:
+        page.get_by_test_id("phone-sessions").tap()
+        root = page.get_by_test_id("sheet-sessions")
+    else:
+        page.get_by_test_id("side-sessions").click()
+        root = page.get_by_test_id("side-sessions")
+    box = proj(page, web)
+    expect(box).to_have_count(1, timeout=10_000)
+    unfold(page, web)
+    row = box.get_by_test_id("session-row").filter(has_text="Add a changelog script")
+    expect(row).to_have_count(1, timeout=10_000)
+    expect(row.get_by_test_id("session-harness")).to_have_text("Codex")
+    # (it is under its project only: not the Workspace's)
+    expect(proj(page, "ws").get_by_test_id("session-row").filter(has_text="Add a changelog script")).to_have_count(0)
+    p.shot(f"{name}-listed.png")
+    row.locator(".sess-main").click() if not phone else row.locator(".sess-main").tap()
+    expect(page.get_by_test_id("msg-user").first).to_contain_text("Add a changelog script", timeout=10_000)
+    expect(page.locator(".tool[data-tool='Bash']")).to_contain_text("git tag --list")
+    expect(page.locator(".tool[data-tool='Write']")).to_contain_text("changelog.sh")
+    expect(page.get_by_test_id("msg-assistant").last).to_contain_text("lists the commits since the last tag")
+    page.wait_for_timeout(400)
+    p.shot(f"{name}-opened.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
+    assert not any(r.endswith("/api/sessions") and False for r in p.requests)
+    p.assert_clean()
+    p.close()
+
+
+@check("a Codex session started in the terminal: in the history under its project with the Codex tag; opening it shows the conversation (desktop)")
+def codex_terminal_desktop(browser):
+    codex_terminal_flow(browser, "codex-terminal", False)
+
+
+@check("a Codex session started in the terminal: in the history under its project with the Codex tag; opening it shows the conversation (phone)")
+def codex_terminal_phone(browser):
+    codex_terminal_flow(browser, "codex-terminal-phone", True)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     procs = start_mocks()

@@ -51,6 +51,9 @@
 // computer (./stack project): one read-write, one read-only (its path hidden), one the sandbox does not see yet, one
 // listed read-only that the sandbox still has read-write (pending), and one no longer added — still mounted until the
 // sandbox restarts — with a session of it (read only).
+// /__mock/codex-terminal makes the sandbox hold a Codex session started in the terminal (the "website" project is seeded
+// with it): the history lists it under the project with the Codex tag, and opening it shows its conversation (a command
+// and its result, a patch, an answer) without starting anything; the answer says its id. /__mock/reset forgets it.
 // /__mock/spend?session=&add= books more spend for a session (its budget's warnings); /__mock/age?session=&ms= makes a
 // session's last activity that long ago (the cold-cache line); /__mock/terminal-exit?session= is Claude Code exiting in
 // the terminal after "Open in the terminal" (until then a resume here is refused); GET /__mock/terminal-log lists what
@@ -759,6 +762,7 @@ function mcpServers(s) {
 // ------------------------------------------------------------------ sessions
 
 const sessions = new Map(); // id -> Session (open)
+let codexTerminalId = null;   // the Codex session of the terminal /__mock/codex-terminal made (reset with the rest)
 const saved = new Map(); // id -> {id, title, firstPrompt, branch, modified, transcript, cwd}
 // projects: [{id, name, root, created}]; the sessions filed by hand (id -> project id); the project folders that are
 // repositories of their own (root -> {remote: url | null}); what the project endpoints were asked
@@ -1849,7 +1853,7 @@ const mockShortTitle = (text) => String(text).replace(/^\s*(please[, ]+)?(could|
 const talkOf = (x) => (x.transcript ?? []).filter((e) => (e.type === 'user' || e.type === 'text') && typeof e.text === 'string').map((e) => e.text).join('\n').toLowerCase();
 function sessionInfo(x) {
   const cwd = x.cwd ?? WS;
-  return { id: x.id, title: x.customTitle || x.shortTitle || x.title, first_prompt: x.firstPrompt, branch: x.branch, modified: x.modified, cwd, project: placeOf(x.id, cwd), ...(x.imported ? { imported: x.imported } : {}), ...(archivedMock.has(x.id) ? { archived: true } : {}) };
+  return { id: x.id, title: x.customTitle || x.shortTitle || x.title, first_prompt: x.firstPrompt, branch: x.branch, modified: x.modified, cwd, project: placeOf(x.id, cwd), ...(x.harness ? { harness: x.harness } : {}), ...(x.imported ? { imported: x.imported } : {}), ...(archivedMock.has(x.id) ? { archived: true } : {}) };
 }
 
 // --- the Import sheet ---
@@ -3354,6 +3358,23 @@ const server = http.createServer(async (req, res) => {
         if (st && url.searchParams.get('settings') === 'unverifiable') st.unverifiable = true;
         return json(res, 200, { ok: true, project: pr ? projectView(pr) : null });
       }
+      if (url.pathname === '/__mock/codex-terminal') {
+        const pr = seedProject();
+        if (codexTerminalId && saved.has(codexTerminalId)) return json(res, 200, { ok: true, id: codexTerminalId });
+        const id = crypto.randomUUID();
+        const call = 'call_' + crypto.randomBytes(3).toString('hex');
+        saved.set(id, { id, title: 'Add a changelog script', firstPrompt: 'Add a changelog script', branch: '', modified: Date.now() - 600e3, cwd: `${WS}/${pr.root}`, harness: 'codex',
+          transcript: [{ type: 'user', text: 'Add a changelog script', uuid: crypto.randomUUID(), images: 0 },
+            { type: 'thinking', text: 'Look at how releases are tagged, then script it.', parent: null },
+            { type: 'tool_use', id: call, name: 'Bash', input: { command: 'git tag --list "v*" | tail -3', description: `in ${WS}/${pr.root}` }, parent: null },
+            { type: 'tool_result', id: call, text: 'v0.2.0\nv0.2.1\nv0.3.0\n', is_error: false, parent: null },
+            { type: 'tool_use', id: `${call}b`, name: 'Write', input: { file_path: `${WS}/${pr.root}/scripts/changelog.sh`, content: '' }, parent: null },
+            { type: 'tool_result', id: `${call}b`, text: '', is_error: false, parent: null,
+              edit: { path: `${pr.root}/scripts/changelog.sh`, original: null, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 2, lines: ['+#!/bin/sh', '+git log --oneline "$(git describe --tags --abbrev=0)"..HEAD'] }], complete: true, created: true } },
+            { type: 'text', text: 'Added `scripts/changelog.sh`: it lists the commits since the last tag.', model: '', parent: null }] });
+        codexTerminalId = id;
+        return json(res, 200, { ok: true, id });
+      }
       if (url.pathname === '/__mock/imports') {
         if (url.searchParams.has('helper')) importHelper = url.searchParams.get('helper') === '1';
         if (url.searchParams.has('setup-list-ms')) setupMock.listMs = Math.min(10_000, Math.max(0, Number(url.searchParams.get('setup-list-ms')) || 0));
@@ -3406,6 +3427,7 @@ const server = http.createServer(async (req, res) => {
         sessions.clear();
         spendRows.clear();
         saved.clear();
+        codexTerminalId = null;
         seedSaved();
         return json(res, 200, { ok: true });
       }
