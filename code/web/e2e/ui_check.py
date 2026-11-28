@@ -3976,25 +3976,30 @@ def keep_switches(browser):
     auto, commit, push = page.get_by_test_id("keep-auto"), page.get_by_test_id("keep-autocommit"), page.get_by_test_id("keep-push")
     expect(auto).to_be_checked()
     expect(commit).not_to_be_checked()
-    # automatic pushes off: the switch shows it at once (Playwright's uncheck fails when a click does not change it) and keeps it
-    # while the change is saved; the part's controls wait meanwhile
-    t0 = time.time()
-    auto.uncheck()
-    expect(auto).not_to_be_checked()
-    expect(auto).to_be_disabled()
+
+    def while_saved(sw):
+        """What the switch showed while its change was saved: sampled (never retried) every 100 ms from the moment the part
+        waits until it takes clicks again — an expect() would wait out the answer and miss a switch that went back meanwhile."""
+        expect(sw).to_be_disabled()
+        seen, t0 = [], time.time()
+        while sw.is_disabled() and time.time() - t0 < 15:
+            seen.append(sw.is_checked())
+            page.wait_for_timeout(100)
+        return seen, time.time() - t0
+
+    # automatic pushes off: the switch shows it at once and keeps it while the change is saved; the part's controls wait
+    auto.click()
     expect(commit).to_be_disabled()
     expect(push).to_be_disabled()
-    page.wait_for_timeout(1200)
-    expect(auto).not_to_be_checked()
-    expect(auto).to_be_enabled(timeout=10_000)
-    assert time.time() - t0 >= 2.0, f"saved in {time.time() - t0:.1f} s: the mock holds the answer 2.5 s"
+    seen, took = while_saved(auto)
+    assert took >= 1.5 and len(seen) >= 10, f"saved in {took:.1f} s ({len(seen)} looks): the mock holds the answer 2.5 s"
+    assert not any(seen), f"the switch showed automatic pushes on again in {seen.count(True)} of {len(seen)} looks while saving"
     expect(auto).not_to_be_checked()
     assert mock_get(NORMAL, "/__mock/keep")["auto"] is False
     # automatic commits on: the same
-    commit.check()
-    expect(commit).to_be_checked()
-    expect(commit).to_be_disabled()
-    expect(commit).to_be_enabled(timeout=10_000)
+    commit.click()
+    seen, took = while_saved(commit)
+    assert len(seen) >= 10 and all(seen), f"automatic commits showed off in {seen.count(False)} of {len(seen)} looks while saving"
     expect(commit).to_be_checked()
     assert mock_get(NORMAL, "/__mock/keep")["autoCommit"] is True
     p.shot("keep-switches.png")
