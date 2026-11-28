@@ -843,6 +843,8 @@ export function sessionsSearch(q, store, { sessions = SEARCH_SESSIONS, bytes = S
 // --- (a week) is compressed to .jsonl.zst by Codex: listed (head only) and opened, both bounded (ZST_MAX, ZST_OUT_MAX). ---
 const ROLLOUT = /^rollout-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.jsonl(\.zst)?$/;
 const ZST_MAX = 16 << 20, ZST_OUT_MAX = 512 << 20, ZST_MS = 20000;   // a compressed rollout: its size, what it may expand to when opened, the time it may take
+// (the reasons a compressed rollout is refused: only ever inside "this rollout cannot be opened: …", which carries them apart)
+const ZST_WHY = { big: 'it expands to too much', slow: 'it takes too long to expand' };
 const isRealDir = (p) => { try { const st = fs.lstatSync(p); return st.isDirectory() && !st.isSymbolicLink(); } catch { return false; } };
 // codexHomes({home, root}) -> [{account, dir}]: the first account's ~/.codex, then each folder of ~/.subscriptions/codex that
 // is a real folder with an account's name (the names come from the folders that are there, never from a request)
@@ -913,11 +915,11 @@ function zstTail(fd, outMax = ZST_OUT_MAX) {
       src.once('close', done);
       src.destroy();
     };
-    const t = setTimeout(() => end(new Error('too slow to expand')), ZST_MS);
+    const t = setTimeout(() => end(new Error(ZST_WHY.slow)), ZST_MS);
     src.on('error', end); dec.on('error', end);
     dec.on('data', (c) => {
       total += c.length;
-      if (total > outMax) return end(new Error('too large to open here'));
+      if (total > outMax) return end(new Error(ZST_WHY.big));
       chunks.push(c); kept += c.length;
       while (chunks.length > 1 && kept - chunks[0].length >= MAX_TRANSCRIPT) kept -= chunks.shift().length;
     });

@@ -311,7 +311,7 @@ test('a compressed rollout that is a bomb, not zstd, cut or oversized is left ou
   fs.symlinkSync(path.join(other, 'x.zst'), path.join(dir, `rollout-2026-11-04T10-00-00-${link}.jsonl.zst`));
   assert.deepEqual(list().map((r) => r.id), [good.id]);
   // opened: the bomb is refused (the bound lowered for the test: the real one is 512 MiB), junk and a cut file are errors, big and the link are none
-  await assert.rejects(async () => coded.codexLoad(bomb, null, { ...opts, outMax: 1 << 20 }), /cannot be opened: too large/);
+  await assert.rejects(async () => coded.codexLoad(bomb, null, { ...opts, outMax: 1 << 20 }), /cannot be opened: it expands to too much/);
   await assert.rejects(async () => coded.codexLoad(junk, null, opts), /cannot be opened/);
   assert.deepEqual(await coded.codexLoad(big, null, opts), { entries: null });
   assert.deepEqual(await coded.codexLoad(link, null, opts), { entries: null });
