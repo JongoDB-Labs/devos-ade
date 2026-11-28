@@ -2646,17 +2646,18 @@ export function keepNextCloneOnLocalGit(on: boolean): void {
 // --- keeping a project on the built-in git server (keep.ts; the Git panel's offer and its kept part) ---
 const setKeep = (fn: (k: AppState['keep']) => AppState['keep']): void => set((s) => ({ ...s, keep: fn(s.keep) }));
 const putKeep = (id: string, v: KeepView): void => setKeep((k) => ({ ...k, views: { ...k.views, [id]: v } }));
-/** Counts the switches flipped in the kept part: an answer to an ask made before one, or that comes while one is saved, is out of
- *  date (it would put the switch back while its change is saved — JON-1475). */
-let keepEdits = 0;
+/** Counts, per project, the switches flipped in its kept part: an answer to an ask made before one, or that comes while one is
+ *  saved, is out of date (it would put the switch back while its change is saved — JON-1475). Per project: another project's
+ *  answer is never dropped for it (one that is not kept is not asked again by itself). */
+const keepEdits = new Map<string, number>();
 /** The project's standing with the built-in git server, asked again (the panel shows it; a failure to ask shows nothing). */
 export async function refreshKeep(id: string = get().project): Promise<KeepView | null> {
-  const edits = keepEdits;
+  const edits = keepEdits.get(id) ?? 0;
   try {
     const v = await api.getProjectKeep(id);
     const b = get().keep.busy;
     const saving = b?.id === id && (b.what === 'auto' || b.what === 'autocommit');
-    if (edits === keepEdits && !saving) putKeep(id, v);
+    if (edits === (keepEdits.get(id) ?? 0) && !saving) putKeep(id, v);
     return v;
   } catch {
     return null;
@@ -2706,7 +2707,7 @@ async function keepSwitch(id: string, field: 'auto' | 'autoCommit', on: boolean,
     putKeep(id, { ...was });
     return null;
   }
-  keepEdits++;
+  keepEdits.set(id, (keepEdits.get(id) ?? 0) + 1);
   putKeep(id, { ...was, [field]: on });
   const v = await keepAct(id, field === 'auto' ? 'auto' : 'autocommit', save);
   if (!v) {
