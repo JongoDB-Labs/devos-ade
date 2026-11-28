@@ -252,6 +252,7 @@ its apps. The e2e throwaway uses `<project>.localhost` on free ports instead (de
 | Endpoint | How | Expected |
 |---|---|---|
 | `/health/liveliness`, `/health/readiness` | e2e `litellm/health-and-auth` | 200; db connected. |
+| `/v2/login`, `/login` (Admin sign-in) | e2e `litellm/admin-sign-in-database-admin-only` | The database admin signs in; the env-credential login (admin + UI_PASSWORD) is refused by both, no session (JON-817). |
 | `/v1/models` | e2e `litellm/models-per-key` | Each virtual key sees every enabled model; no/wrong key refused. |
 | `/v1/chat/completions` (+ stream) | e2e `litellm/chat-completions-and-messages` | Haiku answers; SSE chunks and `[DONE]`. |
 | `/v1/messages` (Anthropic, used by devos-claude) | e2e `litellm/chat-completions-and-messages`, `cli/test`, `claude/devos-claude` | 200 with a message; streaming ends with `message_stop`. |

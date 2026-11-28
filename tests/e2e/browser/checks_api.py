@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import urlencode
 
 from common import ENV, LITELLM_PORT, MCP_PORT, Skip, check, expect, http
 
@@ -34,6 +35,38 @@ def health(ctx):
     expect(lite("GET", "/v1/models", key="sk-wrong").status in (401, 403), "/v1/models with a wrong key is open")
     return "liveliness, readiness (db connected); no/wrong key refused"
 
+
+
+def _token(r) -> bool:
+    """Whether a LiteLLM sign-in answer hands out a UI session: a token in its JSON or in a cookie."""
+    if any(c.startswith("token=") for c in r.headers_all("set-cookie")):
+        return True
+    try:
+        return bool(r.json().get("token"))
+    except (ValueError, AttributeError):
+        return False
+
+
+@check("litellm", "admin-sign-in-database-admin-only")
+def admin_sign_in_database_admin_only(ctx):
+    """JON-817: once setup has made LiteLLM's database admin, the shared env-credential login (UI_USERNAME "admin" with
+    UI_PASSWORD) is off (general_settings.disable_env_credential_login): only the database admin signs in, by LiteLLM's JSON
+    sign-in and by its form alike. The admin signs in first; the refused tries use the name "admin" alone, twice (LiteLLM
+    counts failed sign-ins per name and per address and blocks after more: two stay far below that)."""
+    user, pw = ENV.get("LITELLM_UI_USER", ""), ENV.get("LITELLM_UI_PASSWORD", "")
+    expect(ENV.get("LITELLM_DB_ADMIN_READY") == "true", "setup did not make LiteLLM's database admin (LITELLM_DB_ADMIN_READY is not true)")
+    expect(user and user.lower() != "admin", f"the Admin sign-in name is {user!r}, not the owner email of the database admin")
+    good = lite("POST", "/v2/login", body={"username": user, "password": pw})
+    expect(good.status == 200 and _token(good), f"the database admin's own sign-in: HTTP {good.status}")
+    by_json = lite("POST", "/v2/login", body={"username": "admin", "password": pw})
+    expect(by_json.status >= 400 and not _token(by_json),
+           f"the env-credential login (admin + UI_PASSWORD) by /v2/login was not refused: HTTP {by_json.status}")
+    by_form = http("POST", None, "/login", {"Content-Type": "application/x-www-form-urlencoded"},
+                   urlencode({"username": "admin", "password": pw}), port=LITELLM_PORT, host_header=f"127.0.0.1:{LITELLM_PORT}", timeout=60)
+    expect(by_form.status >= 400 and not _token(by_form),
+           f"the env-credential login (admin + UI_PASSWORD) by the /login form was not refused: HTTP {by_form.status}")
+    return (f"the database admin signs in (HTTP 200, a session); admin + UI_PASSWORD refused by /v2/login (HTTP {by_json.status}) "
+            f"and by the /login form (HTTP {by_form.status}), no session handed out")
 
 @check("litellm", "models-per-key")
 def models(ctx):
