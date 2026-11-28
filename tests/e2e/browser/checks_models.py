@@ -112,7 +112,8 @@ def other_provider(ctx):
     use = [e for e in evs if e["type"] == "tool_use" and e["name"] == "Bash"]
     res = _tool_result(evs, use[0]["id"]) if use else None
     text = "".join(e["text"] for e in evs if e["type"] == "text")
-    expect(use, f"{m['id']} called no Bash tool: {[e['type'] for e in evs][:30]}")
+    errs = [str(e.get("message") or e.get("text") or "")[:300] for e in evs if e["type"] == "error"]   # (what the session said went wrong)
+    expect(use, f"{m['id']} called no Bash tool: {[e['type'] for e in evs][:30]}" + (f"; error: {' | '.join(errs)}" if errs else ""))
     expect(f"bn-e2e-{nonce}-" in json.dumps(use[0].get("input")), f"the prompt's nonce {nonce} is not in the call: {json.dumps(use[0].get('input'))[:200]}")
     out = re.search(rf"bn-e2e-{nonce}-[0-9]+", res["text"]) if res and not res["is_error"] else None
     expect(out, f"tool result {res}")
