@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Fixed
+
+- **Updates: a new install's first Update now no longer repeats three steps.** When setup turns the Terminal and the Code page on, it restarts LiteLLM and Open WebUI after the web search check, the web app sign-in and the Open WebUI syncs have run against them. Setup now runs those again in that case, so the first Update now skips them, and what they put in Open WebUI's memory, such as the budget banner, is there as soon as setup ends. (JON-1488)
+
 ## [0.81.0] - 2026-11-28
 
 ### Added
