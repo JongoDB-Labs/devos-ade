@@ -6,6 +6,11 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Changed
+
+- **Core services updated.** RustFS 1.0.4 → 1.0.6 (Files), SearXNG 2026.11.21 → 2026.11.23 (web search), AWS CLI 2.42.1 → 2.42.3, Ollama 0.40.17 → 0.40.18, Node.js 24.22.2 → 24.22.3 (the Code page and the Terminal) and three Python packages of the shared tools (boto3 and botocore 1.44.11, sse-starlette 3.7.1). Each is pinned by digest and was out at least three days. Files, web search, the Code page, the Terminal and the shared tools restart once.
+  - Files: the console groups its pages (Data, Identity, Operations, Configuration), shows the total size, objects and buckets above the bucket list, and names the list's columns in capitals. S3 Tables, RustFS's Iceberg table catalog, lists your buckets. (JON-1276, JON-809)
+
 ## [0.79.1] - 2026-11-28
 
 ### Changed
