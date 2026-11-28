@@ -5113,7 +5113,8 @@ def codex_session_from_terminal(ctx):
     Resuming it needs a Codex login: tests/e2e/run.sh --subscriptions has none either (it never signs in). Planted files and the page's
     record of the session are removed afterwards."""
     need_on()
-    from checks_terminal import ON as TERMINAL_ON, new_shell_window, terminal_frame, type_line, unlock_in, wait_text, wait_xterm
+    from checks_journeys import terminal_tab
+    from checks_terminal import ON as TERMINAL_ON, terminal_frame, type_line, wait_text
     if not TERMINAL_ON:
         raise Skip("needs the terminal (the rollout is planted in its home)")
     import uuid
@@ -5122,25 +5123,25 @@ def codex_session_from_terminal(ctx):
     now = time.time()
     day = time.strftime("%Y/%m/%d", time.gmtime(now))
     name = f"rollout-{time.strftime('%Y-%m-%dT%H-%M-%S', time.gmtime(now))}-{thread}.jsonl"
-    c = Code(ctx, "code-codex-terminal")
+    # the Code page first; the Terminal tab then in a browser of its own beside it (ctx.page would close the Code page's)
+    page2, rec2 = ui_page(ctx, "code-ui-codex-terminal")
+    c = Code.on(page2, rec2, goto=False)
     _drop_projects(c, (CXT_ROOT,))
     r = c.api("POST", "/api/projects", {"kind": "new", "folder": CXT_ROOT, "git": False})
     expect(r["status"] == 200, f"the project: {r['status']} {r['text'][:200]}")
     pid = r["json"]["project"]["id"]
     cwd = f"/workspace/{CXT_ROOT}"
     blob = base64.b64encode(_codex_rollout(thread, cwd, now).encode()).decode()
-    page, rec = ctx.page("code-codex-terminal-plant")
-    login(page)
+    page = rec = None
     sid = None
     try:
-        page.click(".tab[data-tab=terminal]")
-        f = terminal_frame(page)
-        unlock_in(f, ENV["PORTAL_PASSWORD"])
-        wait_xterm(terminal_frame(page))
-        f = terminal_frame(page)
-        new_shell_window(page, f)
+        page, rec, f = terminal_tab(ctx, "code-codex-terminal-plant")
         type_line(page, f, f"D=$HOME/.codex/sessions/{day} && mkdir -p $D && echo {blob} | base64 -d > $D/{name} && echo PLANTED-$((6*7))")
         wait_text(f, r"^PLANTED-42$", 60)
+        # (the Code page was opened before the project was made: a reload shows it, and takes the page's test hooks away: put back)
+        page2.reload()
+        see(page2.get_by_test_id("conn")).to_have_text("Connected", timeout=30000)
+        c = Code.on(page2, rec2, goto=False)
         # the history lists it: under its project, as Codex's, on the first account, by the id the page makes of it (never the thread's)
         t0, row = time.time(), None
         while time.time() - t0 < 60 and row is None:
@@ -5161,7 +5162,6 @@ def codex_session_from_terminal(ctx):
         expect(evs[3]["name"] == "Write" and evs[3]["input"]["file_path"] == "changelog.sh", f"the patch: {evs[3]}")
         expect("changelog.sh" in evs[5]["text"], f"the answer: {evs[5]['text']!r}")
         # the page itself: the Projects tab shows it under the project with the Codex tag, and opening it shows the conversation
-        page2, rec2 = ui_page(ctx, "code-ui-codex-terminal")
         page2.get_by_test_id("side-sessions").click()
         box = page2.locator(f"[data-testid=project][data-project='{pid}']")
         see(box).to_have_count(1, timeout=30000)
@@ -5190,9 +5190,14 @@ def codex_session_from_terminal(ctx):
                 c.api("POST", f"/api/sessions/{sid}/delete", {"confirm": sid})   # (the page's record, if opening it took the session up)
             _drop_projects(c, (CXT_ROOT,))
             c.api("DELETE", f"/api/fs?path={CXT_ROOT}")
-            f = terminal_frame(page)
-            type_line(page, f, f"rm -f $HOME/.codex/sessions/{day}/{name}; echo UNPLANTED-$((6*7))")
-            wait_text(f, r"^UNPLANTED-42$", 30)
         except Exception:  # noqa: BLE001 — tidying never hides the check's own result
             pass
-        rec.save()
+        try:
+            if page is not None:
+                f = terminal_frame(page)
+                type_line(page, f, f"rm -f $HOME/.codex/sessions/{day}/{name}; echo UNPLANTED-$((6*7))")
+                wait_text(f, r"^UNPLANTED-42$", 30)
+        except Exception:  # noqa: BLE001
+            pass
+        if rec is not None:
+            rec.save()
