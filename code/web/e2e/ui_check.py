@@ -6864,11 +6864,10 @@ def codex_terminal_flow(browser, name, phone):
     expect(page.get_by_test_id("msg-user").first).to_contain_text("Add a changelog script", timeout=10_000)
     expect(page.locator(".tool[data-tool='Bash']")).to_contain_text("git tag --list")
     expect(page.locator(".tool[data-tool='Write']")).to_contain_text("changelog.sh")
-    expect(page.get_by_test_id("msg-assistant").last).to_contain_text("lists the commits since the last tag")
+    expect(page.get_by_test_id("msg-claude").last).to_contain_text("lists the commits since the last tag")
     page.wait_for_timeout(400)
     p.shot(f"{name}-opened.png")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
-    assert not any(r.endswith("/api/sessions") and False for r in p.requests)
     p.assert_clean()
     p.close()
 
