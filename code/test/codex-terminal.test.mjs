@@ -39,7 +39,7 @@ const ROLLOUT = [
   item({ type: 'function_call_output', call_id: 'call_4', output: 'Plan updated' }),
   msg('assistant', 'output_text', 'I added it.'),
 ];
-const state = { codex: [], loads: {}, claude: [] };
+const state = { codex: [], loads: {}, claude: [], running: false };
 const calls = [];
 const answers = {
   'sessions.list': () => ({ result: { sessions: state.claude } }),
@@ -49,6 +49,7 @@ const answers = {
     const r = state.loads[`${req.account ?? ''}:${req.id}`];
     return { result: r ?? { entries: null } };
   },
+  'codex.running': () => (state.running === 'old' ? Promise.reject(new SandboxError('unknown op', 'refused')) : { result: { running: state.running } }),
   'ws.sensitive': () => ({ result: { files: [] } }),
 };
 const call = async (req) => { calls.push(req); const a = answers[req.op]; if (!a) throw new SandboxError('unknown op', 'refused'); return a(req); };
@@ -319,4 +320,35 @@ test('resume that falls back to a new thread: the old thread is forgotten, so it
   assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
   assert.ok(!(await listed()).some((x) => x.id === id));
   assert.ok(!(await listed()).some((x) => x.harness === 'codex' && x.title === 'in /workspace' && x.id === idOf(null, T10)));
+});
+
+const T11 = '01984a00-0000-7000-8000-00000000000b';
+test('a Codex still running a Terminal session in the Terminal: resuming it here is refused (409) before any record or process; an older sandbox, or none running: allowed', async () => {
+  Object.assign(process.env, { FAKE_THREAD: T11, FAKE_SEEN: tmp('bncxseen3') + '/seen' });
+  state.claude = []; state.codex = [row(T11, '/workspace')];
+  state.loads[`:${T11}`] = { entries: ROLLOUT.slice(1, 2) };
+  const id = idOf(null, T11);
+  await listed();
+  const spawned = spawns.length;
+  state.running = true;
+  const r = await req('POST', '/api/sessions', { resume: id });
+  assert.equal(r.status, 409);
+  assert.match(r.json.error, /Codex is still running this session in the Terminal: end it there, then continue it here/);
+  assert.equal(store.get(id), null, 'no record made');
+  assert.equal(spawns.length, spawned);
+  assert.ok(calls.some((c) => c.op === 'codex.running' && c.id === T11 && !('account' in c)));
+  // (a rename only makes the page's own record: no second process, so it is not refused)
+  assert.equal((await req('POST', `/api/sessions/${id}/title`, { title: 'Mine' })).status, 200);
+  // the record's resume, too: the page's own record of it, closed here, is still run by the Terminal
+  const again = await req('POST', '/api/sessions', { resume: id });
+  assert.equal(again.status, 409);
+  assert.equal(spawns.length, spawned);
+  // an older sandbox (unknown op): allowed, as the other new ops degrade
+  state.running = 'old';
+  const ok = await req('POST', '/api/sessions', { resume: id });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const t0 = Date.now();
+  while (srv.mgr.get(id)?.state !== 'idle' && Date.now() - t0 < 5000) await new Promise((x) => setTimeout(x, 20));
+  srv.mgr.get(id).close();
+  state.running = false;
 });

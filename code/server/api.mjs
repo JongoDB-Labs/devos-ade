@@ -448,6 +448,27 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s) s.inTerminal = null;
   }
 
+  // codexNotRunning(id) — before a Codex session of the terminal's is taken up or resumed (or the page's own record of one is
+  // resumed): throws 409 while a process in the sandbox other than this side's has its rollout open (Codex still running it in the
+  // Terminal), the same as notRunning for a Claude conversation. This side's own process for it, just closed, is waited for first.
+  // An older sandbox without the check: not checked. Not a Codex session, or none with a rollout: nothing to check.
+  async function codexNotRunning(id) {
+    if (!isUuid(id)) return;
+    const a = agentStore?.get(id);
+    const t = a ? (a.harness === 'codex' && a.ref ? { thread: a.ref, account: a.account ?? null } : null) : await terminalCodex(id);
+    if (!t) return;
+    const s = sessions.get?.(id);
+    if (s && !s.open && s.exited) await Promise.race([s.exited, new Promise((r) => { const tm = setTimeout(r, 8000); tm.unref?.(); })]);
+    let result;
+    try {
+      ({ result } = await call({ op: 'codex.running', id: t.thread, ...(t.account ? { account: t.account } : {}) }, { timeoutMs: 10000 }));
+    } catch (e) {
+      if (unknownOp(e)) return;
+      throw e;
+    }
+    if (result?.running === true) throw new HttpError(409, 'Codex is still running this session in the Terminal: end it there, then continue it here');
+  }
+
   // --- the Permissions view: the sandbox's user settings (the rules "Always" wrote; removable) and the workspace's
   // .claude/settings*.json (read only), plus the rules the page's modes add on their own ---
   async function permissions(root = null) {
@@ -1171,7 +1192,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (asked !== undefined && asked !== null && asked !== was) throw new HttpError(409, `that session ran on ${was ? `the account ${was}` : 'the first account'}: it is resumed on it`);
     return was;
   }
-  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminalCodex, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
+  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminalCodex, codexNotRunning, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
     gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
     marketplaces: async () => ({ marketplaces: (await plugins()).marketplaces }), marketplaceAdd, marketplaceRemove, marketplaceUpdate, mcpAdd, mcpRemove,
     ports, stopPort, launch, launchStart, runTasks, runStart, runResults, runShow, terminalCapture,

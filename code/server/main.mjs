@@ -444,7 +444,10 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
       // who answers: a resumed session as it ran (its own harness), a new one as asked (bedrock when not said)
       if (b.harness !== undefined && b.harness !== null && !harnessOk(b.harness)) throw new HttpError(400, 'bad harness: bedrock, claude, codex, copilot, cursor, grok or gemini');
       // (a Codex session started in the terminal is taken up first: the page's record of it is made, and it resumes as its own)
-      if (isUuid(b.resume) && b.fork !== true) await api.adoptTerminalCodex(b.resume);
+      if (isUuid(b.resume) && b.fork !== true) {
+        if (!mgr.get(b.resume)?.open) await api.codexNotRunning(b.resume);   // (Codex still running it in the Terminal: refused, nothing made)
+        await api.adoptTerminalCodex(b.resume);
+      }
       base.harness = isUuid(b.resume) ? api.harnessOf(b.resume) : (b.harness ?? 'bedrock');
       // a resumed session runs on the account it ran on (where its transcript is found); one the page names that disagrees
       // with it is refused — never a pick between them

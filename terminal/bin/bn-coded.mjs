@@ -64,12 +64,13 @@
 //                   -workspace*/*.jsonl, each placed by the working folder it records — the folder names are lossy),
 //                   and whether a process other than this one's children runs a session now (the terminal, after Open
 //                   in the terminal: the page then does not resume it a second time)
-//   codex.sessions / codex.load
+//   codex.sessions / codex.load / codex.running
 //                   Codex's own rollouts (<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl, or .jsonl.zst once Codex compressed it
 //                   after a week: at most 16 MiB, expanded bounded and streamed), the first account's ~/.codex and
 //                   each ~/.subscriptions/codex/NAME that is a folder): listed for the Code page's history, and one read by
 //                   its thread id and account — never a path from a request, never through a link, and nothing else in
-//                   CODEX_HOME (its login is never opened)
+//                   CODEX_HOME (its login is never opened). codex.running: whether a process of the sandbox's user has that
+//                   thread's rollout open (Codex still running it in the terminal)
 //   sessions.import / sessions.export
 //                   a transcript the code container copies into the store (one of yours from the computer, checked on
 //                   the Code page; or a fork for Continue in this project): into the store folder of a working folder
@@ -1018,6 +1019,43 @@ export function codexLoad(id, account, opts = {}) {
     const n = Math.min(st.size, MAX_TRANSCRIPT);
     return shape(lines(readSlice(fd, st.size - n, n)), n === st.size, st.size > n);
   } finally { fs.closeSync(fd); }
+}
+
+/** codexRunning(id, account, {home, root, procDir, uid}) -> {running, pid?} | {running: false, checked: false}: whether a process of
+ *  this sandbox's user other than bn-coded's own children has a rollout of that Codex thread open — a Codex still running it in the
+ *  Terminal: resumed here as well, two Codex processes would write one thread. Found as codexLoad finds the rollout (by thread id
+ *  and account, never a path from a request); each process's open files (/proc/<pid>/fd, links only read, never followed or
+ *  opened; no memory, environment or command line) compared as real paths. Bounded: processes, files per process, in all. */
+export function codexRunning(id, account, opts = {}) {
+  if (!UUID.test(String(id))) throw new Error('bad session id');
+  if (account !== null && account !== undefined && (typeof account !== 'string' || !ACCOUNT_NAME.test(account))) throw new Error('no such account');
+  const home = codexHomes(opts).find((h) => h.account === (account ?? null));
+  if (!home) throw new Error('no such account');
+  const want = new Set();
+  for (const [file, tid] of codexRollouts(path.join(home.dir, 'sessions'))) if (tid === id) { try { want.add(fs.realpathSync(file)); } catch { /* gone */ } }
+  if (!want.size) return { running: false };
+  const procDir = opts.procDir ?? '/proc', uid = opts.uid ?? process.getuid();
+  const mine = new Set();
+  try { for (const n of fs.readdirSync(CHILDREN)) mine.add(n); } catch { /* none */ }
+  let pids = [];
+  try { pids = fs.readdirSync(procDir).filter((n) => /^[1-9][0-9]{0,9}$/.test(n)); } catch { return { running: false, checked: false }; }
+  let budget = 262144;
+  for (const n of pids.slice(0, 16384)) {
+    if (mine.has(n) || Number(n) === process.pid) continue;
+    try { if (fs.statSync(path.join(procDir, n)).uid !== uid) continue; } catch { continue; }
+    let fds = [];
+    try { fds = fs.readdirSync(path.join(procDir, n, 'fd')).slice(0, 4096); } catch { continue; }
+    for (const f of fds) {
+      if (--budget < 0) return { running: false };
+      let to;
+      try { to = fs.readlinkSync(path.join(procDir, n, 'fd', f)); } catch { continue; }
+      if (!to.startsWith('/')) continue;
+      let real = to;
+      try { real = fs.realpathSync(to); } catch { /* (deleted: "… (deleted)": not the file) */ }
+      if (want.has(real) || want.has(to)) return { running: true, pid: Number(n) };
+    }
+  }
+  return { running: false };
 }
 
 // One transcript's entries (the SDK's SessionStore.load shape): no symlink, at most its last 3 MiB. cwd: the session's
@@ -6432,6 +6470,7 @@ export function serve(sock) {
         case 'sessions.load': return finish(T.RESULT, sessionsLoad(req.id, req.cwd, storeArg(req.store)));
         case 'codex.sessions': return finish(T.RESULT, { sessions: codexSessions() });
         case 'codex.load': Promise.resolve(codexLoad(req.id, req.account ?? null)).then((r) => finish(T.RESULT, r), (e) => fail(e.message)); return undefined;
+        case 'codex.running': return finish(T.RESULT, codexRunning(req.id, req.account ?? null));
         case 'sessions.title': return finish(T.RESULT, sessionsTitle(req.id, req.title, req.cwd, storeArg(req.store)));
         case 'sessions.delete': return finish(T.RESULT, sessionsDelete(req.id, req.cwd, storeArg(req.store)));
         // (a copy into the store — its data follows as STDIN frames; and one read whole, for a fork into another folder)

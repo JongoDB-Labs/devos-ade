@@ -347,3 +347,50 @@ test('a compressed rollout is read through one descriptor with one owner: closed
   assert.ok(opened.length >= 4);
   for (const fd of new Set(opened)) assert.equal(closed.filter((c) => c === fd).length, opened.filter((c) => c === fd).length, `descriptor ${fd}: closed as often as opened`);
 });
+
+// --- codex.running: is a process of the sandbox holding the rollout open (a Codex still running it in the Terminal)? ---
+test('codex.running: a process with the thread\'s rollout among its open files; not other files, not bn-coded\'s own children, not other users\'', () => {
+  wipe();
+  const a = rollout(), other = rollout({ account: 'work' });
+  const proc = path.join(ROOT, 'proc');
+  fs.rmSync(proc, { recursive: true, force: true });
+  const mk = (pid, links) => { fs.mkdirSync(path.join(proc, String(pid), 'fd'), { recursive: true }); links.forEach((l, i) => fs.symlinkSync(l, path.join(proc, String(pid), 'fd', String(i + 3)))); };
+  mk(100, ['/dev/null', other.file]);                       // (another thread's rollout, another account's)
+  assert.deepEqual(coded.codexRunning(a.id, null, { ...opts, procDir: proc }), { running: false });
+  mk(101, ['/dev/pts/0', a.file]);
+  assert.deepEqual(coded.codexRunning(a.id, null, { ...opts, procDir: proc }), { running: true, pid: 101 });
+  assert.deepEqual(coded.codexRunning(other.id, 'work', { ...opts, procDir: proc }), { running: true, pid: 100 });
+  assert.equal(coded.codexRunning(other.id, null, { ...opts, procDir: proc }).running, false, 'its account is part of it');
+  // the path the process holds may be a link to the rollout (compared as real paths)
+  fs.rmSync(path.join(proc, '101'), { recursive: true });
+  fs.symlinkSync(a.file, path.join(ROOT, 'viaLink'));
+  mk(102, [path.join(ROOT, 'viaLink')]);
+  assert.equal(coded.codexRunning(a.id, null, { ...opts, procDir: proc }).running, true);
+  fs.rmSync(path.join(ROOT, 'viaLink'));
+  // bn-coded's own children (the page's own Codex) do not count
+  fs.mkdirSync(path.join(ROOT, 'children'), { recursive: true });
+  fs.writeFileSync(path.join(ROOT, 'children', '102'), '1');
+  assert.equal(coded.codexRunning(a.id, null, { ...opts, procDir: proc }).running, false);
+  fs.rmSync(path.join(ROOT, 'children', '102'));
+  // only the sandbox user's own processes are looked at
+  assert.equal(coded.codexRunning(a.id, null, { ...opts, procDir: proc, uid: process.getuid() + 1 }).running, false);
+  // an unknown thread or account, a bad id; no /proc
+  assert.deepEqual(coded.codexRunning(uuid7(), null, { ...opts, procDir: proc }), { running: false });
+  assert.throws(() => coded.codexRunning('../x', null, opts), /bad session id/);
+  assert.throws(() => coded.codexRunning(a.id, 'nobody', opts), /no such account/);
+  assert.deepEqual(coded.codexRunning(a.id, null, { ...opts, procDir: path.join(ROOT, 'no-proc') }), { running: false, checked: false });
+  fs.rmSync(proc, { recursive: true, force: true });
+});
+
+test('codex.running: a real process that has the rollout open (Linux), over the socket; none once it has ended', async (t) => {
+  if (!fs.existsSync('/proc/self/fd')) return t.skip('needs /proc');
+  wipe();
+  const a = rollout();
+  const { spawn } = await import('node:child_process');
+  const child = spawn('/bin/sh', ['-c', `exec 3<"${a.file}"; echo up; read x`], { stdio: ['pipe', 'pipe', 'ignore'] });
+  await new Promise((r) => child.stdout.once('data', r));
+  const call = async (req) => result(await talk(SOCK, [open(req)]));
+  try { assert.equal((await call({ op: 'codex.running', id: a.id })).running, true); } finally { child.stdin.end(); await new Promise((r) => child.once('close', r)); }
+  assert.equal((await call({ op: 'codex.running', id: a.id })).running, false);
+  assert.match((await call({ op: 'codex.running', id: a.id, account: '../..' })).error, /no such account/);
+});
