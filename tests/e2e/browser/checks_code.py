@@ -5079,3 +5079,120 @@ def ui_short_title(ctx):
     csp_clean(page, rec)
     return (f"first turn on Haiku, a long first prompt: the list named it {title!r} ({len(words)} words) within {time.time() - t0:.0f} s after the answer, "
             "not as a custom title; the header followed without a reload; the search found it by a word only Claude's answer held; no CSP violations")
+
+
+CXT_ROOT = f"e2e-codex-term-{int(time.time())}"
+CXT_PROMPT = "Add a changelog script (e2e codex terminal)"
+
+
+def _codex_rollout(thread: str, cwd: str, now: float) -> str:
+    """A synthetic Codex rollout as Codex 0.164.0 writes one (codex-rs/rollout): a session_meta line first, then the response items —
+    the environment note Codex adds, the person's prompt, a shell call and its output, a patch, an answer."""
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now))
+    def line(kind, payload):
+        return json.dumps({"timestamp": ts, "type": kind, "payload": payload}, separators=(",", ":"))
+    def msg(role, kind, text):
+        return line("response_item", {"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
+    return "\n".join([
+        line("session_meta", {"id": thread, "timestamp": ts, "cwd": cwd, "originator": "codex_cli_rs", "cli_version": "0.164.0", "source": "cli"}),
+        msg("user", "input_text", f"<environment_context>\n  <cwd>{cwd}</cwd>\n</environment_context>"),
+        msg("user", "input_text", CXT_PROMPT),
+        line("response_item", {"type": "function_call", "name": "shell", "call_id": "call_e2e1", "arguments": json.dumps({"command": ["bash", "-lc", "ls -la"], "workdir": cwd})}),
+        line("response_item", {"type": "function_call_output", "call_id": "call_e2e1", "output": json.dumps({"output": "README.md\n", "metadata": {"exit_code": 0}})}),
+        line("response_item", {"type": "custom_tool_call", "name": "apply_patch", "call_id": "call_e2e2", "input": "*** Begin Patch\n*** Add File: changelog.sh\n+#!/bin/sh\n*** End Patch"}),
+        line("response_item", {"type": "custom_tool_call_output", "call_id": "call_e2e2", "output": "Success. Updated the following files:\nA changelog.sh"}),
+        msg("assistant", "output_text", "Added changelog.sh (e2e codex terminal)."),
+    ]) + "\n"
+
+
+@check("browser", "code-codex-session-from-terminal")
+def codex_session_from_terminal(ctx):
+    """JON-1063: a Codex session started in the Terminal is in the Code page's history. The test stack has no Codex login, so only
+    listing and opening are tried: a synthetic rollout is planted in the sandbox's ~/.codex/sessions by typing in the Terminal tab (a person's
+    own way in), the history lists it under its project with the Codex tag, its conversation opens as the page's events, and the page shows it.
+    Resuming it needs a Codex login: tests/e2e/run.sh --subscriptions has none either (it never signs in). Planted files and the page's
+    record of the session are removed afterwards."""
+    need_on()
+    from checks_terminal import ON as TERMINAL_ON, new_shell_window, terminal_frame, type_line, unlock_in, wait_text, wait_xterm
+    if not TERMINAL_ON:
+        raise Skip("needs the terminal (the rollout is planted in its home)")
+    import uuid
+    h = uuid.uuid4().hex
+    thread = f"{h[:8]}-{h[8:12]}-7{h[13:16]}-8{h[17:20]}-{h[20:32]}"   # (Codex's thread ids are UUIDv7s)
+    now = time.time()
+    day = time.strftime("%Y/%m/%d", time.gmtime(now))
+    name = f"rollout-{time.strftime('%Y-%m-%dT%H-%M-%S', time.gmtime(now))}-{thread}.jsonl"
+    c = Code(ctx, "code-codex-terminal")
+    _drop_projects(c, (CXT_ROOT,))
+    r = c.api("POST", "/api/projects", {"kind": "new", "folder": CXT_ROOT, "git": False})
+    expect(r["status"] == 200, f"the project: {r['status']} {r['text'][:200]}")
+    pid = r["json"]["project"]["id"]
+    cwd = f"/workspace/{CXT_ROOT}"
+    blob = base64.b64encode(_codex_rollout(thread, cwd, now).encode()).decode()
+    page, rec = ctx.page("code-codex-terminal-plant")
+    login(page)
+    sid = None
+    try:
+        page.click(".tab[data-tab=terminal]")
+        f = terminal_frame(page)
+        unlock_in(f, ENV["PORTAL_PASSWORD"])
+        wait_xterm(terminal_frame(page))
+        f = terminal_frame(page)
+        new_shell_window(page, f)
+        type_line(page, f, f"D=$HOME/.codex/sessions/{day} && mkdir -p $D && echo {blob} | base64 -d > $D/{name} && echo PLANTED-$((6*7))")
+        wait_text(f, r"^PLANTED-42$", 60)
+        # the history lists it: under its project, as Codex's, on the first account, by the id the page makes of it (never the thread's)
+        t0, row = time.time(), None
+        while time.time() - t0 < 60 and row is None:
+            row = next((x for x in c.api("GET", "/api/sessions")["json"]["sessions"] if x.get("harness") == "codex" and x.get("firstPrompt") == CXT_PROMPT), None)
+            if row is None:
+                c.page.wait_for_timeout(1000)
+        expect(row is not None, "the history never listed the Codex session planted in the terminal")
+        sid = row["id"]
+        expect(sid != thread and re.match(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", sid), f"the page's id for it: {sid}")
+        expect(row.get("cwd") == cwd and row.get("project") == pid and not row.get("account") and not row.get("gone"), f"its place: {row}")
+        # opening it: its conversation as the page's events (user, a command and its result, a patch, the answer) — no Codex started
+        hist = c.api("GET", f"/api/sessions/{sid}/messages")["json"]
+        kinds = [e["type"] for e in hist["events"]]
+        expect(kinds == ["user", "tool_use", "tool_result", "tool_use", "tool_result", "text"], f"the history's events: {kinds}")
+        evs = hist["events"]
+        expect(evs[0]["text"] == CXT_PROMPT, f"the prompt: {evs[0]['text']!r}")
+        expect(evs[1]["name"] == "Bash" and evs[1]["input"]["command"] == "ls -la" and evs[2]["text"] == "README.md\n", f"the command: {evs[1]} {evs[2]}")
+        expect(evs[3]["name"] == "Write" and evs[3]["input"]["file_path"] == "changelog.sh", f"the patch: {evs[3]}")
+        expect("changelog.sh" in evs[5]["text"], f"the answer: {evs[5]['text']!r}")
+        # the page itself: the Projects tab shows it under the project with the Codex tag, and opening it shows the conversation
+        page2, rec2 = ui_page(ctx, "code-ui-codex-terminal")
+        page2.get_by_test_id("side-sessions").click()
+        box = page2.locator(f"[data-testid=project][data-project='{pid}']")
+        see(box).to_have_count(1, timeout=30000)
+        tog = box.get_by_test_id("project-toggle")
+        if tog.get_attribute("aria-expanded") == "false":
+            tog.click()
+        mine = box.locator(f"[data-testid=session-row][data-session='{sid}']")
+        see(mine).to_have_count(1, timeout=30000)
+        see(mine.get_by_test_id("session-harness")).to_have_text("Codex")
+        shot(page2, "118-code-ui-codex-terminal-listed")
+        mine.locator(".sess-main").click()
+        see(page2.get_by_test_id("msg-user").first).to_contain_text(CXT_PROMPT, timeout=60000)
+        see(page2.locator(".tool[data-tool='Bash']").first).to_contain_text("ls -la", timeout=30000)
+        see(page2.get_by_test_id("msg-claude").last).to_contain_text("Added changelog.sh", timeout=30000)
+        page2.wait_for_timeout(600)
+        shot(page2, "118b-code-ui-codex-terminal-opened")
+        csp_clean(page2, rec2, allow=[r"console.error Failed to load resource"])
+        probs = rec.problems(allow=LOCKED_OK)
+        expect(not probs, f"errors: {probs[:6]}")
+        return (f"a rollout planted in the Terminal's ~/.codex/sessions: listed under {CXT_ROOT} as Codex's (id {sid[:8]}, not the thread's), "
+                f"its history {len(evs)} events (prompt, Bash and its result, a patch, the answer), shown on the page")
+    finally:
+        try:
+            if sid:
+                c.api("DELETE", f"/api/sessions/{sid}")
+                c.api("POST", f"/api/sessions/{sid}/delete", {"confirm": sid})   # (the page's record, if opening it took the session up)
+            _drop_projects(c, (CXT_ROOT,))
+            c.api("DELETE", f"/api/fs?path={CXT_ROOT}")
+            f = terminal_frame(page)
+            type_line(page, f, f"rm -f $HOME/.codex/sessions/{day}/{name}; echo UNPLANTED-$((6*7))")
+            wait_text(f, r"^UNPLANTED-42$", 30)
+        except Exception:  # noqa: BLE001 — tidying never hides the check's own result
+            pass
+        rec.save()

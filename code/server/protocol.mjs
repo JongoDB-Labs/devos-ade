@@ -35,6 +35,11 @@
 //                                           the title, the first and last prompt, and — plain, case-insensitive, 2
 //                                           characters or more — the words of the conversation (the sandbox's
 //                                           sessions.search: bounded, a bound only shortens the list)
+//                                           Codex sessions started in the terminal (Codex's own rollouts in the sandbox, bn-coded's
+//                                           codex.sessions: harness "codex", account when not the first) are listed too, in their
+//                                           project; their id is one the page makes (not the thread's), a thread the page's own
+//                                           record names is that record's row only, and Chat's are left out. Opening one reads its
+//                                           rollout (codex.load) as the usual events; resuming takes it up as the page's own record.
 //   GET    /api/sessions/ID/messages?offset=N&limit=N (≤ 2000) | ?tail=N (≤ 2000)
 //                                           {messages: [ev…], total, offset, limit, more, truncated} a transcript as the
 //                                           WebSocket's events (user with the prompt's uuid, text, thinking, tool_use,
