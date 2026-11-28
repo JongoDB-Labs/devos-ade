@@ -2356,6 +2356,20 @@ def files_pages(ctx):
             page.wait_for_timeout(200)
         if n < 20:
             empty.append(f"{name}: empty or not reached")
+        elif name == "table-catalog":
+            # S3 Tables (RustFS's Iceberg catalog) lists the stack's buckets under the portal's credentials. JON-809:
+            # the owner once saw "Unable to list S3 buckets. The Access Key Id you provided does not exist" here;
+            # that message comes in a 200 page, so only its text shows it.
+            main = fl.locator("#main-content")
+            t0 = time.time()
+            while time.time() - t0 < 15 and "openwebui" not in main.inner_text():
+                page.wait_for_timeout(300)
+            text = main.inner_text()
+            rshot(page, fl, "files-s3-tables")
+            expect("Unable to list" not in text and "does not exist" not in text,
+                   f"S3 Tables shows an error: {' '.join(text.split())[:300]}")
+            expect("openwebui" in text and "shared" in text,
+                   f"S3 Tables does not list the openwebui and shared buckets: {' '.join(text.split())[:300]}")
         visited += 1
     rshot(page, fl, "files-pages-last")
     fl.locator("a[href$='/rustfs/console/browser/']").first.click()
@@ -2383,7 +2397,7 @@ def files_pages(ctx):
                                                       r"400 GET .*\?(retention|legal-hold)=$"])
     expect(not empty, f"pages without content: {empty}")
     expect(not probs, f"errors: {probs[:6]}")
-    return f"{visited} console pages load without errors; {detail}"
+    return f"{visited} console pages load without errors; S3 Tables lists the buckets; {detail}"
 
 
 @check("browser", "files-rustfs-own-sign-in-form")
