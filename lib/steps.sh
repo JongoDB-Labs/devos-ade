@@ -412,7 +412,10 @@ upd_forget_containers() { UPD_CTR=''; UPD_CTR_SET=0; }
 # upd_containers_now — the containers read once, in this shell (never in a $(): a cache filled there is gone after it), for the
 # digests and the upd_moved calls that follow, until upd_forget_containers; in place of the reads those digests make each
 # (JON-1488: what a step saw is what its digest hashed, and an update reads the containers no more often than before)
-upd_containers_now() { upd_forget_containers; _upd_containers > /dev/null; }
+# (a setup that records nothing reads nothing: no digest and no upd_moved asks)
+upd_containers_now() { upd_forget_containers; [ "$UPD_RECORD" = 1 ] || return 0; _upd_containers > /dev/null; }
+# upd_saw NAME -> NAME's container as upd_containers_now read it (nothing when this setup records nothing), for upd_moved
+upd_saw() { [ "$UPD_RECORD" = 1 ] || return 0; _upd_container_of "$1"; }
 _upd_container_of() { _upd_containers | awk -v n="$1" 'index($1, n) { print }'; }
 # upd_moved NAME SAW -> 0 when NAME's container (litellm, open-webui) runs and is not SAW, the one a step noted earlier in this
 # setup saw (_upd_container_of: its id and start time): it was recreated or restarted since (JON-1488)

@@ -769,11 +769,11 @@ cmd_setup() {
   # (a search through LiteLLM: only worth asking again when LiteLLM, its config, its models or the backend changed)
   upd_containers_now   # (LiteLLM read once: the check's digest and the LiteLLM it saw, for setup_rerun_moved)
   upd_gate websearch "Web search check" "LiteLLM and the search backend did not change" websearch_after_start   # lib/websearch.sh: one search with the backend in use (on the setup key), or why there is none
-  UPD_SAW_LITELLM="$(_upd_container_of litellm)"; upd_forget_containers
+  UPD_SAW_LITELLM="$(upd_saw litellm)"; upd_forget_containers
   upd_gate -s gitserver "Local git server (Forgejo)" "its settings and image did not change" localgit_start               # lib/localgit.sh: the built-in git server up (on by default) or gone (off); never fatal
   setup_step "creating keys and starting Open WebUI, the web app and the MCP server"
   setup_keys_and_ui
-  UPD_SAW_OWUI="$(_upd_container_of open-webui)"; upd_forget_containers   # (the Open WebUI the sign-in and the syncs saw)
+  UPD_SAW_OWUI="$(upd_saw open-webui)"; upd_forget_containers   # (the Open WebUI the sign-in and the syncs saw)
   write_mcp_config
   setup_done "keys created; Open WebUI, the web app and the MCP server started"
   setup_step "turning on the Code page and its terminal (on by default, unless turned off)"

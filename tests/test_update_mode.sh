@@ -580,11 +580,11 @@ _um_setup_hooks() {
   for g in settings prices litellm_config voice stt_service keys searxng; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
   [ "$old" = 1 ] || upd_containers_now
   upd_gate websearch "step websearch" why sh -c "echo websearch >> '$TMP/ran'"
-  [ "$old" = 1 ] || { UPD_SAW_LITELLM="$(_upd_container_of litellm)"; upd_forget_containers; }
+  [ "$old" = 1 ] || { UPD_SAW_LITELLM="$(upd_saw litellm)"; upd_forget_containers; }
   upd_gate gitserver "step gitserver" why sh -c "echo gitserver >> '$TMP/ran'"
   if [ "$old" = 1 ]; then upd_forget_containers; else upd_containers_now; fi
   for g in signin syncs; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
-  [ "$old" = 1 ] || { UPD_SAW_OWUI="$(_upd_container_of open-webui)"; upd_forget_containers; }
+  [ "$old" = 1 ] || { UPD_SAW_OWUI="$(upd_saw open-webui)"; upd_forget_containers; }
   [ -z "$1" ] || LITELLM_CTR="$1"; [ -z "$2" ] || OWUI_CTR="$2"   # the hooks
   if [ "$old" = 1 ]; then upd_forget_containers; else upd_containers_now; setup_rerun_moved 2>/dev/null; fi
   for g in codedefault gitafter smoke; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
@@ -652,4 +652,13 @@ test_an_update_reads_the_containers_as_often_as_before() {
   # a setup, as before JON-1488: each of the four its own read; now the same four
   : > "$TMP/reads"; _um_setup_hooks '' '' norerun > /dev/null; assert_eq "$(wc -l < "$TMP/reads" | tr -d ' ')" 4
   : > "$TMP/reads"; _um_setup_hooks '' '' > /dev/null; assert_eq "$(wc -l < "$TMP/reads" | tr -d ' ')" 4
+}
+
+test_a_setup_that_records_nothing_reads_no_container() {
+  _um_setup
+  dc() { case "$*" in "ps -q litellm open-webui") echo read >> "$TMP/reads"; printf 'c1\nc2\n' ;; esac; return 0; }
+  : > "$TMP/reads"; UPD_RECORD=0
+  upd_containers_now; assert_eq "$(upd_saw litellm)" ""
+  if upd_moved litellm "/p-litellm-1 L1"; then echo "moved without a record" >&2; return 1; fi
+  assert_eq "$(cat "$TMP/reads")" ""
 }
