@@ -118,5 +118,35 @@
   "control": "chat.<stack>#integration-menu-button",
   "why": "Open WebUI 0.13 retired the message box's Integrations menu: its items (tools, skills, image generation, code interpreter) are in the message box's + menu.",
   "changelog": "v0.79.0"
+ },
+ {
+  "state": "portal-files-*",
+  "control": "button:Bucket",
+  "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Bucket' is now 'BUCKET', the same button (JON-1276).",
+  "changelog": "v0.80.0"
+ },
+ {
+  "state": "portal-files-*",
+  "control": "button:Creation Date",
+  "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Creation Date' is now 'CREATION DATE', the same button (JON-1276).",
+  "changelog": "v0.80.0"
+ },
+ {
+  "state": "portal-files-*",
+  "control": "button:Object Count",
+  "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Object Count' is now 'OBJECT COUNT', the same button (JON-1276).",
+  "changelog": "v0.80.0"
+ },
+ {
+  "state": "portal-files-*",
+  "control": "button:Size",
+  "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Size' is now 'SIZE', the same button (JON-1276).",
+  "changelog": "v0.80.0"
+ },
+ {
+  "state": "portal-files-*",
+  "control": "button:Access Policy",
+  "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Access Policy' is now 'ACCESS POLICY', the same button (JON-1276).",
+  "changelog": "v0.80.0"
  }
 ]

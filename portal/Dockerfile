@@ -28,7 +28,7 @@ RUN mkdir -p /src /out && python -m portal.searchindex /src /out/docs-index.json
 # pinned Node image as the Code page (shared layers). Only the test stage needs it: never setup, update or the runtime.
 # The greyed items' table (catalog/setup-links.tsv) from the repo context, where the tests look for it (/catalog): its
 # tests skip, saying so, in a plain `docker build portal` that has none.
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS jstest
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS jstest
 WORKDIR /app
 COPY --from=repo catalo[g]/setup-links.tsv /catalog/
 # the scripts, plus the stylesheets and page shells some tests read whole (source("app.css"), source("index.html"), …):

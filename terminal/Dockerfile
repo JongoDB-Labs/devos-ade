@@ -12,7 +12,7 @@
 # of its npm flags), the tools whose pins stayed are copied from there, never downloaded again, and the others install
 # side by side. TERMINAL_AI_TOOLS in .env (BN_AI_TOOLS: all, none or a comma list) chooses which go in; Claude Code is
 # always there. Signing in happens later, in the sandbox, with each tool's own flow.
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS ai-tools
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS ai-tools
 RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 ARG BN_AI_TOOLS=all
 ARG CODEX_VERSION=0.164.0
@@ -28,7 +28,7 @@ ARG CURSOR_SHA256_ARM64=22a36df9720830668ccd4d707e5190204ab9c8a0efb2f068cc914895
 COPY tools/ /tmp/tools/
 RUN --mount=type=cache,id=devos-ade-ai-tools,target=/var/cache/bn-tools,sharing=locked sh /tmp/tools/install.sh
 
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 
 # ./stack passes the ISO week (lib/terminal.sh): a new value invalidates Docker's cache from here on, so Debian's
 # security fixes reach the packages below at most a week late (the next ./stack setup, update or terminal enable).

@@ -195,7 +195,7 @@
   },
   "rustfs": {
    "container_name": null,
-   "image": "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2",
+   "image": "rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a",
    "labels": {},
    "networks": [
     "default"
@@ -211,7 +211,7 @@
   },
   "rustfs-init": {
    "container_name": null,
-   "image": "amazon/aws-cli:2.42.1@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846",
+   "image": "amazon/aws-cli:2.42.3@sha256:271de464e935f765aa2afb6ec69881e9f4a9afd3e978214a2b5f5ddcbbc161b5",
    "labels": {},
    "networks": [
     "default"
@@ -221,7 +221,7 @@
   },
   "searxng": {
    "container_name": null,
-   "image": "searxng/searxng:2026.11.21-c6ee3e9fd@sha256:fc1d81d7e9d04d3c8b3e23c7162feddf5c3d6aecd32e67a56eaabcb8d8747f79",
+   "image": "searxng/searxng:2026.11.23-a7163d091@sha256:a7fc607aa6723f5a8982105bcc5ffba4d1b9fc7c6922a31a88d6e4cba49ef12a",
    "labels": {},
    "networks": [
     "websearch",
