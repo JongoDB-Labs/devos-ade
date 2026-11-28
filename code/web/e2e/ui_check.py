@@ -5378,7 +5378,7 @@ def projects_desktop(browser):
 def projects_settings(browser):
     post(NORMAL + "/__mock/reset")
     post(NORMAL + "/__mock/projects?seed=1")
-    web = project_ids()["website"]
+    web = project_ids()["changelog-tool"]
     p = Page(browser, NORMAL, "projects-settings", **DESKTOP)
     page = p.open()
     page.get_by_test_id("side-sessions").click()
@@ -5447,7 +5447,7 @@ def projects_settings(browser):
 def projects_small(browser):
     post(NORMAL + "/__mock/reset")
     post(NORMAL + "/__mock/projects?seed=1")
-    web = project_ids()["website"]
+    web = project_ids()["changelog-tool"]
     p = Page(browser, NORMAL, "projects-tablet", viewport={"width": 900, "height": 1180}, color_scheme="light")
     page = p.open()
     page.get_by_test_id("project-chip").click()
@@ -6839,7 +6839,7 @@ def codex_terminal_flow(browser, name, phone):
     tag, and opening it shows the conversation — what was asked, the command and its result, the patch, the answer."""
     post(NORMAL + "/__mock/reset")
     post(NORMAL + "/__mock/codex-terminal")
-    web = project_ids()["website"]
+    web = project_ids()["changelog-tool"]
     if phone:
         p = Page(browser, NORMAL, name, viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme="light")
     else:

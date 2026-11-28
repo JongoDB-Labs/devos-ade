@@ -51,9 +51,9 @@
 // computer (./stack project): one read-write, one read-only (its path hidden), one the sandbox does not see yet, one
 // listed read-only that the sandbox still has read-write (pending), and one no longer added — still mounted until the
 // sandbox restarts — with a session of it (read only).
-// /__mock/codex-terminal makes the sandbox hold a Codex session started in the terminal (the "website" project is seeded
-// with it): the history lists it under the project with the Codex tag, and opening it shows its conversation (a command
-// and its result, a patch, an answer) without starting anything; the answer says its id. /__mock/reset forgets it.
+// /__mock/codex-terminal makes the sandbox hold a Codex session started in the terminal, in a project "changelog-tool" the
+// hook makes (no settings of its own): the history lists it there with the Codex tag, and opening it shows its conversation
+// (a command and its result, a new file, an answer); the answer says its id. /__mock/reset forgets it.
 // /__mock/spend?session=&add= books more spend for a session (its budget's warnings); /__mock/age?session=&ms= makes a
 // session's last activity that long ago (the cold-cache line); /__mock/terminal-exit?session= is Claude Code exiting in
 // the terminal after "Open in the terminal" (until then a resume here is refused); GET /__mock/terminal-log lists what
@@ -3359,8 +3359,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, project: pr ? projectView(pr) : null });
       }
       if (url.pathname === '/__mock/codex-terminal') {
-        const pr = seedProject();
         if (codexTerminalId && saved.has(codexTerminalId)) return json(res, 200, { ok: true, id: codexTerminalId });
+        // (its project has no settings of its own, so opening the session asks nothing first)
+        let pr = projectsMock.find((x) => x.root === 'changelog-tool');
+        if (!pr) {
+          fsState.set('changelog-tool/README.md', { data: Buffer.from('# Changelog tool\n'), mtimeMs: Date.now() - 3_600_000, bin: false });
+          pr = { id: `p_${crypto.randomBytes(4).toString('hex')}`, name: 'changelog-tool', root: 'changelog-tool', created: Date.now() - 86400e3 };
+          projectsMock.push(pr);
+        }
         const id = crypto.randomUUID();
         const call = 'call_' + crypto.randomBytes(3).toString('hex');
         saved.set(id, { id, title: 'Add a changelog script', firstPrompt: 'Add a changelog script', branch: '', modified: Date.now() - 600e3, cwd: `${WS}/${pr.root}`, harness: 'codex',
