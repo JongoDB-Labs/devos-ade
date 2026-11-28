@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Fixed
+
+- **Code page: a kept project's switches answer at once.** In the Git panel, "Push by itself after a commit and after Claude's turns" and "Commit my work automatically" show the new setting as soon as you click, while it is saved; the panel's buttons wait until then. A refused change goes back, and the panel says why. Before, a switch flipped back until the server answered, so on a busy computer a click looked like it did nothing. (JON-1475)
+
 ## [0.80.0] - 2026-11-28
 
 ### Changed
