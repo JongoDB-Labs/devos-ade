@@ -5378,7 +5378,7 @@ def projects_desktop(browser):
 def projects_settings(browser):
     post(NORMAL + "/__mock/reset")
     post(NORMAL + "/__mock/projects?seed=1")
-    web = project_ids()["changelog-tool"]
+    web = project_ids()["website"]
     p = Page(browser, NORMAL, "projects-settings", **DESKTOP)
     page = p.open()
     page.get_by_test_id("side-sessions").click()
@@ -5447,7 +5447,7 @@ def projects_settings(browser):
 def projects_small(browser):
     post(NORMAL + "/__mock/reset")
     post(NORMAL + "/__mock/projects?seed=1")
-    web = project_ids()["changelog-tool"]
+    web = project_ids()["website"]
     p = Page(browser, NORMAL, "projects-tablet", viewport={"width": 900, "height": 1180}, color_scheme="light")
     page = p.open()
     page.get_by_test_id("project-chip").click()
