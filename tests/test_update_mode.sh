@@ -563,3 +563,74 @@ test_a_key_a_step_reads_still_runs_it() {
   # the search check's own key
   sed -i.bak 's/^LITELLM_KEY_SETUP=.*/LITELLM_KEY_SETUP=sk-new/' "$ENV_FILE"; assert_eq "$(_um_run update)" "websearch keys signin syncs smoke"
 }
+
+# JON-1488: a new install's setup. The Terminal and Code page hooks recreate LiteLLM and Open WebUI after the web search check,
+# the web app sign-in and the Open WebUI syncs ran: those run again in setup, each only when its container moved, so the first
+# update runs none of them. _um_setup_hooks LITELLM_AFTER OWUI_AFTER [norerun] — setup's order, the hooks moving the containers
+# given ('' : that one stays), then setup_rerun_moved (not with norerun: the setup before JON-1488); what ran, in order. Called
+# without $(): the containers the hooks leave are the update's after it.
+_um_setup_hooks() {
+  local g
+  websearch_after_start() { echo websearch-again >> "$TMP/ran"; }
+  _setup_portal_signin() { echo signin-again >> "$TMP/ran"; }
+  _setup_owui_syncs() { echo syncs-again >> "$TMP/ran"; }
+  : > "$TMP/ran"; upd_begin; UPD_MODE=0
+  for g in settings prices litellm_config voice stt_service keys searxng websearch; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
+  UPD_SAW_LITELLM="$(_upd_container_of litellm)"
+  for g in gitserver signin syncs; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
+  UPD_SAW_OWUI="$(_upd_container_of open-webui)"
+  [ -z "$1" ] || LITELLM_CTR="$1"; [ -z "$2" ] || OWUI_CTR="$2"   # the hooks
+  upd_forget_containers
+  [ "${3:-}" = norerun ] || setup_rerun_moved 2>/dev/null
+  for g in codedefault gitafter smoke; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
+  upd_commit
+  tr '\n' ' ' < "$TMP/ran" | sed 's/ $//'
+}
+L2="/p-litellm-1 L2 2026-11-01T11:00:00Z"; O2="/p-open-webui-1 O2 2026-11-01T11:00:00Z"
+
+test_a_new_installs_first_update_runs_no_step_whose_container_setup_recreated_later() {
+  _um_setup
+  # (the setup before JON-1488: the first update ran the three again, for nothing but the containers' new start)
+  _um_setup_hooks "$L2" "$O2" norerun > /dev/null
+  assert_eq "$(_um_run update)" "websearch signin syncs"
+  _um_setup; LITELLM_CTR="/p-litellm-1 L1 2026-11-01T10:00:00Z"
+  _um_setup_hooks "$L2" "$O2" > "$TMP/out"   # (not in $(): the hooks' containers stay for the update)
+  assert_eq "$(cat "$TMP/out")" \
+    "settings prices litellm_config voice stt_service keys searxng websearch gitserver signin syncs websearch-again signin-again syncs-again codedefault gitafter smoke"
+  assert_eq "$(_um_run update)" ""
+  assert_eq "$(_um_run update)" ""
+}
+
+test_setup_runs_again_only_the_steps_whose_container_moved() {
+  _um_setup
+  # LiteLLM alone (the Admin account's first restart, or the terminal's network): the web search check alone
+  _um_setup_hooks "$L2" '' > "$TMP/out"
+  assert_eq "$(cat "$TMP/out")" \
+    "settings prices litellm_config voice stt_service keys searxng websearch gitserver signin syncs websearch-again codedefault gitafter smoke"
+  assert_eq "$(_um_run update)" ""
+  # Open WebUI alone: the sign-in and the syncs
+  _um_setup
+  _um_setup_hooks '' "$O2" > "$TMP/out"
+  assert_eq "$(cat "$TMP/out")" \
+    "settings prices litellm_config voice stt_service keys searxng websearch gitserver signin syncs signin-again syncs-again codedefault gitafter smoke"
+  assert_eq "$(_um_run update)" ""
+  # nothing moved (a setup again, an update): nothing again
+  _um_setup
+  _um_setup_hooks '' '' > "$TMP/out"
+  assert_eq "$(cat "$TMP/out")" "settings prices litellm_config voice stt_service keys searxng websearch gitserver signin syncs codedefault gitafter smoke"
+}
+
+test_a_container_gone_or_a_setup_that_records_nothing_runs_nothing_again() {
+  _um_setup
+  # Open WebUI not running after the hooks: nothing to run against (its own step and the next setup see to it)
+  dc() { case "$*" in "ps -q litellm open-webui") printf 'c1\n' ;; *) return 0 ;; esac; }
+  docker() { case "$1 $2" in "inspect --format") printf '%s\n' "$LITELLM_CTR" ;; "volume inspect") echo "$PGDATA_AT" ;; *) return 1 ;; esac; }
+  UPD_RECORD=1; UPD_SAW_OWUI="$OWUI_CTR"; upd_forget_containers
+  if upd_moved open-webui "$UPD_SAW_OWUI"; then echo "a container that is gone counts as moved" >&2; return 1; fi
+  # models --recheck (no upd_begin: nothing recorded) and nothing seen: never
+  UPD_RECORD=0; LITELLM_CTR="$L2"; upd_forget_containers
+  if upd_moved litellm "/p-litellm-1 L1 2026-11-01T10:00:00Z"; then echo "moved without a record" >&2; return 1; fi
+  UPD_RECORD=1
+  if upd_moved litellm ''; then echo "moved with nothing seen" >&2; return 1; fi
+  upd_moved litellm "/p-litellm-1 L1 2026-11-01T10:00:00Z" || { echo "a recreated LiteLLM not seen" >&2; return 1; }
+}

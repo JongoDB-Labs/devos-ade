@@ -328,6 +328,20 @@ cli() {
   record cli "$id" PASS "$(( $(now) - t0 ))" "exit $rc"
 }
 
+# first_update_skips — a new install's first update, right after its setup (Update now runs ./stack setup --update-mode): nothing
+# changed, so the web search check, the web app sign-in and the Open WebUI syncs are not run again. Setup's Terminal and Code
+# page hooks recreate LiteLLM and Open WebUI after those steps; setup runs them again against the containers it ends with, so
+# their records match (JON-1488). Before anything else touches the stack: part 1 of E2E_SHARD only (it takes about a minute).
+first_update_skips() {
+  local log="$LOGS/cli-setup-first-update.log" s ran=''
+  cli setup-first-update 0 'DevOS ADE is up' setup --yes --update-mode || return 0
+  for s in "Web search check" "Web app sign-in and Chat's API key" "Open WebUI syncs (models, prices, banner)"; do
+    grep -qF "$s: not run" "$log" || ran="$ran${ran:+; }$s"
+  done
+  if [ -z "$ran" ]; then record cli first-update-skips PASS 0 "the first update after setup ran none of: web search check, web app sign-in, Open WebUI syncs (each: not run)"
+  else record cli first-update-skips FAIL 0 "the first update after setup ran again: $ran (log $log)"; fi
+}
+
 # signin_link CONTAINER TOOL PATTERN — the tool's own sign-in (`subscriptions login TOOL`) in a pseudo-terminal in the
 # sandbox CONTAINER, for 40 s, until a link matching PATTERN (a request to the provider; never completed). A provider's
 # device sign-in sometimes fails for a moment (Chat's Codex: no link and an exit in seconds, or none in 40 s; a rerun
@@ -451,6 +465,7 @@ else
     record setup image-cache PASS 0 "setup's images by tree ${E2E_IMAGE_TREE:0:12} — $(image_cache_report "$E2E_IMAGE_LOG") (log $E2E_IMAGE_LOG)"
     image_cache_keep "$E2E_IMAGE_LOG"
   fi
+  ! part1 || first_update_skips
 fi
 [ -n "$(get_env PORTAL_PASSWORD)" ] || die "the throwaway .env has no PORTAL_PASSWORD"
 for k in PORTAL_PORT LITELLM_PORT SHARED_MCP_PORT; do

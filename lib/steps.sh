@@ -410,6 +410,14 @@ _upd_containers() {
 }
 upd_forget_containers() { UPD_CTR=''; UPD_CTR_SET=0; }
 _upd_container_of() { _upd_containers | awk -v n="$1" 'index($1, n) { print }'; }
+# upd_moved NAME SAW -> 0 when NAME's container (litellm, open-webui) runs and is not SAW, the one a step noted earlier in this
+# setup saw (_upd_container_of: its id and start time): it was recreated or restarted since (JON-1488)
+upd_moved() {
+  local now
+  [ "$UPD_RECORD" = 1 ] && [ -n "$2" ] || return 1
+  now="$(_upd_container_of "$1")"
+  [ -n "$now" ] && [ "$now" != "$2" ]
+}
 
 # --- each step's inputs (upd_in_NAME prints them; they are hashed, never shown) ---
 

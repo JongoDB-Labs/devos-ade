@@ -768,9 +768,11 @@ cmd_setup() {
   upd_gate -s searxng "Web search (the built-in SearXNG)" "its settings and image did not change" websearch_builtin_up    # lib/websearch.sh: the built-in SearXNG up (on by default) or gone (off); never fatal
   # (a search through LiteLLM: only worth asking again when LiteLLM, its config, its models or the backend changed)
   upd_gate websearch "Web search check" "LiteLLM and the search backend did not change" websearch_after_start   # lib/websearch.sh: one search with the backend in use (on the setup key), or why there is none
+  UPD_SAW_LITELLM="$(_upd_container_of litellm)"   # (the LiteLLM the check saw: setup_rerun_moved)
   upd_gate -s gitserver "Local git server (Forgejo)" "its settings and image did not change" localgit_start               # lib/localgit.sh: the built-in git server up (on by default) or gone (off); never fatal
   setup_step "creating keys and starting Open WebUI, the web app and the MCP server"
   setup_keys_and_ui
+  UPD_SAW_OWUI="$(_upd_container_of open-webui)"   # (the Open WebUI the sign-in and the syncs saw: setup_rerun_moved)
   write_mcp_config
   setup_done "keys created; Open WebUI, the web app and the MCP server started"
   setup_step "turning on the Code page and its terminal (on by default, unless turned off)"
@@ -784,6 +786,7 @@ cmd_setup() {
   code_setup_hook       # lib/code.sh: the Code page, when on (after the terminal: its sandbox) — rebuilt; never fatal
   code_default_settle   # lib/code.sh: a default that did not come up is off again (said); the next setup tries again
   upd_forget_containers   # (the hooks above may have recreated Open WebUI)
+  setup_rerun_moved       # (and the steps that saw them as they were, again: a new install's first update need not)
   upd_gate gitafter "Git server account" "the git server and the Code page did not change" localgit_after_up     # lib/localgit.sh: the git server's owner account and the Code page's host for it, now that both run; never fatal
   SETUP_CODE_DEFAULT=0  # (settled: a Ctrl-C from here on leaves the Code page as it is)
   ! code_ready || setup_done "the terminal and the Code page started"
@@ -1252,6 +1255,26 @@ setup_keys_and_ui() {
   [ -n "$mcp_key" ] && [ "$(get_env OPENWEBUI_API_KEY)" = "$mcp_key" ] || run_phase "shared-mcp" shared-mcp _build_and_up_mcp
   upd_gate syncs "Open WebUI syncs (models, prices, banner)" "Open WebUI, the models and the prices did not change" _setup_owui_syncs
   [ -z "${PORTAL_JAR:-}" ] || portal_session_end   # (a sign-in whose syncs were not needed)
+}
+# setup_rerun_moved — after the Terminal and the Code page hooks: on a new install they recreate LiteLLM (it joins the
+# terminal's network) and Open WebUI (its connection to your subscriptions), and the Admin account's first restart of LiteLLM
+# comes after the web search check too. The web search check, the web app sign-in and the Open WebUI syncs ran against the
+# containers as they were; a container recreated since has lost what they put in its memory (the budget banner), and their
+# records name the old one, so the first update ran them again. They run again here, each only when its container moved,
+# against the containers setup ends with (JON-1488). Nothing moved: nothing runs, and no call is made (the containers' ids
+# are read once for the steps after this one anyway).
+UPD_SAW_LITELLM=''; UPD_SAW_OWUI=''
+setup_rerun_moved() {
+  if upd_moved litellm "$UPD_SAW_LITELLM"; then
+    timed_step "Web search check again" websearch_after_start && upd_note websearch
+  fi
+  if upd_moved open-webui "$UPD_SAW_OWUI"; then
+    timed_step "Web app sign-in again" _setup_portal_signin && upd_note signin &&
+      timed_step "Open WebUI syncs again" _setup_owui_syncs && upd_note syncs
+    [ -z "${PORTAL_JAR:-}" ] || portal_session_end
+  fi
+  UPD_SAW_LITELLM=''; UPD_SAW_OWUI=''
+  return 0
 }
 # setup_keys_and_ui's own steps, each timed as one
 _setup_litellm_keys() {
