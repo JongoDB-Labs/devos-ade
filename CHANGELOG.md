@@ -6,9 +6,15 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-11-28
+
 ### Added
 
 - **Code page: Codex sessions you ran in the Terminal are in its history.** A Codex session started in the Terminal, on any of your Codex accounts, is listed under its project with the Codex tag, including the older ones Codex compresses after a week. Open it to read the conversation without starting Codex. Continue it, and it resumes on the account it ran on; while Codex still runs it in the Terminal, end it there first. A session the Code page started is listed once, Chat's Codex conversations are left out, and one you delete stays gone. A Terminal session can be archived here; Codex keeps its own file. Copilot, Gemini, Cursor and Grok sessions follow (JON-1499). (JON-1063)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.80.1] - 2026-11-28
 
