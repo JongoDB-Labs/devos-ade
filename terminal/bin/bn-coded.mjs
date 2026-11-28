@@ -64,6 +64,11 @@
 //                   -workspace*/*.jsonl, each placed by the working folder it records — the folder names are lossy),
 //                   and whether a process other than this one's children runs a session now (the terminal, after Open
 //                   in the terminal: the page then does not resume it a second time)
+//   codex.sessions / codex.load
+//                   Codex's own rollouts (<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl, the first account's ~/.codex and
+//                   each ~/.subscriptions/codex/NAME that is a folder): listed for the Code page's history, and one read by
+//                   its thread id and account — never a path from a request, never through a link, and nothing else in
+//                   CODEX_HOME (its login is never opened)
 //   sessions.import / sessions.export
 //                   a transcript the code container copies into the store (one of yours from the computer, checked on
 //                   the Code page; or a fork for Continue in this project): into the store folder of a working folder
@@ -184,6 +189,7 @@ const MAX_LIST = 5000;                     // directory entries
 const MAX_SESSIONS = 300;                  // sessions.list rows (the most recent, of every folder)
 const SESSION_DIRS = 200, SESSION_FILES = 20000;   // sessions.list: store folders looked at, transcripts stat'ed
 const MAX_TRANSCRIPT = 3 << 20;            // sessions.load: a transcript's last 3 MiB
+const CODEX_DIRS = 400, CODEX_FILES = 5000, CODEX_ACCOUNTS = 8;   // codex.sessions: date folders looked at and rollouts stat'ed (each account), accounts
 // ASK (out) / ANSWER (in): a remote git operation asks the code container for its credential while it runs (a token
 // for git's credential helper, an SSH agent's signature) — the one case where this side asks and the other answers
 export const T = { OPEN: 1, STDIN: 2, STDIN_END: 3, SIGNAL: 4, ANSWER: 5, STDOUT: 0x12, STDERR: 0x13, EXIT: 0x14, RESULT: 0x15, ERROR: 0x16, ASK: 0x17 };
@@ -825,6 +831,126 @@ export function sessionsSearch(q, store, { sessions = SEARCH_SESSIONS, bytes = S
     } catch { /* unreadable: not a match */ } finally { if (fd !== undefined) fs.closeSync(fd); }
   }
   return { ids, scanned, cut };
+}
+
+// --- Codex's rollouts: <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl (codex-rs/rollout, v0.164.0, the
+// --- version this image pins), one JSON object per line: {timestamp, type, payload}. The first line is
+// --- type "session_meta" (payload: id = the thread id, timestamp, cwd, originator, source …); the conversation is the
+// --- "response_item" lines (payload.type message / reasoning / function_call / local_shell_call / custom_tool_call and
+// --- their *_output). CODEX_HOME is ~/.codex (the first account) or ~/.subscriptions/codex/NAME (terminal/bin/codex).
+// --- Only the sessions/ folder is read here — never auth.json or anything else of CODEX_HOME. A rollout that is cold
+// --- (a week) may be compressed to .jsonl.zst by Codex: those are not listed (the name does not match). ---
+const ROLLOUT = /^rollout-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.jsonl$/;
+const isRealDir = (p) => { try { const st = fs.lstatSync(p); return st.isDirectory() && !st.isSymbolicLink(); } catch { return false; } };
+// codexHomes({home, root}) -> [{account, dir}]: the first account's ~/.codex, then each folder of ~/.subscriptions/codex that
+// is a real folder with an account's name (the names come from the folders that are there, never from a request)
+function codexHomes({ home = os.homedir(), root = SUBS_ROOT } = {}) {
+  const out = [];
+  if (isRealDir(path.join(home, '.codex'))) out.push({ account: null, dir: path.join(home, '.codex') });
+  let names = [];
+  try { if (isRealDir(path.join(root, 'codex'))) names = fs.readdirSync(path.join(root, 'codex')).filter((n) => ACCOUNT_NAME.test(n)).sort(); } catch { names = []; }
+  for (const n of names) {
+    const d = accountDir('codex', n, root);
+    if (d) out.push({ account: n, dir: d });
+  }
+  return out.slice(0, CODEX_ACCOUNTS + 1);
+}
+// codexRollouts(sessionsDir) -> [[path, thread id, stat]] newest day first: the date folders (year, month, day: real
+// folders only) and files looked at are bounded (CODEX_DIRS, CODEX_FILES); none through a link
+function codexRollouts(sdir, { dirs: maxDirs = CODEX_DIRS, files: maxFiles = CODEX_FILES } = {}) {
+  const out = [];
+  if (!isRealDir(sdir)) return out;
+  let dirs = 0;
+  const sub = (d, re) => {
+    try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && re.test(e.name)).map((e) => e.name).sort().reverse(); } catch { return []; }
+  };
+  for (const y of sub(sdir, /^[0-9]{4}$/)) for (const m of sub(path.join(sdir, y), /^[0-9]{2}$/)) for (const d of sub(path.join(sdir, y, m), /^[0-9]{2}$/)) {
+    if (dirs++ >= maxDirs || out.length >= maxFiles) return out;
+    const day = path.join(sdir, y, m, d);
+    if (!isRealDir(day)) continue;
+    let names = [];
+    try { names = fs.readdirSync(day); } catch { continue; }
+    for (const n of names) {
+      const mm = n.match(ROLLOUT);
+      if (!mm || out.length >= maxFiles) continue;
+      try { const st = fs.lstatSync(path.join(day, n)); if (st.isFile()) out.push([path.join(day, n), mm[2], st]); } catch { /* gone */ }
+    }
+  }
+  return out;
+}
+// a user's words in a rollout: a response_item message of the user, not what Codex adds to the conversation itself (the
+// environment, AGENTS.md's instructions: they start with a tag or a heading of their own)
+const codexUserText = (e) => {
+  const p = e && e.type === 'response_item' && e.payload;
+  if (!p || p.type !== 'message' || p.role !== 'user' || !Array.isArray(p.content)) return '';
+  const t = p.content.filter((b) => b && b.type === 'input_text' && typeof b.text === 'string').map((b) => b.text).join('\n').trim();
+  return t && !t.startsWith('<') && !t.startsWith('# AGENTS.md instructions') ? t : '';
+};
+// Chat's conversations: Codex in Chat's folder for each (CHAT_DIR/<id>; the code container names itself the same to Codex,
+// as the Code page does: the folder is what tells them apart)
+const inChatDir = (cwd) => [CHAT_DIR, '/home/claude/.bn-chat'].some((c) => cwd === c || cwd.startsWith(`${c}/`));
+/** codexSessions({home, root}) -> the most recent rollouts of every Codex account, with what a list shows: [{id (thread id),
+ *  account (null: the first), mtimeMs, size, createdAt, cwd, outside?, originator, firstPrompt, lastPrompt}] — each read for at
+ *  most 64 KiB of each end (its session_meta line is the first), placed by the folder it records as sessionsList places
+ *  Claude's (a folder of the workspace or of this computer; outside: any other, read only), Chat's and a sub-agent's left
+ *  out, a thread once (the newest of its files) */
+export function codexSessions(opts = {}) {
+  const stats = [];
+  const rowsMax = opts.rows ?? MAX_SESSIONS;
+  for (const { account, dir } of codexHomes(opts)) for (const [file, id, st] of codexRollouts(path.join(dir, 'sessions'), opts)) stats.push([account, file, id, st]);
+  stats.sort((a, b) => b[3].mtimeMs - a[3].mtimeMs);
+  const rows = [], seen = new Set();
+  for (const [account, file, id, st] of stats) {
+    if (rows.length >= rowsMax) break;
+    if (seen.has(`${account}:${id}`)) continue;
+    let fd;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const size = fs.fstatSync(fd).size, span = 64 << 10;
+      const head = lines(readSlice(fd, 0, Math.min(size, span)));
+      const tail = size > span ? lines(readSlice(fd, Math.max(span, size - span), Math.min(span, size - span))) : [];
+      const meta = head.find((e) => e.type === 'session_meta');
+      const m = meta && meta.payload && typeof meta.payload === 'object' ? meta.payload : null;
+      if (!m || m.id !== id || typeof m.cwd !== 'string' || !storeCwdOk(m.cwd)) continue;   // (no session_meta, or not this file's thread: not listed)
+      if (typeof m.source === 'object' && m.source !== null) continue;      // (a sub-agent's thread, or an internal one)
+      if (m.parent_thread_id !== undefined && m.parent_thread_id !== null) continue;
+      if (inChatDir(m.cwd)) continue;
+      const row = { id, account, mtimeMs: st.mtimeMs, size, cwd: m.cwd, originator: typeof m.originator === 'string' ? m.originator.slice(0, 80) : '' };
+      if (typeof m.timestamp === 'string') row.createdAt = m.timestamp;
+      if (!cwdOk(m.cwd)) row.outside = true;
+      for (const e of head) { const t = codexUserText(e); if (t) { row.firstPrompt = t.slice(0, 500); break; } }
+      for (const e of head.concat(tail)) { const t = codexUserText(e); if (t) row.lastPrompt = t.slice(0, 500); }
+      seen.add(`${account}:${id}`);
+      rows.push(row);
+    } catch { /* unreadable: left out */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
+  return rows;
+}
+/** codexLoad(id, account, {home, root}) -> {entries, truncated, cwd}: the "response_item" lines of one rollout (the last 3 MiB of
+ *  it), found by its thread id in the account's sessions folder — never by a path from the request. Each line is kept
+ *  as {type, timestamp, payload} with the payload as Codex wrote it; the code container reads them with its own checks. */
+export function codexLoad(id, account, opts = {}) {
+  if (!UUID.test(String(id))) throw new Error('bad session id');
+  if (account !== null && (typeof account !== 'string' || !ACCOUNT_NAME.test(account))) throw new Error('no such account');
+  const home = codexHomes(opts).find((h) => h.account === account);
+  if (!home) throw new Error('no such account');
+  const found = codexRollouts(path.join(home.dir, 'sessions')).filter(([, tid]) => tid === id).sort((a, b) => b[2].mtimeMs - a[2].mtimeMs)[0];
+  if (!found) return { entries: null };
+  let fd;
+  try { fd = fs.openSync(found[0], fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return { entries: null }; }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { entries: null };
+    const n = Math.min(st.size, MAX_TRANSCRIPT);
+    const all = lines(readSlice(fd, st.size - n, n));
+    const first = n === st.size ? all.find((e) => e.type === 'session_meta') : null;
+    const entries = all.filter((e) => e.type === 'response_item' && e.payload && typeof e.payload === 'object' && !Array.isArray(e.payload))
+      .map((e) => ({ type: 'response_item', timestamp: typeof e.timestamp === 'string' ? e.timestamp.slice(0, 40) : null, payload: e.payload }));
+    // (kept whole lines of the last part, so that the answer stays in one frame)
+    let room = MAX_TRANSCRIPT, from = entries.length;
+    while (from > 0 && (room -= JSON.stringify(entries[from - 1]).length) >= 0) from--;
+    return { entries: entries.slice(from), truncated: st.size > n || from > 0, ...(first && typeof first.payload?.cwd === 'string' ? { cwd: first.payload.cwd } : {}) };
+  } finally { fs.closeSync(fd); }
 }
 
 // One transcript's entries (the SDK's SessionStore.load shape): no symlink, at most its last 3 MiB. cwd: the session's
@@ -6237,6 +6363,8 @@ export function serve(sock) {
         case 'sessions.list': return finish(T.RESULT, { sessions: sessionsList(storeArg(req.store)) });
         case 'sessions.search': return finish(T.RESULT, sessionsSearch(req.q, storeArg(req.store)));
         case 'sessions.load': return finish(T.RESULT, sessionsLoad(req.id, req.cwd, storeArg(req.store)));
+        case 'codex.sessions': return finish(T.RESULT, { sessions: codexSessions() });
+        case 'codex.load': return finish(T.RESULT, codexLoad(req.id, req.account ?? null));
         case 'sessions.title': return finish(T.RESULT, sessionsTitle(req.id, req.title, req.cwd, storeArg(req.store)));
         case 'sessions.delete': return finish(T.RESULT, sessionsDelete(req.id, req.cwd, storeArg(req.store)));
         // (a copy into the store — its data follows as STDIN frames; and one read whole, for a fork into another folder)

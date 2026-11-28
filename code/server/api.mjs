@@ -20,6 +20,7 @@ import { watched } from './watch.mjs';
 import { WS, WORKSPACE_ID, PROJECTS_MAX, TRUST_EPOCH, absOf, cwdOk, hostRoots, nameOk, rootOk } from './projects.mjs';
 import { BYPASS_ASK, READ_ONLY_DENY } from './modes.mjs';
 import { quoted, QUOTE_MAX } from './agents/quote.mjs';
+import { codexEvents, derivedId } from './agents/rollout.mjs';
 import { PRODUCT } from './brand.mjs';
 
 export class HttpError extends Error {
@@ -107,6 +108,10 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   const planIds = new Set();
   // and in which store: 'plan' (the first account's) or 'plan:NAME' (another account's folder in the sandbox), from the same list
   const planStores = new Map();
+  // Codex sessions started in the terminal (or anywhere in the sandbox but this page), from the last list: the page's id
+  // for each — made of the account and the thread id (derivedId), never one the sandbox names — -> {thread, account, cwd,
+  // title, created}. Until the page takes one up (adoptTerminalCodex) it has no record of its own.
+  const codexTerm = new Map();
   async function listSessions(q) {
     const { result } = await call({ op: 'sessions.list' });
     let planned = [];
@@ -164,6 +169,33 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
       rows.push({ id: a.id, title: a.title, first_prompt: a.title, branch: '', firstPrompt: a.title, lastPrompt: '', customTitle: '', gitBranch: '',
         modified: a.modified, size: a.size, created: a.created, cwd: a.cwd, project: place(a.id, a.cwd), harness: a.harness, ...(a.account ? { account: a.account } : {}), ...(archived.has(a.id) ? { archived: true } : {}) });
     }
+    // the Codex sessions of the sandbox's own record (rollouts: started in the terminal), those the page has no record of: a
+    // thread the page's record names is that row's (the page's own sessions write rollouts too), shown once
+    let terminalCodex = [];
+    try {
+      const got = (await call({ op: 'codex.sessions' })).result?.sessions;
+      terminalCodex = Array.isArray(got) ? got.slice(0, SESSIONS_MAX) : [];
+    } catch (e) { log(`codex sessions not listed: ${short(e?.message || String(e), 200)}`); }
+    const known = new Set(agentStore ? agentStore.list().filter((a) => a.harness === 'codex' && a.ref).map((a) => a.ref) : []);
+    const taken = new Set(rows.map((r) => r.id));
+    if (codexTerm.size >= 5000) codexTerm.clear();
+    for (const raw of terminalCodex) {
+      const thread = typeof raw?.id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw.id) ? raw.id : null;
+      const account = typeof raw?.account === 'string' && /^[a-z0-9][a-z0-9-]{0,19}$/.test(raw.account) ? raw.account : null;
+      if (!thread || known.has(thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
+      const id = derivedId(`codex-terminal:${account ?? ''}:${thread}`);
+      // (an id of the page's own or of Claude's is never shadowed)
+      if (taken.has(id) || agentStore?.get(id) || sessions.get?.(id)) continue;
+      const r = sessionRow({ ...raw, id }, null);
+      const cwd = raw.cwd;
+      if (!r || typeof cwd !== 'string') continue;
+      const outside = !cwdOk(cwd);
+      if (outside && !inGone(cwd)) continue;
+      taken.add(id);
+      noteCwd(id, cwd);
+      codexTerm.set(id, { thread, account, cwd, title: r.title, created: r.created });
+      rows.push({ ...r, cwd, project: place(id, cwd), harness: 'codex', ...(account ? { account } : {}), ...(outside ? { gone: true } : {}), ...(archived.has(id) ? { archived: true } : {}) });
+    }
     rows.sort((a, b) => b.modified - a.modified);
     const open = new Map(sessions.list().map((s) => [s.id, s]));
     const needle = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 200) : '';
@@ -193,6 +225,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s?.harness) return s.harness;
     const a = agentStore?.get(id);
     if (a) return a.harness;
+    if (codexTerm.has(id)) return 'codex';
     return planIds.has(id) ? 'claude' : 'bedrock';
   }
   // (a session open here on another account of your plan: that account's transcripts — its sandbox folder; else the first's)
@@ -207,6 +240,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s?.harness && s.harness !== 'bedrock') return s.account ?? null;
     const a = agentStore?.get(id);
     if (a) return a.account ?? null;
+    if (codexTerm.has(id)) return codexTerm.get(id).account;
     if (!planStores.has(id)) { try { await listSessions(''); } catch { /* not found: the first account's */ } }
     const st = planStores.get(id);
     return st && st !== 'plan' ? st.slice(5) : null;
@@ -270,8 +304,45 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
 
   // A transcript as events: offset/limit count the SDK's messages (total: how many there are), each message gives one
   // or more events (`messages` and `events` are the same list). tail: the last `tail` messages (more: earlier ones)
+  /** terminalCodex(id) -> a Codex session of the sandbox's own record that the page has no record of ({thread, account, cwd …}),
+   *  from the last list (listed again once when the id is not in it), or null */
+  async function terminalCodex(id) {
+    if (!isUuid(id) || agentStore?.get(id) || sessions.get?.(id)) return null;
+    if (!codexTerm.has(id) && !cwds.has(id)) { try { await listSessions(''); } catch { /* none */ } }
+    return codexTerm.get(id) ?? null;
+  }
+  // its conversation as the page's events (bn-coded's codex.load: Codex's rollout, found by its thread id and account)
+  async function codexHistory(id, t) {
+    const { result } = await call({ op: 'codex.load', id: t.thread, ...(t.account ? { account: t.account } : {}) });
+    if (!Array.isArray(result?.entries)) throw new HttpError(404, 'no such session (Codex no longer has its record)');
+    return { events: codexEvents(result.entries, id), truncated: result.truncated === true };
+  }
+  /** adoptTerminalCodex(id) -> true when the page took up a Codex session of the terminal's: its record is made (ref = the thread
+   *  id, its folder, its account, its conversation as the page's events), so that it is resumed through the same path
+   *  as the page's own and the record owns it from then on. Refused (409) for a folder no longer added: read only. */
+  async function adoptTerminalCodex(id) {
+    const t = await terminalCodex(id);
+    if (!t || !agentStore) return false;
+    if (!cwdOk(t.cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
+    const h = await codexHistory(id, t);
+    if (agentStore.get(id)) return false;   // (taken up meanwhile)
+    agentStore.put(id, { harness: 'codex', ...(t.account ? { account: t.account } : {}), ref: t.thread, cwd: t.cwd, title: t.title, model: null, ...(t.created ? { created: t.created } : {}) });
+    for (const ev of h.events) agentStore.append(id, ev);
+    return true;
+  }
   async function messages(id, offset, limit, tail) {
     if (!isUuid(id)) throw new HttpError(400, 'bad session id');
+    // a Codex session of the terminal's, not taken up here yet: its own record, read without starting Codex
+    const term = await terminalCodex(id);
+    if (term) {
+      const h = await codexHistory(id, term);
+      const all = h.events;
+      const t = int(tail, 1, 2000);
+      const lim = t ?? int(limit, 1, 2000) ?? 500;
+      const off = t !== null ? Math.max(0, all.length - t) : int(offset, 0, 1e6) ?? 0;
+      const events = all.slice(off, off + lim);
+      return { messages: events, events, total: all.length, offset: off, limit: lim, more: t !== null ? off > 0 : off + lim < all.length, truncated: h.truncated };
+    }
     // a session with a subscription's agent: what the page showed of it (the page's record), counted in events
     const kept = agentStore?.get(id) ? agentStore.events(id) : null;
     if (kept) {
@@ -302,6 +373,8 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (!t || t.length > 200 || /[\x00-\x1f\x7f]/.test(t)) throw new HttpError(400, 'a title of 1 to 200 characters, one line');
     const s = sessions.get?.(id);
     if (s) s.title = t;
+    // (a Codex session of the terminal's: the page takes it up first — the title is the page's own record's)
+    if (!agentStore?.get(id) && codexTerm.has(id)) await adoptTerminalCodex(id);
     if (agentStore?.get(id)) { agentStore.put(id, { title: t }); return { ok: true }; }
     if (s && !s.hasTranscript) { s.pendingTitle = t; return { ok: true, pending: true }; }
     try {
@@ -1005,6 +1078,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     const s = sessions.get?.(id);
     if (s && (s.state === 'busy' || s.state === 'starting')) throw new HttpError(409, 'a turn is running in this session: stop it first');
     const a = agentStore?.get(id);
+    if (!a && codexTerm.has(id)) throw new HttpError(409, 'Codex keeps this session (started in the terminal): remove it there — here it can be archived');
     const cwd = await cwdFor(id);
     if (!cwdOk(cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
     if (!a) await notRunning(id);
@@ -1083,7 +1157,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (asked !== undefined && asked !== null && asked !== was) throw new HttpError(409, `that session ran on ${was ? `the account ${was}` : 'the first account'}: it is resumed on it`);
     return was;
   }
-  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
+  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminalCodex, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
     gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
     marketplaces: async () => ({ marketplaces: (await plugins()).marketplaces }), marketplaceAdd, marketplaceRemove, marketplaceUpdate, mcpAdd, mcpRemove,
     ports, stopPort, launch, launchStart, runTasks, runStart, runResults, runShow, terminalCapture,

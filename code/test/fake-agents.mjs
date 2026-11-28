@@ -166,7 +166,9 @@ async function codex(m) {
       log(`thread/start ${JSON.stringify({ approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, dev: Boolean(p.developerInstructions) })}`);
       return { result: { thread: { id: thread.id }, model: 'gpt-x' } };
     case 'thread/resume':
-      if (p.threadId !== 'thr-known') return { error: { code: -32600, message: 'no rollout' } };
+      // (FAKE_THREAD: another thread it has a rollout for — a session started in the terminal; FAKE_SEEN gets what it was asked)
+      if (p.threadId !== 'thr-known' && p.threadId !== process.env.FAKE_THREAD) return { error: { code: -32600, message: 'no rollout' } };
+      seen(`codex resume ${p.threadId} in ${p.cwd}`);
       thread = { id: p.threadId }; return { result: { thread: { id: p.threadId }, model: 'gpt-x' } };
     case 'turn/start': {
       const tid = 'turn-1';
