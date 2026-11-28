@@ -1004,7 +1004,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (/^[0-9a-f]{32,}$/.test(process.env.CODE_CHAT_KEY || '')) {
     const { createChatServer, CHAT_PORT } = await import('./chat.mjs');
     // (Chat's own sandbox, subs-chat: its socket — the workspace's sandbox never runs a Chat conversation)
-    chat = createChatServer({ key: process.env.CODE_CHAT_KEY, planAllowed: on(process.env.CODE_CLAUDE_PLAN), query, log, clientVersion: readVersions().sdk || '0',
+    // (warmAfterMs: its lists read ahead, out of the way of what starts with it — Chat's first open waits for none, JON-1490)
+    chat = createChatServer({ key: process.env.CODE_CHAT_KEY, planAllowed: on(process.env.CODE_CLAUDE_PLAN), query, log, clientVersion: readVersions().sdk || '0', warmAfterMs: 30000,
       egressOff: egress(process.env.TERMINAL_EGRESS) === 'off',
       status: makeStatus({ call: (req, o) => sandboxCall(req, { ...o, sock: CHAT_SOCK }), log }),
       spawnAgent: (a, o) => sandboxAgent(a, { ...o, sock: CHAT_SOCK }), spawn: (a, o) => sandboxProcess(a, { ...o, sock: CHAT_SOCK }) });

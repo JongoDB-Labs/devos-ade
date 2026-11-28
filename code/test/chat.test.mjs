@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createChatServer, ChatStore, readMessages, convKey, firstPrompt, EGRESS_OFF } from '../server/chat.mjs';
+import { makeStatus } from '../server/agents/status.mjs';
 import { defang, defangMentions, quoted, quoteTag, QUOTE_HEAD, QUOTE_TAG } from '../server/agents/quote.mjs';
 import { fakeProc } from './fake-agent-proc.mjs';
 import { fakeQuery } from './fake-sdk.mjs';
@@ -20,7 +21,8 @@ const ALL = { claude: { installed: true, signed: 'yes' }, codex: { installed: tr
   cursor: { installed: true, signed: 'no' }, grok: { installed: false, signed: 'no' }, gemini: { installed: true, signed: 'yes' } };
 
 function server(opts = {}) {
-  const s = createChatServer({ key: KEY, status: statusOf(opts.tools ?? ALL), planAllowed: opts.plan === true, egressOff: opts.egressOff === true,
+  const s = createChatServer({ key: KEY, status: opts.status ?? statusOf(opts.tools ?? ALL), planAllowed: opts.plan === true, egressOff: opts.egressOff === true,
+    warmAfterMs: opts.warmAfterMs ?? 0,
     store: new ChatStore({ file: path.join(dir, `c-${Math.random()}.json`) }),
     spawnAgent: opts.spawnAgent ?? ((o) => { spawned.push(o); return fakeProc(o.tool === 'codex' ? 'codex' : 'acp', opts.scenario ?? 'ok', o.tool); }),
     query: opts.query ?? (() => { throw new Error('no SDK here'); }), spawn: () => null });
@@ -137,6 +139,7 @@ test('a read that fails keeps the last good list; a turn is checked against it w
     st.fail = true;
     assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--zeta', 'plan-claude--eta']);
     assert.equal(st.reads, 2);
+    await new Promise((r) => setTimeout(r, 100));   // (that read ends in the background: /models does not wait for it, JON-1490)
     // (not tried again at once)
     assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--zeta', 'plan-claude--eta']);
     assert.equal(st.reads, 2);
@@ -144,6 +147,7 @@ test('a read that fails keeps the last good list; a turn is checked against it w
     // that list is not refused for the read in flight
     mock.timers.tick(31 * 1000);
     st.fail = false; st.delay = 2500; st.list = ['theta'];
+    const t0 = performance.now();
     const asking = ids(url);
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(st.reads, 3);
@@ -152,9 +156,11 @@ test('a read that fails keeps the last good list; a turn is checked against it w
     assert.equal((await r.json()).choices[0].message.content, 'Hi!');
     assert.deepEqual(st.turns, ['eta']);
     assert.equal(st.reads, 3);
+    // (answered at once with that list: a read after the first is never waited for — JON-1490)
+    assert.deepEqual(await asking, ['plan-claude', 'plan-claude--zeta', 'plan-claude--eta']);
+    assert.ok(performance.now() - t0 < 1500, `took ${Math.round(performance.now() - t0)} ms`);
     // (a model the refresh brings is there once it has ended)
-    await asking;
-    await new Promise((r2) => setTimeout(r2, 800));
+    await new Promise((r2) => setTimeout(r2, 2700));
     assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--theta']);
   } finally { mock.timers.reset(); s.closeAgents(); s.close(); }
 });
@@ -440,4 +446,64 @@ test('the terminal on the internet directly (TERMINAL_EGRESS=host): Chat has its
     const ids = (await (await call(url, '/v1/models')).json()).data.map((m) => m.id);
     assert.ok(ids.includes('plan-codex') && ids.includes('plan-copilot'), ids.join(' '));
   } finally { s.closeAgents(); s.close(); }
+});
+
+test('the sign-in status: an old one is answered at once while it is checked again (Chat\'s model list, JON-1490); the first check is waited for', async () => {
+  let t = 1000, calls = 0, release = null;
+  const status = makeStatus({ ttlMs: 60000, now: () => t, call: async () => {
+    calls++; const n = calls;
+    await new Promise((r) => { release = r; });
+    return { result: { tools: [{ id: 'codex', installed: true, signed: n === 1 ? 'yes' : 'no' }] } };
+  } });
+  const first = status({ stale: true });   // (nothing to answer with yet: the check is waited for)
+  release();
+  assert.equal((await first).tools.codex.signed, 'yes');
+  t += 61000;
+  assert.equal((await status({ stale: true })).tools.codex.signed, 'yes');   // old: at once, and checked again
+  assert.equal(calls, 2);
+  const waiting = status();   // (without stale: the check in flight, as before)
+  release();
+  assert.equal((await waiting).tools.codex.signed, 'no');
+  assert.equal((await status({ stale: true })).tools.codex.signed, 'no');
+  assert.equal(calls, 2);
+});
+
+test('a list that cannot be read (as Copilot\'s while it is not signed in) is tried again in the background: /models never waits for it again (JON-1490)', async () => {
+  const st = { reads: 0, turns: [], delay: 2500, fail: true, list: [] };
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { s, url } = await server({ plan: true, tools: CLAUDE_ONLY, query: listingQuery(st) });
+  try {
+    const fallback = ['plan-claude', 'plan-claude--opus', 'plan-claude--sonnet', 'plan-claude--haiku'];
+    let t0 = performance.now();
+    assert.deepEqual(await ids(url), fallback);   // (the first read: waited for, up to the budget)
+    assert.ok(performance.now() - t0 >= 1900, `took ${Math.round(performance.now() - t0)} ms`);
+    await new Promise((r) => setTimeout(r, 700));   // (it fails)
+    mock.timers.tick(31 * 1000);
+    t0 = performance.now();
+    assert.deepEqual(await ids(url), fallback);
+    assert.ok(performance.now() - t0 < 1000, `took ${Math.round(performance.now() - t0)} ms`);   // (the budget is 2 s)
+    assert.equal(st.reads, 2);   // (tried again, in the background)
+  } finally { mock.timers.reset(); s.closeAgents(); s.close(); }
+});
+
+test('read ahead (warmAfterMs): the status and the lists are read once listening, so the first /models waits for nothing; a sandbox that does not answer yet is asked again', async () => {
+  const st = { reads: 0, turns: [], delay: 1500, list: ['zeta'] };
+  const { s, url } = await server({ plan: true, tools: CLAUDE_ONLY, query: listingQuery(st), warmAfterMs: 50 });
+  try {
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(st.reads, 1);
+    const t0 = performance.now();
+    assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--zeta']);
+    assert.ok(performance.now() - t0 < 1000, `took ${Math.round(performance.now() - t0)} ms`);   // (a read takes 1.5 s)
+    assert.equal(st.reads, 1);
+  } finally { s.closeAgents(); s.close(); }
+  let asked = 0;
+  const st2 = { reads: 0, turns: [], delay: 0, list: ['eta'] };
+  const flaky = async () => (++asked < 3 ? { tools: {}, checked: null, error: 'the sandbox did not say' } : { tools: CLAUDE_ONLY, checked: 1 });
+  const k = await server({ plan: true, status: flaky, query: listingQuery(st2), warmAfterMs: 40 });
+  try {
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(asked, 4);   // (three tries ahead, the third answered; then the lists' own ask)
+    assert.equal(st2.reads, 1);
+  } finally { k.s.closeAgents(); k.s.close(); }
 });

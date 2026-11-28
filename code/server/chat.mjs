@@ -43,8 +43,9 @@ const MAX_RECORDS = 500;
 const LIST_TTL = 10 * 60000;         // a subscription's list of models is read again after this long (Open WebUI asks /models often)
 const LIST_RETRY = 30000;            // ... or this long after a read that failed (the last good list stays meanwhile)
 const LIST_TIMEOUT = 30000;          // one read: an agent started, asked, and stopped
-const LIST_BUDGET = 2000;            // /models waits this long for a read, then answers with what it has (Open WebUI gives up on a
-                                     // slow list after about 10 s and would then drop even plan-<tool>); the read goes on and fills the cache
+const LIST_BUDGET = 2000;            // /models waits this long for a tool's first read, then answers with what it has (Open WebUI gives
+                                     // up on a slow list after about 10 s and would then drop even plan-<tool>); the read goes on and fills
+                                     // the cache. A later read is never waited for: Open WebUI asks at every Chat it opens (JON-1490)
 const LIST_FOLDER = '0'.repeat(32);  // the folder those agents start in (no conversation's: an empty folder, as theirs are)
 // What Claude is told in a Chat conversation (its own system prompt, recorded with the conversation)
 export const CHAT_SYSTEM = 'You are Claude, made by Anthropic, answering in a chat app (Open WebUI) on the user\'s own Claude plan. Reply to the conversation in Markdown. You have no tools, files or web access here.';
@@ -151,10 +152,12 @@ const sse = (res, o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
  *   status() -> {tools: {id: {installed, signed}}} (agents/status.mjs)
  *   spawnAgent({tool, mode: 'chat', chat}) -> a process (spawn-client's sandboxAgent)
  *   query: the Agent SDK's query; spawn: its spawnClaudeCodeProcess (sandboxProcess, with {plan, chat})
+ *   warmAfterMs: once listening, the sign-in status and the lists read this long after (and again while the sandbox does
+ *   not answer, up to 3 times), so the first Chat after a start finds them (0: on the first ask, as in the tests)
  */
 export const EGRESS_OFF = 'Your subscriptions are not Chat models while the sandbox has no internet (Settings › Claude Code › Sandbox internet access: Off): they could not reach their providers.';
 export function createChatServer({ key, status, planAllowed = false, egressOff = false, spawnAgent, query, spawn, store = new ChatStore(), log = () => {},
-  clientVersion = '0', sandboxChatDir = process.env.BN_SANDBOX_CHAT_DIR || '/home/claude/.bn-chat' }) {
+  clientVersion = '0', sandboxChatDir = process.env.BN_SANDBOX_CHAT_DIR || '/home/claude/.bn-chat', warmAfterMs = 0 }) {
   if (!/^[0-9a-f]{32,}$/.test(key || '')) throw new Error('CODE_CHAT_KEY missing or weak (32+ hex characters)');
   const want = Buffer.from(`Bearer ${key}`);
   const authed = (req) => {
@@ -218,11 +221,14 @@ export function createChatServer({ key, status, planAllowed = false, egressOff =
   }
   // (a failed read keeps the last good list: `good` stays true once a read has worked)
   const listNow = (tool) => lists.get(tool)?.models ?? (tool === 'claude' ? CLAUDE_PLAN_FALLBACK : []);
-  // for /models: the read if it is done within LIST_BUDGET, else what there is now (the read goes on for the next ask)
+  // for /models: once a read of the tool has ended, what there is now, at once (a read that is due starts and goes on for the
+  // next ask); before that, the first read if it is done within LIST_BUDGET, else what there is now
   async function listWithin(tool) {
+    const p = planModels(tool);
+    if ((lists.get(tool)?.at ?? 0) > 0) return listNow(tool);
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve(listNow(tool)), LIST_BUDGET); });
-    try { return await Promise.race([planModels(tool), late]); } finally { clearTimeout(timer); }
+    try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
   }
   // for a turn's model id: the last good list (a refresh in flight is no reason to refuse a model), and with none yet the
   // read in flight, which ends within LIST_TIMEOUT
@@ -237,7 +243,7 @@ export function createChatServer({ key, status, planAllowed = false, egressOff =
   // once for every model it offers (plan-<tool>--<model>: agents/tools.mjs), as many as its own picker in the Terminal
   async function models() {
     if (egressOff) return [];
-    const st = await status();
+    const st = await status({ stale: true });
     const here = Object.values(HARNESSES).filter((h) => {
       const t = st?.tools?.[h.id];
       if (h.noChat || !t?.installed || t.signed === 'no') return false;
@@ -464,5 +470,16 @@ export function createChatServer({ key, status, planAllowed = false, egressOff =
     }
   });
   server.closeAgents = () => { for (const f of [...running.keys()]) release(f); };
+  if (warmAfterMs > 0) {
+    let tries = 0;
+    const warm = () => {
+      tries++;
+      status().then((st) => {
+        if (st?.error) { if (tries < 3) setTimeout(warm, warmAfterMs).unref(); return undefined; }
+        return models();
+      }).catch((e) => log(`chat: the lists not read ahead (${said(e?.message || String(e), 200)})`));
+    };
+    server.once('listening', () => setTimeout(warm, warmAfterMs).unref());
+  }
   return server;
 }

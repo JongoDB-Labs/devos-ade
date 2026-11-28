@@ -6,9 +6,11 @@ import { HARNESSES } from './tools.mjs';
 const SIGNED = ['yes', 'no', 'unknown'];
 const NAME = /^[a-z0-9][a-z0-9-]{0,19}$/;   // an account's name (subscriptions)
 
+// status({stale}): an old answer at once while the check runs again for the next ask (Chat's model list: Open WebUI waits
+// for it at every Chat it opens, JON-1490); the first check is waited for either way
 export function makeStatus({ call, ttlMs = 60000, now = () => Date.now(), log = () => {} }) {
   let cache = null, at = 0, inflight = null;
-  return async function status({ fresh = false } = {}) {
+  return async function status({ fresh = false, stale = false } = {}) {
     if (!fresh && cache && now() - at < ttlMs) return cache;
     if (!inflight) {
       inflight = call({ op: 'subscriptions.status' }, { timeoutMs: 75000 })
@@ -33,6 +35,7 @@ export function makeStatus({ call, ttlMs = 60000, now = () => Date.now(), log = 
         })
         .finally(() => { inflight = null; });
     }
+    if (stale && !fresh && cache) return cache;
     return inflight;
   };
 }
