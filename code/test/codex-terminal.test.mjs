@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createServer } from '../server/main.mjs';
 import { Projects } from '../server/projects.mjs';
-import { AgentStore } from '../server/agents/store.mjs';
+import { AgentStore, MAX_FORGOTTEN } from '../server/agents/store.mjs';
 import { derivedId, codexEvents, patchFiles } from '../server/agents/rollout.mjs';
 import { SandboxError } from '../server/spawn-client.mjs';
 import { fakeQuery } from './fake-sdk.mjs';
@@ -230,4 +230,49 @@ test('the rollout reader: what Codex writes, as the page\'s events — bounded, 
   assert.equal(a.length, 5000);
   assert.deepEqual(a.slice(-2).map((e) => e.uuid), b.slice(-2).map((e) => e.uuid));
   assert.notEqual(a.at(-1).uuid, codexEvents(many, 't').at(-1).uuid);
+});
+
+const T7 = '01984a00-0000-7000-8000-000000000007', T8 = '01984a00-0000-7000-8000-000000000008';
+
+test('a deleted Codex session stays gone: its rollout stays in Codex\'s store, the page forgets the thread (also after a restart)', async () => {
+  // a session the page started (its record, ref = T7): its rollout is listed by the sandbox too
+  const mine = crypto.randomUUID();
+  store.put(mine, { harness: 'codex', ref: T7, cwd: '/workspace', title: 'mine' });
+  state.claude = []; state.codex = [row(T7, '/workspace')];
+  assert.ok(!(await listed()).some((r) => r.id === idOf(null, T7)), 'one row at most: the page\'s');
+  assert.equal((await req('POST', `/api/sessions/${mine}/delete`, { confirm: mine })).status, 200);
+  assert.equal(store.get(mine), null);
+  assert.ok(!(await listed()).some((r) => r.id === idOf(null, T7) || r.id === mine), 'not back as a Terminal row');
+  // a restart: a fresh store over the same folder reads the file (mode 600), the listing leaves the thread out
+  const f = `${dirs[1]}/forgotten.json`;
+  assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), [`:${T7}`]);
+  assert.equal(new AgentStore({ dir: dirs[1] }).isForgotten(null, T7), true);
+  assert.equal(new AgentStore({ dir: dirs[1] }).isForgotten('work', T7), false, 'the account is part of it');
+  assert.ok(!fs.readdirSync(dirs[1]).some((n) => n.startsWith('.forgotten-')), 'written whole: no temporary file left');
+  // a Terminal row taken up (adopted) and then deleted: gone too, on its account
+  state.codex = [row(T8, '/workspace', { account: 'work' })];
+  state.loads[`work:${T8}`] = { entries: ROLLOUT.slice(1, 2) };
+  const id = idOf('work', T8);
+  await listed();
+  assert.equal((await req('POST', `/api/sessions/${id}/title`, { title: 'Mine' })).status, 200);
+  assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
+  assert.ok(!(await listed()).some((r) => r.id === id));
+  assert.ok(!calls.some((c) => c.op === 'sessions.delete'), 'Codex\'s own file is never touched');
+});
+
+test('the forgotten threads are bounded: the newest MAX_FORGOTTEN', () => {
+  const d = tmp('bncxf');
+  const s = new AgentStore({ dir: d });
+  const th = (i) => `01984a00-0000-7000-8000-${String(i).padStart(12, '0')}`;
+  for (let i = 0; i < MAX_FORGOTTEN + 5; i++) s.forgetThread(null, th(i));
+  assert.equal(s.isForgotten(null, th(0)), false);
+  assert.equal(s.isForgotten(null, th(4)), false);
+  assert.equal(s.isForgotten(null, th(5)), true);
+  assert.equal(s.isForgotten(null, th(MAX_FORGOTTEN + 4)), true);
+  const again = new AgentStore({ dir: d });
+  assert.equal(again.loadForgotten().length, MAX_FORGOTTEN);
+  s.forgetThread(null, 'bad ref with spaces');
+  assert.equal(s.loadForgotten().length, MAX_FORGOTTEN);
+  fs.rmSync(d, { recursive: true, force: true });
 });

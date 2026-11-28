@@ -11,7 +11,7 @@ import { STATE_DIR } from '../githosts.mjs';
 import { isUuid, short } from '../validate.mjs';
 import { harnessOk } from './tools.mjs';
 
-export const MAX_SESSIONS = 300, MAX_BYTES = 2 << 20;
+export const MAX_SESSIONS = 300, MAX_BYTES = 2 << 20, MAX_FORGOTTEN = 2000;
 const KEPT = new Set(['user', 'text', 'thinking', 'tool_use', 'tool_result', 'result', 'local', 'error', 'watch']);
 const REF = /^[\x21-\x7e]{1,200}$/;
 
@@ -19,6 +19,7 @@ export class AgentStore {
   constructor({ dir = path.join(STATE_DIR, 'agents'), now = () => Date.now() } = {}) {
     this.dir = dir; this.now = now;
     this.index = null;   // id -> row, read on first use
+    this.forgotten = null;
   }
 
   load() {
@@ -40,6 +41,33 @@ export class AgentStore {
     const tmp = path.join(this.dir, `.index-${crypto.randomBytes(6).toString('hex')}`);
     fs.writeFileSync(tmp, JSON.stringify([...this.load().values()]), { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, path.join(this.dir, 'index.json'));
+  }
+
+  // Codex threads the page's menu deleted (forgotten.json beside the index, mode 600, written whole: tmp then rename): Codex
+  // keeps the rollout, so the terminal listing leaves these out. Newest MAX_FORGOTTEN kept; read once.
+  loadForgotten() {
+    if (this.forgotten) return this.forgotten;
+    this.forgotten = [];
+    let rows = [];
+    try { rows = JSON.parse(fs.readFileSync(path.join(this.dir, 'forgotten.json'), 'utf8')); } catch { rows = []; }
+    for (const k of Array.isArray(rows) ? rows : []) if (typeof k === 'string' && REF.test(k) && !this.forgotten.includes(k)) this.forgotten.push(k);
+    this.forgotten = this.forgotten.slice(-MAX_FORGOTTEN);
+    return this.forgotten;
+  }
+  forgottenKey(account, ref) { return `${account ?? ''}:${ref}`; }
+  isForgotten(account, ref) { return this.loadForgotten().includes(this.forgottenKey(account, ref)); }
+  forgetThread(account, ref) {
+    if (typeof ref !== 'string' || !REF.test(ref)) return;
+    const k = this.forgottenKey(account, ref), list = this.loadForgotten();
+    if (list.includes(k)) return;
+    list.push(k);
+    if (list.length > MAX_FORGOTTEN) list.splice(0, list.length - MAX_FORGOTTEN);
+    try {
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      const tmp = path.join(this.dir, `.forgotten-${crypto.randomBytes(6).toString('hex')}`);
+      fs.writeFileSync(tmp, JSON.stringify(list), { mode: 0o600, flag: 'wx' });
+      fs.renameSync(tmp, path.join(this.dir, 'forgotten.json'));
+    } catch { /* best effort: forgotten until the next restart */ }
   }
 
   list() { return [...this.load().values()].sort((a, b) => b.modified - a.modified); }

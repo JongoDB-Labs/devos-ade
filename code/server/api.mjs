@@ -182,7 +182,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     for (const raw of terminalCodex) {
       const thread = typeof raw?.id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw.id) ? raw.id : null;
       const account = typeof raw?.account === 'string' && /^[a-z0-9][a-z0-9-]{0,19}$/.test(raw.account) ? raw.account : null;
-      if (!thread || known.has(thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
+      if (!thread || known.has(thread) || agentStore?.isForgotten(raw.account ?? null, thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
       const id = derivedId(`codex-terminal:${account ?? ''}:${thread}`);
       // (an id of the page's own or of Claude's is never shadowed)
       if (taken.has(id) || agentStore?.get(id) || sessions.get?.(id)) continue;
@@ -1084,7 +1084,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (!a) await notRunning(id);
     if (s?.open) s.close();
     let none = false;
-    if (a) agentStore.remove(id);
+    if (a) { if (a.harness === 'codex' && a.ref) agentStore.forgetThread(a.account ?? null, a.ref); agentStore.remove(id); }
     else {
       try {
         await call({ op: 'sessions.delete', id, ...cwdField(cwd), ...storeField(id) });
