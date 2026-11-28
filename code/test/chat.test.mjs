@@ -160,7 +160,7 @@ test('a read that fails keeps the last good list; a turn is checked against it w
     assert.deepEqual(await asking, ['plan-claude', 'plan-claude--zeta', 'plan-claude--eta']);
     assert.ok(performance.now() - t0 < 1500, `took ${Math.round(performance.now() - t0)} ms`);
     // (a model the refresh brings is there once it has ended)
-    await new Promise((r2) => setTimeout(r2, 2700));
+    await new Promise((r2) => setTimeout(r2, 3500));
     assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--theta']);
   } finally { mock.timers.reset(); s.closeAgents(); s.close(); }
 });
@@ -477,7 +477,7 @@ test('a list that cannot be read (as Copilot\'s while it is not signed in) is tr
     let t0 = performance.now();
     assert.deepEqual(await ids(url), fallback);   // (the first read: waited for, up to the budget)
     assert.ok(performance.now() - t0 >= 1900, `took ${Math.round(performance.now() - t0)} ms`);
-    await new Promise((r) => setTimeout(r, 700));   // (it fails)
+    await new Promise((r) => setTimeout(r, 1500));   // (it fails, 2.5 s after it started)
     mock.timers.tick(31 * 1000);
     t0 = performance.now();
     assert.deepEqual(await ids(url), fallback);
@@ -490,7 +490,7 @@ test('read ahead (warmAfterMs): the status and the lists are read once listening
   const st = { reads: 0, turns: [], delay: 1500, list: ['zeta'] };
   const { s, url } = await server({ plan: true, tools: CLAUDE_ONLY, query: listingQuery(st), warmAfterMs: 50 });
   try {
-    await new Promise((r) => setTimeout(r, 2500));
+    await new Promise((r) => setTimeout(r, 3500));
     assert.equal(st.reads, 1);
     const t0 = performance.now();
     assert.deepEqual(await ids(url), ['plan-claude', 'plan-claude--zeta']);
@@ -506,4 +506,10 @@ test('read ahead (warmAfterMs): the status and the lists are read once listening
     assert.equal(asked, 4);   // (three tries ahead, the third answered; then the lists' own ask)
     assert.equal(st2.reads, 1);
   } finally { k.s.closeAgents(); k.s.close(); }
+  // closed before it reads ahead: nothing is read
+  let asked3 = 0;
+  const c = await server({ plan: true, status: async () => { asked3++; return { tools: CLAUDE_ONLY, checked: 1 }; }, query: listingQuery({ reads: 0, turns: [], delay: 0, list: [] }), warmAfterMs: 150 });
+  c.s.close();
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(asked3, 0);
 });

@@ -243,6 +243,9 @@ export function createChatServer({ key, status, planAllowed = false, egressOff =
   // once for every model it offers (plan-<tool>--<model>: agents/tools.mjs), as many as its own picker in the Terminal
   async function models() {
     if (egressOff) return [];
+    // (the last sign-in status, however old, while it is checked again: a tool signed in or out since shows for one more
+    // ask at most — the ask after has the new one. Waiting instead is what made Chat late, at every open after a minute
+    // away, JON-1490; a turn still checks it first, so a tool signed out since is refused there)
     const st = await status({ stale: true });
     const here = Object.values(HARNESSES).filter((h) => {
       const t = st?.tools?.[h.id];
@@ -471,15 +474,23 @@ export function createChatServer({ key, status, planAllowed = false, egressOff =
   });
   server.closeAgents = () => { for (const f of [...running.keys()]) release(f); };
   if (warmAfterMs > 0) {
-    let tries = 0;
-    const warm = () => {
+    let tries = 0, timer = null, closed = false;
+    const later = () => { timer = setTimeout(warm, warmAfterMs); timer.unref(); };
+    function warm() {
+      if (closed) return;
       tries++;
       status().then((st) => {
-        if (st?.error) { if (tries < 3) setTimeout(warm, warmAfterMs).unref(); return undefined; }
+        if (closed) return undefined;
+        if (st?.error) {
+          if (tries < 3) later();
+          else log('chat: the lists not read ahead (the sandbox did not answer): the first Chat reads them');
+          return undefined;
+        }
         return models();
       }).catch((e) => log(`chat: the lists not read ahead (${said(e?.message || String(e), 200)})`));
-    };
-    server.once('listening', () => setTimeout(warm, warmAfterMs).unref());
+    }
+    server.once('listening', later);
+    server.once('close', () => { closed = true; clearTimeout(timer); });
   }
   return server;
 }
