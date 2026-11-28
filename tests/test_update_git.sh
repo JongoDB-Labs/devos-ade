@@ -313,6 +313,7 @@ _setup_stubs() { # every step of cmd_setup stubbed: only its own order and the r
   done
   cmd_test() { [ -z "${FAKE_TEST_FAIL:-}" ] || die "1 check(s) failed"; }
   upd_hash() { echo stub; }   # (the step digests ask Docker: tests/test_update_mode.sh)
+  _upd_containers() { :; }   # (and so do setup's own reads of the containers, JON-1488)
   SETUP_REMOTE_MODE=''
 }
 

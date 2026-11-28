@@ -566,22 +566,27 @@ test_a_key_a_step_reads_still_runs_it() {
 
 # JON-1488: a new install's setup. The Terminal and Code page hooks recreate LiteLLM and Open WebUI after the web search check,
 # the web app sign-in and the Open WebUI syncs ran: those run again in setup, each only when its container moved, so the first
-# update runs none of them. _um_setup_hooks LITELLM_AFTER OWUI_AFTER [norerun] — setup's order, the hooks moving the containers
-# given ('' : that one stays), then setup_rerun_moved (not with norerun: the setup before JON-1488); what ran, in order. Called
-# without $(): the containers the hooks leave are the update's after it.
+# update runs none of them. _um_setup_hooks LITELLM_AFTER OWUI_AFTER [norerun|update] — setup's order (cmd_setup's reads of the
+# containers where it makes them), the hooks moving the containers given ('' : that one stays), then setup_rerun_moved;
+# norerun: the setup before JON-1488; update: in update mode. What ran, in order. Called without $(): the containers the hooks
+# leave are the update's after it.
 _um_setup_hooks() {
-  local g
+  local g old=0
   websearch_after_start() { echo websearch-again >> "$TMP/ran"; }
   _setup_portal_signin() { echo signin-again >> "$TMP/ran"; }
   _setup_owui_syncs() { echo syncs-again >> "$TMP/ran"; }
-  : > "$TMP/ran"; upd_begin; UPD_MODE=0
-  for g in settings prices litellm_config voice stt_service keys searxng websearch; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
-  UPD_SAW_LITELLM="$(_upd_container_of litellm)"
-  for g in gitserver signin syncs; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
-  UPD_SAW_OWUI="$(_upd_container_of open-webui)"
+  [ "${3:-}" != norerun ] || old=1
+  : > "$TMP/ran"; upd_begin; UPD_MODE=0; [ "${3:-}" != update ] || UPD_MODE=1
+  for g in settings prices litellm_config voice stt_service keys searxng; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
+  [ "$old" = 1 ] || upd_containers_now
+  upd_gate websearch "step websearch" why sh -c "echo websearch >> '$TMP/ran'"
+  [ "$old" = 1 ] || { UPD_SAW_LITELLM="$(_upd_container_of litellm)"; upd_forget_containers; }
+  upd_gate gitserver "step gitserver" why sh -c "echo gitserver >> '$TMP/ran'"
+  if [ "$old" = 1 ]; then upd_forget_containers; else upd_containers_now; fi
+  for g in signin syncs; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
+  [ "$old" = 1 ] || { UPD_SAW_OWUI="$(_upd_container_of open-webui)"; upd_forget_containers; }
   [ -z "$1" ] || LITELLM_CTR="$1"; [ -z "$2" ] || OWUI_CTR="$2"   # the hooks
-  upd_forget_containers
-  [ "${3:-}" = norerun ] || setup_rerun_moved 2>/dev/null
+  if [ "$old" = 1 ]; then upd_forget_containers; else upd_containers_now; setup_rerun_moved 2>/dev/null; fi
   for g in codedefault gitafter smoke; do upd_gate "$g" "step $g" why sh -c "echo $g >> '$TMP/ran'"; done
   upd_commit
   tr '\n' ' ' < "$TMP/ran" | sed 's/ $//'
@@ -633,4 +638,18 @@ test_a_container_gone_or_a_setup_that_records_nothing_runs_nothing_again() {
   UPD_RECORD=1
   if upd_moved litellm ''; then echo "moved with nothing seen" >&2; return 1; fi
   upd_moved litellm "/p-litellm-1 L1 2026-11-01T10:00:00Z" || { echo "a recreated LiteLLM not seen" >&2; return 1; }
+}
+
+test_an_update_reads_the_containers_as_often_as_before() {
+  _um_setup; _um_setup_hooks '' '' > /dev/null
+  # each read of the containers: one `dc ps -q litellm open-webui` (and one docker inspect)
+  dc() { case "$*" in "ps -q litellm open-webui") echo read >> "$TMP/reads"; printf 'c1\nc2\n' ;; "ps -q code terminal") [ -z "$CODE_CTR" ] || printf '%s\n' $CODE_CTR ;; "ps -q forgejo") printf '%s\n' "$FORGEJO_CTR" ;; esac; return 0; }
+  : > "$TMP/reads"; _um_setup_hooks '' '' update > "$TMP/out"
+  assert_eq "$(cat "$TMP/out")" ""
+  # the check's digest and what it saw; the sign-in's and the syncs' and what they saw; after the hooks (nothing moved: none
+  # of the three runs); the smoke test's own. Before JON-1488: the check, the sign-in, the syncs, the smoke test, each its own.
+  assert_eq "$(wc -l < "$TMP/reads" | tr -d ' ')" 4
+  # a setup, as before JON-1488: each of the four its own read; now the same four
+  : > "$TMP/reads"; _um_setup_hooks '' '' norerun > /dev/null; assert_eq "$(wc -l < "$TMP/reads" | tr -d ' ')" 4
+  : > "$TMP/reads"; _um_setup_hooks '' '' > /dev/null; assert_eq "$(wc -l < "$TMP/reads" | tr -d ' ')" 4
 }

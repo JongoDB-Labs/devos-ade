@@ -123,8 +123,10 @@ the code):
 - `Old images cleaned up`
 - `Open WebUI image`
 - `Open WebUI syncs (models, prices, banner)`
+- `Open WebUI syncs again`
 - `Open WebUI with your subscriptions`
 - `Web app sign-in and Chat's API key`
+- `Web app sign-in again`
 - `Ports and settings in .env`
 - `Prices`
 - `Services run the pinned images`
@@ -132,6 +134,7 @@ the code):
 - `Terminal: its key and project folders`
 - `Voice`
 - `Web search check`
+- `Web search check again`
 - `What's new`
 - `other`
 
