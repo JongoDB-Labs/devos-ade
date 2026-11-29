@@ -521,7 +521,9 @@ function sendLayouts(leaving: boolean): void {
   if (!devices.length) return;
   const l = get().prefs.layout;
   const body = Object.fromEntries(devices.map((d) => [d, lay.isDefault(l[d], d) ? null : l[d]]));
-  void api.putLayout(body, leaving).then(
+  const save = api.putLayout(body, leaving);
+  for (const d of devices) void edits.sent(d, save).catch(() => undefined);   // (marked again when it settles: a copy read meanwhile is older)
+  void save.then(
     () => { for (const d of devices) keptLayout(d, body[d] !== null); },
     // (not kept: it goes again with the next change or reconnect — unless the backend refused it, which it would again)
     (e) => { if (!(e instanceof api.ApiError && e.status >= 400 && e.status < 500)) for (const d of devices) layoutDirty.add(d); },
@@ -680,8 +682,8 @@ export function defaultModel(s: AppState = get()): string {
 function rememberModel(model: string): void {
   const settingsDefault = get().models?.settingsDefault ?? null;
   setPrefs((p) => (p.model === model && p.modelSetting === settingsDefault ? p : { ...p, model, modelSetting: settingsDefault }));
-  edits.mark('model');
-  void api.putPrefs({ model, settingsDefault }).catch(() => undefined);
+  // (marked when the pick is set — setModel — and again when the save settles: a copy read meanwhile is older)
+  void edits.sent('model', api.putPrefs({ model, settingsDefault })).catch(() => undefined);
 }
 
 /** What the backend keeps for your sign-in, taken over by this browser (at the start, and again after a reconnect: a
@@ -2226,6 +2228,7 @@ export async function setModel(name: string): Promise<boolean> {
   }
   const prevPref = get().prefs.model;
   setPrefs((p) => ({ ...p, model }));
+  edits.pick('model');   // (at the pick, not at the switch's answer — up to 60 s: a reconnect's older copy must not show meanwhile)
   const v = activeView();
   if (!v || v.state === 'closed') {
     rememberModel(model);
@@ -2240,6 +2243,7 @@ export async function setModel(name: string): Promise<boolean> {
   }
   updateView(v.id, (x) => (x.model === model ? { ...x, model: prev } : x));
   setPrefs((p) => (p.model === model ? { ...p, model: prevPref } : p));
+  edits.unpick('model');   // (rolled back: the kept copy is what stands)
   const was = get().models?.models.find((m) => m.id === prev || m.alias === prev)?.name || prev || 'the model before';
   if (r.said) toast(`Still on ${was}`, 'error', undefined, r.said);
   else toast(`Still on ${was}: ${r.error || 'the switch did not go through'}`, 'error');

@@ -45,8 +45,24 @@ export const STARRED_MAX = 50;
 export function localEdits() {
   let n = 0;
   const at = new Map<string, number>();
+  const before = new Map<string, number | undefined>();
   return {
     mark(what: Device | 'model'): void { at.set(what, ++n); },
+    /** A change made now whose own answer can take long (a model switch on an open session): marked at once; unpick
+     *  takes the mark back when it is rolled back (an earlier change stays marked). */
+    pick(what: Device | 'model'): void { before.set(what, at.get(what)); at.set(what, ++n); },
+    unpick(what: Device | 'model'): void {
+      const b = before.get(what);
+      if (b === undefined) at.delete(what); else at.set(what, b);
+    },
+    /** A change on its way to the backend: marked now, and again when the save settles — a copy read between the two
+     *  may predate the save landing (a reconnect within a moment of a click). Passes the save's answer on. */
+    sent<T>(what: Device | 'model', save: Promise<T>): Promise<T> {
+      at.set(what, ++n);
+      const again = () => { at.set(what, ++n); };
+      save.then(again, again);
+      return save;
+    },
     now: (): number => n,
     since: (what: Device | 'model', asked: number): boolean => (at.get(what) ?? 0) > asked,
   };

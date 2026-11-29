@@ -356,3 +356,36 @@ test('local changes against a copy read from the backend: one made after the rea
   assert.equal(e.since('model', asked), true);
   assert.equal(e.since('desktop', e.now()), false, 'a copy read after it');
 });
+
+test('an edit being sent counts as newer than a copy read meanwhile, and again once the send settles (JON-1065)', async () => {
+  const e = localEdits();
+  let done!: (v: number) => void;
+  const send = new Promise<number>((r) => { done = r; });
+  const p = e.sent('desktop', send);
+  const asked = e.now();   // (a reconnect's read began after the click, before the save landed)
+  assert.equal(e.since('desktop', asked), false, 'nothing since while it is on its way: the mark of the click');
+  done(1);
+  assert.equal(await p, 1, 'the save\'s own answer is passed on');
+  assert.equal(e.since('desktop', asked), true, 'the save landed after the copy was read: the copy may be older than it');
+  assert.equal(e.since('tablet', asked), false, 'per thing changed');
+  // (a refused or failed save settles too: the layout stays dirty for the next try, and never loses to an older copy)
+  const f = e.sent('model', Promise.reject(new Error('down')));
+  const a2 = e.now();
+  await f.catch(() => undefined);
+  assert.equal(e.since('model', a2), true);
+  assert.equal(e.since('model', e.now()), false, 'a copy read after it is not older');
+});
+
+test('a model picked during an open session\'s switch is marked at the pick, before the switch is answered (JON-1065)', () => {
+  const e = localEdits();
+  const asked = e.now();   // (the reconnect read began, then the pick, then the copy lands — the switch reply is not in yet)
+  e.pick('model');
+  assert.equal(e.since('model', asked), true, 'the older copy does not show over the pick');
+  // (the switch failed: the pick is rolled back, and the mark is dropped so the kept copy — what the backend still has — may be taken)
+  e.unpick('model');
+  assert.equal(e.since('model', asked), false, 'a copy read before the pick is the truth again');
+  e.mark('model');
+  e.pick('model');
+  e.unpick('model');
+  assert.equal(e.since('model', asked), true, 'an earlier real edit stays marked');
+});
