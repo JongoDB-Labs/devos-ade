@@ -70,6 +70,8 @@ body.tp-dragging, body.tp-dragging * { user-select: none; cursor: col-resize; }
 .tp-form input[type="text"] { min-height: 36px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
 .tp-form input[type="text"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tp-check { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+/* (a 24 px box: the WCAG 2.2 minimum target; the browser's own checkbox measured about 23 px at 320 px, JON-1220) */
+.tp-check input[type="checkbox"] { inline-size: 24px; block-size: 24px; margin: 0; flex: none; }
 .tp-form-msg { margin: 4px 0 0; color: var(--bad); font-size: 13px; }
 .tp-form-actions { display: flex; gap: 8px; margin: 6px 0 0; }
 
