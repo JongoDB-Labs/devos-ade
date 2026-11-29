@@ -6,6 +6,8 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.82.3] - 2026-11-29
+
 ### Changed
 
 - **OpenAI Codex CLI 0.164.0 → 0.172.0 in the Terminal.** Among its changes: newer OpenAI models in its list, a side panel beside the main conversation in its own screen, Tab completion for slash commands, and MCP servers that start on their first use. Checked against the real 0.172.0 with a stand-in model before the bump: Chat's Codex is offered the same tools as before (none that runs commands, changes files or searches the web); the Code page starts, runs, asks before a command, resumes and lists Codex sessions as before; Codex still keeps everything in its account folder, and its background server and self-updates stay off. (JON-1240)
@@ -13,6 +15,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 ### Fixed
 
 - **A Codex update no longer leaves Codex out of the Terminal.** Since v0.48.2 the Terminal's build downloads Codex's whole package, but the tool that moves the pinned versions kept taking the checksum of Codex's bare program. Every Codex version it wrote failed the build's check, so the Terminal was built without Codex, and Codex had to stay at 0.164.0. The tool now takes the package's checksum, and a test checks that each tool's checksum is taken from the file the build downloads. (JON-1240)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.82.2] - 2026-11-29
 
