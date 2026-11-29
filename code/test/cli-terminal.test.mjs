@@ -231,7 +231,7 @@ for (const tool of ['copilot', 'grok', 'gemini']) {
     assert.deepEqual([store.get(id).harness, store.get(id).ref, store.get(id).title], [tool, idn(tool, 4), 'Mine']);
     assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
     assert.equal(store.get(id), null);
-    assert.equal(store.isForgotten(null, idn(tool, 4)), true);
+    assert.equal(store.isForgotten(null, idn(tool, 4), tool), true);
     assert.ok(!(await listed()).some((r) => r.id === id), 'not back as a terminal row');
     const spawned = spawns.length;
     assert.equal((await req('POST', `/api/sessions/${id}/title`, { title: 'Again' })).status, 404);
@@ -262,7 +262,7 @@ test('a resume that fell back to a new session forgets the old one, so it is not
     await idle(id);
   } finally { state.scenario = 'remembers'; }
   assert.notEqual(store.get(id).ref, idn(tool, 7), 'the record follows the new session');
-  assert.equal(store.isForgotten(null, idn(tool, 7)), true);
+  assert.equal(store.isForgotten(null, idn(tool, 7), tool), true);
   assert.equal((await listed()).filter((x) => x.id === id).length, 1);
   srv.mgr.get(id).close();
   assert.equal((await req('POST', `/api/sessions/${id}/delete`, { confirm: id })).status, 200);
@@ -357,4 +357,25 @@ test('Grok\'s reader maps its session updates with the live ACP code: a prompt i
   assert.deepEqual([ev[0].text, ev[2].name, ev[2].input.command, ev[3].is_error, ev[3].text, ev[4].name, ev[5].text, ev[6].text, ev[7].text], ['Run it', 'Bash', 'npm test', true, 'boom', 'TodoWrite', 'Done now', 'Second', 'last']);
   assert.equal(ev[0].uuid, acpHistory('grok', [upd({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'x' } })], 'seed')[0].uuid);
   assert.ok(!ev.some((e) => e.type === 'delta' || e.type === 'thinking_delta' || e.type === 'local'));
+});
+
+test('a deleted session is forgotten by tool: an old Codex entry (account:ref, as v0.81.0 kept it) still hides its session; a Copilot delete hides no other tool\'s session of the same id', () => {
+  const dir = fs.mkdtempSync(`${process.env.TMPDIR || '/tmp'}/forgot-`);
+  try {
+    const id = '0f6b2c52-4d6e-4a1b-8e0c-5a1f4b9d7c11';
+    fs.writeFileSync(`${dir}/forgotten.json`, JSON.stringify([`:${id}`, `work:${id}`]));
+    const s = new AgentStore({ dir });
+    assert.equal(s.isForgotten(null, id), true, 'the old Codex key');
+    assert.equal(s.isForgotten(null, id, 'codex'), true);
+    assert.equal(s.isForgotten('work', id, 'codex'), true);
+    for (const t of ['copilot', 'grok', 'gemini']) assert.equal(s.isForgotten(null, id, t), false, `${t} is not hidden by Codex's`);
+    s.forgetThread(null, id, 'copilot');
+    assert.equal(s.isForgotten(null, id, 'copilot'), true);
+    assert.equal(s.isForgotten(null, id, 'grok'), false);
+    assert.equal(s.isForgotten(null, id, 'gemini'), false);
+    assert.equal(s.isForgotten('x', id, 'copilot'), false, 'the account is part of it');
+    s.forgetThread(null, id, 'codex');
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${dir}/forgotten.json`, 'utf8')).filter((k) => k.endsWith(id)), [`:${id}`, `work:${id}`, `copilot::${id}`], 'Codex keeps its key and is not written twice');
+    assert.equal(new AgentStore({ dir }).isForgotten(null, id, 'copilot'), true, 'after a restart');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

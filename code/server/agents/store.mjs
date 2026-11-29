@@ -54,11 +54,13 @@ export class AgentStore {
     this.forgotten = this.forgotten.slice(-MAX_FORGOTTEN);
     return this.forgotten;
   }
-  forgottenKey(account, ref) { return `${account ?? ''}:${ref}`; }
-  isForgotten(account, ref) { return this.loadForgotten().includes(this.forgottenKey(account, ref)); }
-  forgetThread(account, ref) {
-    if (typeof ref !== 'string' || !REF.test(ref)) return;
-    const k = this.forgottenKey(account, ref), list = this.loadForgotten();
+  // (Codex's key stays `account:ref` as installs since v0.81.0 persisted it; the other tools' are `tool:account:ref`, so one tool's delete
+  // never hides another's session of the same id)
+  forgottenKey(account, ref, tool = 'codex') { return tool === 'codex' ? `${account ?? ''}:${ref}` : `${tool}:${account ?? ''}:${ref}`; }
+  isForgotten(account, ref, tool = 'codex') { return this.loadForgotten().includes(this.forgottenKey(account, ref, tool)); }
+  forgetThread(account, ref, tool = 'codex') {
+    if (typeof ref !== 'string' || !REF.test(ref) || typeof tool !== 'string') return;
+    const k = this.forgottenKey(account, ref, tool), list = this.loadForgotten();
     if (list.includes(k)) return;
     list.push(k);
     if (list.length > MAX_FORGOTTEN) list.splice(0, list.length - MAX_FORGOTTEN);

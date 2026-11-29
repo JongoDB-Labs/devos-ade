@@ -196,7 +196,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
       for (const raw of listed[ti]) {
         const thread = termIdOk(tool, raw?.id) ? raw.id : null;
         const account = typeof raw?.account === 'string' && /^[a-z0-9][a-z0-9-]{0,19}$/.test(raw.account) ? raw.account : null;
-        if (!thread || known.has(thread) || agentStore?.isForgotten(raw.account ?? null, thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
+        if (!thread || known.has(thread) || agentStore?.isForgotten(raw.account ?? null, thread, tool) || (raw.account !== null && raw.account !== undefined && !account)) continue;
         const id = derivedId(`${tool}-terminal:${account ?? ''}:${thread}`);
         // (an id of the page's own or of Claude's is never shadowed)
         if (taken.has(id) || agentStore?.get(id) || sessions.get?.(id)) continue;
@@ -326,7 +326,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (!codexTerm.has(id) && !cwds.has(id)) { try { await listSessions(''); } catch { /* none */ } }
     const t = codexTerm.get(id) ?? null;
     // (a thread the page's menu deleted is not offered again, whatever an earlier list put here)
-    if (t && agentStore?.isForgotten(t.account ?? null, t.thread)) { codexTerm.delete(id); return null; }
+    if (t && agentStore?.isForgotten(t.account ?? null, t.thread, t.tool)) { codexTerm.delete(id); return null; }
     return t;
   }
   // its conversation as the page's events (bn-coded's codex.load / cli.load: the tool's own record, found by its id and account)
@@ -1134,7 +1134,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s?.open) s.close();
     let none = false;
     if (a) {
-      if (TERM_TOOLS.includes(a.harness) && a.ref) { agentStore.forgetThread(a.account ?? null, a.ref); codexDeleted.add(id); }
+      if (TERM_TOOLS.includes(a.harness) && a.ref) { agentStore.forgetThread(a.account ?? null, a.ref, a.harness); codexDeleted.add(id); }
       codexTerm.delete(id); agentStore.remove(id);
     }
     else {

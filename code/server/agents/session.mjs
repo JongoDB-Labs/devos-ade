@@ -114,7 +114,7 @@ export class AgentSession {
         // (a thread that did not resume, so a new one: the old one's record is the tool's still (Codex, Copilot, Grok, Gemini), and is not
         // this session's any more — forgotten, so that it is not listed as a separate Terminal session. A session the page lost to its
         // 300-session limit is the other way round, intended: the tool has it, and it is listed as a readable Terminal one.)
-        if (['codex', 'copilot', 'grok', 'gemini'].includes(this.harness) && this.ref && r.ref !== this.ref) this.mgr.agentStore?.forgetThread(this.account ?? null, this.ref);
+        if (['codex', 'copilot', 'grok', 'gemini'].includes(this.harness) && this.ref && r.ref !== this.ref) this.mgr.agentStore?.forgetThread(this.account ?? null, this.ref, this.harness);
         this.ref = r.ref; this.hasTranscript = true;
         this.models = agent.models;
         if (this.model && this.model !== agent.model && agent.models.some((m) => m.id === this.model)) await agent.setModel(this.model).catch(() => {});

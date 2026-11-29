@@ -1078,6 +1078,11 @@ export function codexRunning(id, account, opts = {}) {
 const CLI_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const CLI_TOOLS = Object.freeze(['copilot', 'grok', 'gemini']);
 const CLI_DIRS = 400, CLI_FILES = 5000, CLI_ACCOUNTS = 8, CLI_SMALL = 64 << 10;
+// CLI_FILES bounds what one store contributes; CLI_OPENED bounds one cli.sessions call over every account: files opened and read (two for each
+// candidate looked at — its session file and the one that places it — whether the session is then accepted or left out), the newest first.
+// CODEX_FILES is 5000 per account and a Codex rollout is opened once; 2000 candidates keep a History list in the same range of work.
+// CLI_SCAN bounds the entries of one folder looked at when choosing the newest.
+const CLI_OPENED = 4000, CLI_SCAN = 20000;
 const absPath = (v) => typeof v === 'string' && v.length > 1 && v.length <= 1024 && v.startsWith('/') && path.posix.normalize(v) === v && !v.endsWith('/') && !/[\x00-\x1f\x7f]/.test(v);
 const oneLine = (v, n) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n) : '');
 // cliHomes(tool, {home, root, env}) -> [{account, store}]: the folder each account keeps its sessions in
@@ -1088,12 +1093,14 @@ function cliHomes(tool, { home = os.homedir(), root = SUBS_ROOT, env = process.e
     : tool === 'grok' ? own('GROK_HOME', path.join(home, '.grok')) : path.join(own('GEMINI_CLI_HOME', home), '.gemini');
   const sub = tool === 'copilot' ? 'session-state' : tool === 'grok' ? 'sessions' : 'tmp';
   const out = [];
-  if (isRealDir(first)) out.push({ account: null, store: path.join(first, sub) });
+  if (isRealDir(first) && isRealDir(path.join(first, sub))) out.push({ account: null, store: path.join(first, sub) });
   let names = [];
   try { if (isRealDir(path.join(root, tool))) names = fs.readdirSync(path.join(root, tool)).filter((n) => ACCOUNT_NAME.test(n)).sort(); } catch { names = []; }
   for (const n of names) {
     const d = accountDir(tool, n, root);
-    if (d) out.push({ account: n, store: path.join(tool === 'gemini' ? path.join(d, '.gemini') : d, sub) });
+    // (every folder on the way below the account's own is a real one: Gemini keeps its folder in `.gemini` there)
+    const base = d && (tool === 'gemini' ? path.join(d, '.gemini') : d);
+    if (base && isRealDir(base) && isRealDir(path.join(base, sub))) out.push({ account: n, store: path.join(base, sub) });
   }
   return out.slice(0, CLI_ACCOUNTS + 1);
 }
@@ -1104,7 +1111,7 @@ const lstatFile = (p, maxSize = Infinity) => { try { const st = fs.lstatSync(p);
 // the folders of a store, the newest first, at most max (a Grok store folder per working folder, a Gemini one per project)
 function newestDirs(dir, max, re) {
   const rows = [];
-  for (const n of realNames(dir, CLI_FILES, re)) { try { rows.push([n, fs.lstatSync(path.join(dir, n)).mtimeMs]); } catch { /* gone */ } }
+  for (const n of realNames(dir, CLI_SCAN, re)) { try { rows.push([n, fs.lstatSync(path.join(dir, n)).mtimeMs]); } catch { /* gone */ } }
   return rows.sort((a, b) => b[1] - a[1]).slice(0, max).map((r) => r[0]);
 }
 // openRead(file) -> a descriptor of a plain file (never through a link), or null
@@ -1157,10 +1164,13 @@ function cliCandidates(tool, store, { dirs = CLI_DIRS, files = CLI_FILES } = {})
   const out = [];
   if (!isRealDir(store)) return out;
   if (tool === 'copilot') {
-    for (const id of realNames(store, files, UUID)) {
+    // (the newest by the transcript's time, at most files: not the first of the folder's own order)
+    for (const id of realNames(store, CLI_SCAN, UUID)) {
       const st = lstatFile(path.join(store, id, 'events.jsonl'));
-      if (st && out.length < files) out.push([path.join(store, id, 'events.jsonl'), id, st, { dir: path.join(store, id) }]);
+      if (st) out.push([path.join(store, id, 'events.jsonl'), id, st, { dir: path.join(store, id) }]);
     }
+    out.sort((a, b) => b[2].mtimeMs - a[2].mtimeMs);
+    out.length = Math.min(out.length, files);
   } else if (tool === 'grok') {
     for (const cwdDir of newestDirs(store, dirs, /^[^/\0]{1,1000}$/)) {
       for (const id of realNames(path.join(store, cwdDir), files, UUID)) {
@@ -1231,12 +1241,16 @@ function geminiRecords(fd, size, legacy) {
 export function cliSessions(tool, opts = {}) {
   const stats = [];
   const rowsMax = opts.rows ?? MAX_SESSIONS;
+  let opened = 0;
+  const openedMax = opts.opened ?? CLI_OPENED;
   for (const { account, store } of cliHomes(tool, opts)) for (const c of cliCandidates(tool, store, opts)) stats.push([account, ...c]);
   stats.sort((a, b) => b[3].mtimeMs - a[3].mtimeMs);
   const rows = [], seen = new Set();
   for (const [account, file, id0, st, extra] of stats) {
     if (rows.length >= rowsMax) break;
     if (id0 !== null && seen.has(`${account}:${id0}`)) continue;
+    if (opened >= openedMax) break;
+    opened += 2;
     let fd = null;
     try {
       fd = openRead(file);

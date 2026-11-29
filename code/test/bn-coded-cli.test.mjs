@@ -233,6 +233,55 @@ for (const tool of ['copilot', 'grok', 'gemini']) {
   });
 }
 
+test('no link on the way below an account folder: a linked .gemini, a Grok folder per working folder or a Copilot session folder that is a link is left out', () => {
+  wipe();
+  const other = path.join(ROOT, 'other3');
+  fs.rmSync(other, { recursive: true, force: true });
+  fs.mkdirSync(other, { recursive: true });
+  // Gemini: the account's .gemini is a link to a real store elsewhere
+  const g = gemini({ account: 'linked' });
+  const gem = path.join(SUBS, 'gemini', 'linked', '.gemini');
+  fs.renameSync(gem, path.join(other, 'g'));
+  fs.symlinkSync(path.join(other, 'g'), gem);
+  const gok = gemini({ account: 'good' });
+  assert.deepEqual(list('gemini').map((r) => r.id), [gok.id]);
+  assert.throws(() => load('gemini', g.id, 'linked'), /no such account/);
+  assert.deepEqual(load('gemini', gok.id, 'good') && 'ok', 'ok');
+  // Grok: a cwd folder that is a link; Copilot: a session folder that is a link
+  const gr = grok({ account: 'a' }), gr2 = grok({ account: 'a', cwd: path.join(WS, 'x') });
+  const cwdDir = path.dirname(gr.dir);
+  fs.renameSync(cwdDir, path.join(other, 'k'));
+  fs.symlinkSync(path.join(other, 'k'), cwdDir);
+  assert.deepEqual(list('grok').map((r) => r.id), [gr2.id]);
+  const c = copilot({ account: 'a' }), c2 = copilot({ account: 'a' });
+  fs.renameSync(c.dir, path.join(other, 'c'));
+  fs.symlinkSync(path.join(other, 'c'), c.dir);
+  assert.deepEqual(list('copilot').map((r) => r.id), [c2.id]);
+  fs.rmSync(other, { recursive: true, force: true });
+});
+
+test('one call opens at most CLI_OPENED files over every account (accepted or not), the newest first; Copilot\'s folders are the newest by time, not the first in the folder\'s order', () => {
+  wipe();
+  // 3 accounts x 2 sessions, each pair different ages; 4 candidates opened (two files each) = the newest two of each ordering
+  const mk = (acct, ageS) => copilot({ account: acct, ageS });
+  const all = [mk(null, 10), mk('a', 20), mk('a', 30), mk('b', 40), mk('b', 50), mk('b', 60)];
+  assert.equal(list('copilot').length, 6);
+  assert.deepEqual(list('copilot', { opened: 6 }).map((r) => r.id), all.slice(0, 3).map((x) => x.id));
+  assert.deepEqual(list('copilot', { opened: 2 }).map((r) => r.id), [all[0].id]);
+  // a left-out candidate (no prompt) still counts
+  wipe();
+  const idl = uuid();
+  const bare = copilot({ id: idl, lines: [cpStart(idl, APP)], ageS: 5 });
+  const good = copilot({ ageS: 15 });
+  assert.deepEqual(list('copilot', { opened: 2 }).map((r) => r.id), [], `${bare.id} used the only open`);
+  assert.deepEqual(list('copilot', { opened: 4 }).map((r) => r.id), [good.id]);
+  // Copilot: files caps the newest, whatever the order of the folder's own listing (ids are random)
+  wipe();
+  const many = Array.from({ length: 12 }, (_, i) => copilot({ ageS: 100 + i * 10 }));
+  assert.deepEqual(list('copilot', { files: 3 }).map((r) => r.id), many.slice(0, 3).map((x) => x.id));
+  for (const t of [['grok', grok], ['gemini', gemini]]) void t;
+});
+
 test('a link to a good file elsewhere in place of events.jsonl, summary.json, updates.jsonl, the chat file or .project_root is not read', () => {
   wipe();
   const other = path.join(ROOT, 'other2');
@@ -253,7 +302,7 @@ test('bounded: folders, files and rows looked at; 64 KiB read from each end of a
   wipe();
   const made = [copilot({ ageS: 10 }), copilot({ ageS: 20 }), copilot({ ageS: 30 }), copilot({ ageS: 40 })];
   assert.equal(list('copilot').length, 4);
-  assert.equal(list('copilot', { files: 2 }).length, 2);
+  assert.deepEqual(list('copilot', { files: 2 }).map((r) => r.id), [made[0].id, made[1].id]);
   assert.equal(list('copilot', { rows: 3 }).length, 3);
   assert.deepEqual(list('copilot', { rows: 2 }).map((r) => r.id), [made[0].id, made[1].id]);
   // grok: the newest folders first (dirs), files overall; gemini the same
