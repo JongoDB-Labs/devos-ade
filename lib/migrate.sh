@@ -768,7 +768,7 @@ migrate_update_finish() {
   [ -z "$bad" ] || warn "migration: a container of $MG_NEW_PROJECT is unhealthy (./stack status); the old copy of your data is kept (./stack migrate --rollback goes back)"
   [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$MG_NEW_PROJECT" 2>/dev/null || true)" ] || { warn "migration: nothing of $MG_NEW_PROJECT runs yet — ./stack up; the migration is finished when it does (./stack migrate)"; return 0; }
   mg_put status complete; mg_put finished "$(date +%s)"
-  log "DevOS ADE now lives at http://$(portal_host) (the old address forwards there). Sign in again once there, and install the app again from the new address."
+  log "DevOS ADE now lives at http://$(portal_host) (the old address no longer forwards there). Sign in again once there, and install the app again from the new address."
   mg_verify_and_clean
   migrate_backup_line | sed 's/^/    /' >&2
   return 0

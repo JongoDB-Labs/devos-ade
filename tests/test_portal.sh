@@ -113,8 +113,7 @@ test_browser_origins_omit_port_80_consistently() {
 }
 
 # JON-1127: the Caddy files must build their inline browser-facing origins with {$PORT_SUFFIX} (empty at port 80),
-# never a hardcoded :{$PORTAL_PORT} — which would be a different origin than the browser's at port 80. (Redirect
-# targets in legacy-on.caddy may still carry it: a 308 Location is normalized by the browser, not origin-compared.)
+# never a hardcoded :{$PORTAL_PORT} — which would be a different origin than the browser's at port 80.
 test_caddy_files_use_port_suffix_in_origins() {
   for f in code-on artifact-on; do
     ! grep -nE ':\{\$PORTAL_PORT' "$STACK_DIR/caddy/$f.caddy" ||

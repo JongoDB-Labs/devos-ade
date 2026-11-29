@@ -42,7 +42,7 @@ old_dc() {
   # The browser terminal too: an exported TERMINAL_WORKSPACE must never decide what the container sees.
   ( unset OPENROUTER_API_KEY OPENROUTER_MODELS OPENROUTER_MAX_MODELS EXPLABS_API_KEY EXPLABS_MODELS STT_PROVIDER STT_API_KEY STT_MODEL OWUI_STT_ENGINE \
       WEBSEARCH_TAVILY_API_KEY WEBSEARCH_BRAVE_API_KEY WEBSEARCH_PERPLEXITY_API_KEY WEBSEARCH_SEARXNG_SECRET WEBSEARCH_SEARXNG_BUILTIN \
-      LOCALGIT LOCALGIT_ADMIN_PASSWORD LOCALGIT_READ_TOKEN LOCALGIT_INDEXER LOCALGIT_SSO_HEADER LOCALGIT_SSO_ON LOCALGIT_MIRROR_EGRESS LOCALGIT_MIRROR_HOSTS GIT_HOST GIT_ORIGIN BN_LOCALGIT_MODE BN_LOCALGIT_TLS BN_LEGACY_HOSTS \
+      LOCALGIT LOCALGIT_ADMIN_PASSWORD LOCALGIT_READ_TOKEN LOCALGIT_INDEXER LOCALGIT_SSO_HEADER LOCALGIT_SSO_ON LOCALGIT_MIRROR_EGRESS LOCALGIT_MIRROR_HOSTS GIT_HOST GIT_ORIGIN BN_LOCALGIT_MODE BN_LOCALGIT_TLS \
       OWUI_STT_BASE_URL STT_BEDROCK_MODEL COMPOSE_PROFILES \
       AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION_NAME \
       PORTAL_HTTPS TERMINAL_ENABLED TERMINAL_WORKSPACE TERMINAL_EGRESS TERMINAL_EGRESS_ALLOW TERMINAL_EGRESS_DENY TERMINAL_HOST TERMINAL_UID TERMINAL_GID TERMINAL_MEM_LIMIT \
@@ -59,7 +59,7 @@ SUMS
     TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" \
     LOCALGIT_SSO_HEADER="$(get_env LOCALGIT_SSO_HEADER)" LOCALGIT_SSO_ON="$([ -n "$(get_env LOCALGIT_SSO_HEADER)" ] && echo true || echo false)" \
     BN_TLS_SERVE="$STATE_DIR/tls/serve" BN_LOCAL_SCHEME="$(old_flag_on "$(get_env PORTAL_HTTPS)" && echo https || echo http)" \
-    BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$(old_flag_off "$(get_env LOCALGIT)" && echo off || echo on)" BN_LEGACY_HOSTS="$(old_legacy_hosts_mode)" \
+    BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$(old_flag_off "$(get_env LOCALGIT)" && echo off || echo on)" \
     BN_LLAMACPP_DIR="$STATE_DIR/runtimes/llamacpp" BN_LLAMACPP_USER="$(cat "$STATE_DIR/runtimes/llamacpp/user" 2>/dev/null || echo 65534:65534)" \
     BN_VLLM_DIR="$STATE_DIR/runtimes/vllm" BN_VLLM_USER="$(cat "$STATE_DIR/runtimes/vllm/user" 2>/dev/null || echo 65534:65534)" \
     BN_LMSTUDIO_DIR="$STATE_DIR/runtimes/lmstudio" BN_LMSTUDIO_USER="$(cat "$STATE_DIR/runtimes/lmstudio/user" 2>/dev/null || echo 65534:65534)" \
@@ -182,11 +182,4 @@ old_localgit_on() { ! old_flag_off "$(get_env LOCALGIT)"; }
 old_localgit_sso_ensure() {
   ! old_flag_off "$(get_env LOCALGIT)" || return 0
   [ -n "$(get_env LOCALGIT_SSO_HEADER)" ] || set_env LOCALGIT_SSO_HEADER "X-Bn-Git-$(gen_hex 16)"
-}
-# (lib/common.sh:346)
-old_legacy_hosts_mode() {
-  local h p; h="$(get_env PORTAL_HOST)"; p="$(get_env PREVIEW_DOMAIN)"
-  case "$h" in bedrock-now.localhost | *.bedrock-now.localhost) echo off; return ;; esac
-  case "$p" in bedrock-now-preview.localhost | *.bedrock-now-preview.localhost) echo off; return ;; esac
-  echo on
 }

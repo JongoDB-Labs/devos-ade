@@ -107,8 +107,7 @@ certificate is trusted.
   are left or the host names changed. A host name outside the CA's constraints needs a new CA, which needs your consent
   again.
 - **Non-interactive runs** (`-y`, the update helper, a pipe) never switch it on or off by themselves.
-- **Port 80.** Plain http on the web app port redirects to https; the old-address redirects (`LEGACY_HOSTS`) stay plain http
-  and are not published while HTTPS is on.
+- **Port 80.** Plain http on the web app port redirects to https.
 - **Remote access** (Tailscale, your own domain) is unchanged: it already is HTTPS with its own certificates.
 
 ## Opening the web app (`./stack open`)

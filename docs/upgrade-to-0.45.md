@@ -48,10 +48,9 @@ The new hostname is a new browser origin, so once:
 
 ## The old address
 
-For this release `bedrock-now.localhost` and its subdomains answer with a 308 redirect to the same path and query on
-the new name, for GET, HEAD, POST, PUT and DELETE alike (a 308 keeps the method and body). The old address never sets
-a cookie, is never accepted as an Origin on the new host, and WebSockets to it are refused (426); the redirected page
-opens its sockets on the new address. The redirect is removed in the next minor release.
+`bedrock-now.localhost` and its subdomains no longer forward to the new name: open the new
+address, and update any bookmark or script that still uses the old one. The old address is never accepted as an Origin
+on the new host.
 
 ## The old copy
 
@@ -96,5 +95,5 @@ policy); do it there and then change the matching `DEVOS_ADE_TAILSCALE_*` keys.
   sandbox's sample files matched while the stack was down.
 - Files too big or binary to rewrite that still name the old folder are listed in
   `.state/migrate/paths-left-behind.txt` and in a warning; sqlite files are rewritten.
-- The old `X-Requested-With: bedrock-now` header value of scripts is accepted for this one release.
+- Scripts must send `X-Requested-With: devos-ade`; the old `bedrock-now` value is no longer accepted.
 

@@ -39,8 +39,8 @@ test_dc_gives_docker_the_same_for_many_settings() {
     lg="$(_pick $((i * 11)) '' off 'Off ' on false)"; rm="$(_pick $((i * 5)) '' tailscale domain)"
     stt="$(_pick $((i * 13)) '' bedrock)"; ws="$(_pick $((i * 17)) '' off ' OFF' on)"; https="$(_pick $((i * 19)) '' true 'TRUE ' 0)"
     tam="$(_pick $((i * 23)) '' on Yes)"; cam="$(_pick $((i * 29)) '' 1 off)"
-    ph="$(_pick $((i * 31)) '' bedrock-now.localhost x.bedrock-now.localhost devos.localhost)"
-    pd="$(_pick $((i * 37)) '' bedrock-now-preview.localhost p.example.test)"; prj="$(_pick $((i * 41)) '' myproj)"
+    ph="$(_pick $((i * 31)) '' devos-ade.localhost x.devos-ade.localhost devos.localhost)"
+    pd="$(_pick $((i * 37)) '' devos-ade-preview.localhost p.example.test)"; prj="$(_pick $((i * 41)) '' myproj)"
     # (some keys twice: the last line counts)
     _env "TERMINAL_ENABLED=false" "CODE_ENABLED=true" "LOCALGIT=off" "TERMINAL_ENABLED=$te" "TERMINAL_WORKSPACE=$tw" "TERMINAL_EGRESS=$eg" "CODE_ENABLED=$ce" "LOCALGIT=$lg" \
       "REMOTE_MODE=$rm" "STT_PROVIDER=$stt" "WEBSEARCH_SEARXNG_BUILTIN=$ws" "PORTAL_HTTPS=$https" "TERMINAL_AUTO_MODE=$tam" \

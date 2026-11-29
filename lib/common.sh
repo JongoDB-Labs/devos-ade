@@ -21,10 +21,10 @@ CATALOG="${CATALOG:-$STACK_DIR/catalog/models.tsv}"
 # The project's names (PRODUCT_NAME, PRODUCT_SLUG, PRODUCT_REPO, and its names before v0.25.0).
 . "$STACK_DIR/lib/brand.sh"
 # shellcheck disable=SC2034  # used by lib/commands.sh
-# env_fallback_old_names — one release of compatibility with the product's old name (removed in the next minor): every
+# env_fallback_old_names — kept for an update from a release before v0.45.0 (the migration's path: that ./stack re-execs the new
+# code with BEDROCK_NOW_CODE_UPDATED, BEDROCK_NOW_LOCK_HELD, … and the update would fail on its own lock without them): every
 # BEDROCK_NOW_X in the environment with DEVOS_ADE_X unset is exported as DEVOS_ADE_X, and the old name is dropped. ./stack calls it at its start,
-# so an update run by an older ./stack (which hands BEDROCK_NOW_CODE_UPDATED, BEDROCK_NOW_LOCK_HELD, … to the new code)
-# and a shell or a script that still sets BEDROCK_NOW_* keep working. The old name is not read anywhere else.
+# so that update (and a shell or a script that still sets BEDROCK_NOW_*) keeps working. The old name is not read anywhere else.
 env_fallback_old_names() {
   local old new
   for old in $(compgen -e | grep '^BEDROCK_NOW_[A-Za-z0-9_]*$' || true); do
@@ -395,14 +395,6 @@ localgit_sso_ensure() {
 
 # dc ARGS... — docker compose for this checkout. -p and the COMPOSE_PROJECT_NAME seen by compose's own
 # interpolation are both forced to project_name, so a stray shell value is ignored (with one warning).
-# legacy_hosts_mode -> on while Caddy may forward the old address (bedrock-now.localhost …) to the new one, off while the stack itself
-# serves an old name (PORTAL_HOST / PREVIEW_DOMAIN in .env still carry it: a move that has not reached .env, or was rolled back)
-legacy_hosts_mode() {
-  local h p; get_env_into h PORTAL_HOST; get_env_into p PREVIEW_DOMAIN
-  case "$h" in bedrock-now.localhost | *.bedrock-now.localhost) echo off; return ;; esac
-  case "$p" in bedrock-now-preview.localhost | *.bedrock-now-preview.localhost) echo off; return ;; esac
-  echo on
-}
 dc() {
   # (allexport off for dc's own work and restored at each return: under set -a nothing dc sets — the project, the
   # checksums, .env's values it reads — would otherwise go into docker's environment)
@@ -469,7 +461,7 @@ dc() {
   # The browser terminal too: an exported TERMINAL_WORKSPACE must never decide what the container sees.
   ( unset OPENROUTER_API_KEY OPENROUTER_MODELS OPENROUTER_MAX_MODELS EXPLABS_API_KEY EXPLABS_MODELS STT_PROVIDER STT_API_KEY STT_MODEL OWUI_STT_ENGINE \
       WEBSEARCH_TAVILY_API_KEY WEBSEARCH_BRAVE_API_KEY WEBSEARCH_PERPLEXITY_API_KEY WEBSEARCH_SEARXNG_SECRET WEBSEARCH_SEARXNG_BUILTIN \
-      LOCALGIT LOCALGIT_ADMIN_PASSWORD LOCALGIT_READ_TOKEN LOCALGIT_INDEXER LOCALGIT_SSO_HEADER LOCALGIT_SSO_ON LOCALGIT_MIRROR_EGRESS LOCALGIT_MIRROR_HOSTS GIT_HOST GIT_ORIGIN BN_LOCALGIT_MODE BN_LOCALGIT_TLS BN_LEGACY_HOSTS \
+      LOCALGIT LOCALGIT_ADMIN_PASSWORD LOCALGIT_READ_TOKEN LOCALGIT_INDEXER LOCALGIT_SSO_HEADER LOCALGIT_SSO_ON LOCALGIT_MIRROR_EGRESS LOCALGIT_MIRROR_HOSTS GIT_HOST GIT_ORIGIN BN_LOCALGIT_MODE BN_LOCALGIT_TLS \
       OWUI_STT_BASE_URL STT_BEDROCK_MODEL COMPOSE_PROFILES \
       AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION_NAME \
       PORTAL_HTTPS TERMINAL_ENABLED TERMINAL_WORKSPACE TERMINAL_EGRESS TERMINAL_EGRESS_ALLOW TERMINAL_EGRESS_DENY TERMINAL_HOST TERMINAL_UID TERMINAL_GID TERMINAL_MEM_LIMIT \
@@ -486,7 +478,7 @@ SUMS
     TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" \
     LOCALGIT_SSO_HEADER="$sso" LOCALGIT_SSO_ON="$sso_on" \
     BN_TLS_SERVE="$STATE_DIR/tls/serve" BN_LOCAL_SCHEME="$scheme" \
-    BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$lg_mode" BN_LEGACY_HOSTS="$(legacy_hosts_mode)" \
+    BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$lg_mode" \
     BN_LLAMACPP_DIR="$STATE_DIR/runtimes/llamacpp" BN_LLAMACPP_USER="$llu" \
     BN_VLLM_DIR="$STATE_DIR/runtimes/vllm" BN_VLLM_USER="$vlu" \
     BN_LMSTUDIO_DIR="$STATE_DIR/runtimes/lmstudio" BN_LMSTUDIO_USER="$lmu" \

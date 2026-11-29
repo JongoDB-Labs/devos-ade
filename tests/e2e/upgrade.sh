@@ -83,11 +83,11 @@
 #   tests/e2e/upgrade.sh --migrate-pair NEWPROJECT --project OLDPROJECT --aws-env FILE ...
 #       the test-only name pair (bne2e-…; default bne2e-mig-old -> bne2e-mig-new): lib/migrate.sh takes the pair from
 #       MG_TEST_OLD_PROJECT / MG_TEST_NEW_PROJECT with the testing switch on, so it runs beside a live install. The old
-#       HOST names (the 308 checks) are the real ones either way: Caddy answers them for any Host header.
+#       HOST names (the not-forwarded checks) are the real ones either way: Caddy answers them for any Host header.
 #   Run it for --from v0.44.4 AND --from v0.38.0 (the owner's version); a hand-built layout like the owner's is added to the
 #   seeded install either way: a partial MLX download (blobs + relative links), LM Studio's records, an `lms import` link,
-#   a Code page session record. Asserted: the seeded data; the new hostname answering and the old one's 308 (GET, HEAD,
-#   POST, PUT, DELETE; path and query kept; sockets refused; no cookie); the old origin refused as an Origin on the new
+#   a Code page session record. Asserted: the seeded data; the new hostname answering and the old one NOT forwarded (no 308 for GET, HEAD,
+#   POST, PUT, DELETE; no cookie; no socket upgrade); the old origin refused as an Origin on the new
 #   host; the seeded Open WebUI chat still the user's (same email, no second user); the old volumes and image tags removed by the update once its checks passed;
 #   .env.pre-devos-ade; the folder moved by rename (same inode under .state/mlx/hf), the old name a link; relative links
 #   unchanged, absolute ones rewritten, no old path left; byte-identical sample files; ports unchanged. --then rollback runs
@@ -139,7 +139,7 @@ done
 
 . "$HERE/lib.sh"
 . "$ROOT/lib/ports.sh"   # port_in_use
-OLDHOST_LEGACY=bedrock-now.localhost   # the old default host: what lib/migrate.sh and caddy/legacy-hosts.caddy move away from
+OLDHOST_LEGACY=bedrock-now.localhost   # the old default host: what lib/migrate.sh moves away from
 if [ "$MIGRATE" != 0 ]; then
   [ "$FROM_SET" = 1 ] || FROM=v0.44.4
   if [ "$MIGRATE" = default ]; then
@@ -342,22 +342,18 @@ old_req() {
 }
 migrate_checks() {
   local m r want h sub vol n k ok left l t a b
-  # --- the old hostname: 308 for every method, path and query kept, no cookie
+  # --- the old hostname is not forwarded (JON-865): no 308, no Location, no cookie, no WebSocket upgrade, for every method
   for m in GET HEAD POST PUT DELETE; do
     r="$(old_req "$m" "$OLDHOST_LEGACY" "/some/path?a=1&b=two")"
-    want="308 http://$NEWHOST:$(pp)/some/path?a=1&b=two 0"
-    check "old-host-$m" "$([ "$r" = "$want" ] && echo 0 || echo 1)" "$m $OLDHOST_LEGACY -> '$r' (want '$want')"
+    check "old-host-$m" "$([ "${r%% *}" != 308 ] && [ "${r##* }" = 0 ] && [[ "$r" != *http://* ]] && echo 0 || echo 1)" "$m $OLDHOST_LEGACY -> '$r' (want no redirect, no cookie)"
   done
   for sub in chat admin files code terminal git; do
-    r="$(old_req GET "$sub.$OLDHOST_LEGACY" "/x?y=1")"; want="308 http://$sub.$NEWHOST:$(pp)/x?y=1 0"
-    check "old-host-$sub" "$([ "$r" = "$want" ] && echo 0 || echo 1)" "$sub.$OLDHOST_LEGACY -> '$r'"
+    r="$(old_req GET "$sub.$OLDHOST_LEGACY" "/x?y=1")"
+    check "old-host-$sub" "$([ "${r%% *}" != 308 ] && [ "${r##* }" = 0 ] && [[ "$r" != *http://* ]] && echo 0 || echo 1)" "$sub.$OLDHOST_LEGACY -> '$r'"
   done
-  r="$(old_req POST "chat.$OLDHOST_LEGACY" "/api/v1/chats/new" -H 'Content-Type: application/json')"
-  check old-host-api-post-keeps-method "$([ "${r%% *}" = 308 ] && echo 0 || echo 1)" "POST to an old API path: $r"
-  # --- WebSockets to the old terminal and code hosts: refused, never upgraded or redirected
   for sub in terminal code; do
     r="$(old_req GET "$sub.$OLDHOST_LEGACY" "/ws" -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')"
-    check "old-host-websocket-$sub" "$([ "${r%% *}" = 426 ] && ! grep -qi '^sec-websocket-accept' "$OUT/old-req.hdr" && [ "${r##* }" = 0 ] && echo 0 || echo 1)" "$sub upgrade on the old host: $r"
+    check "old-host-websocket-$sub" "$([ "${r%% *}" != 101 ] && ! grep -qi '^sec-websocket-accept' "$OUT/old-req.hdr" && [ "${r##* }" = 0 ] && echo 0 || echo 1)" "$sub upgrade on the old host: $r"
   done
   # --- the old origin is never an acceptable Origin on the new host (a state-changing request)
   for m in POST PUT DELETE; do
