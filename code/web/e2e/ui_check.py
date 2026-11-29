@@ -1611,7 +1611,7 @@ def prompts(browser):
     page.get_by_test_id("mode-picker").click()
     page.get_by_test_id("mode-acceptEdits").click()
     send(page, "/clear")
-    page.wait_for_function("(sid) => JSON.parse(localStorage.getItem('bn.code.v1')).lastSession !== sid", arg=sid, timeout=10_000)
+    page.wait_for_function("(sid) => { const o = JSON.parse(localStorage.getItem('bn.code.v1') || 'null'); return !!o && o.lastSession !== sid; }", arg=sid, timeout=10_000)
     expect(page.get_by_test_id("msg-user")).to_have_count(0)
     expect(page.get_by_test_id("mode-picker")).to_contain_text("Accept edits")
     send(page, "/resume")
@@ -1621,7 +1621,7 @@ def prompts(browser):
     expect(page.get_by_test_id("local").last).to_contain_text("Total cost", timeout=10_000)
     sid = page.evaluate("JSON.parse(localStorage.getItem('bn.code.v1')).lastSession")
     new = json.loads(urllib.request.urlopen(urllib.request.Request(f"{NORMAL}/__mock/clear?session={sid}", method="POST", data=b""), timeout=5).read())["new_session"]
-    page.wait_for_function("(n) => JSON.parse(localStorage.getItem('bn.code.v1')).lastSession === n", arg=new, timeout=10_000)
+    page.wait_for_function("(n) => JSON.parse(localStorage.getItem('bn.code.v1') || '{}').lastSession === n", arg=new, timeout=10_000)
     expect(page.get_by_test_id("msg-user")).to_have_count(0)
     send(page, "/context")
     expect(page.get_by_test_id("local").last).to_contain_text("Context usage", timeout=10_000)
@@ -1830,7 +1830,7 @@ def todos_export(browser):
     expect(page.get_by_test_id("menu-notify")).to_have_attribute("aria-checked", "false")
     page.get_by_test_id("menu-notify").click()
     if page.evaluate("Notification.permission") == "granted":
-        page.wait_for_function("() => JSON.parse(localStorage.getItem('bn.code.v1')).notify === true", timeout=5000)
+        page.wait_for_function("() => JSON.parse(localStorage.getItem('bn.code.v1') || '{}').notify === true", timeout=5000)
         page.get_by_test_id("more-menu").click()
         expect(page.get_by_test_id("menu-notify")).to_have_attribute("aria-checked", "true")
     else:
@@ -6479,8 +6479,9 @@ def widgets_customize(browser):
     page.mouse.up()
     now_h = page.locator("[data-widget=chat]").bounding_box()["height"]
     assert chat_h - now_h > 60, f"the splitter between stacked widgets did not resize ({chat_h} -> {now_h})"
-    # (this browser keeps it a moment later: prefs.ts writes 250 ms after the last change)
-    page.wait_for_function("() => (JSON.parse(localStorage.getItem('bn.code.v1')).layout.desktop.sizes.chat || 0) >= 80", timeout=5_000)
+    # (this browser keeps it a moment later: prefs.ts writes 250 ms after the last change; until its first write nothing is
+    # stored, and a predicate that throws ends wait_for_function at once instead of waiting — gates 0841a)
+    page.wait_for_function("() => (JSON.parse(localStorage.getItem('bn.code.v1') || '{}').layout?.desktop?.sizes?.chat || 0) >= 80", timeout=5_000)
     sane(page, "stacked, resized")
     page.get_by_test_id("mode-tabs-right").click()
     expect(page.locator("[data-dock=right] [role=tab]")).to_have_count(2)
