@@ -360,10 +360,11 @@ export function makeKeep({ store, remote, mirrors, git = null, snap = null, head
     if (rec?.state !== 'kept') throw err(409, 'this project is not kept on the local git server');
     return fn(rec);
   };
-  // pushNow(id) -> the view after a push of everything that moved (the branches the server refused tried again too)
+  // pushNow(id) -> the view after a push of everything that moved (the branches the server refused tried again too, the snapshot of uncommitted work renewed)
   async function pushNow(id) {
     asKept(id, () => null);
     await sync(id, { manual: true });
+    await snapshot(id);   // (with automatic pushes on: what is not committed too — the same snapshot the sweep and the end of a turn make)
     return view(id);
   }
   // setAuto(id, on) -> the view: automatic pushes on or off (on: one push at once)

@@ -769,7 +769,9 @@ const saved = new Map(); // id -> {id, title, firstPrompt, branch, modified, tra
 const keepDeclined = new Set();   // projects the owner said "Not for this project" to (keep.mjs)
 // /__mock/keep?kept=1: the Workspace kept on a connected built-in git server (the Git panel's kept part); &hold=MS answers its
 // switches (automatic pushes, automatic commits) that much later; &refuse=TEXT refuses them in those words (409); GET shows it.
-const keepKeptNew = () => ({ kept: false, auto: true, autoCommit: false, hold: 0, refuse: '' });
+// &snap=MIN: uncommitted work kept MIN minutes ago (JON-1014), with a file left out of it; &clean=0: the working tree has changes (Restore opens a branch);
+// &mirrored=1: the repository has a push mirror, so none is kept; the last Restore is shown by GET.
+const keepKeptNew = () => ({ kept: false, auto: true, autoCommit: false, hold: 0, refuse: '', snap: 0, clean: true, mirrored: false, restored: null });
 let keepKept = keepKeptNew();
 let projectsMock = [];
 const filedMock = new Map();
@@ -2454,14 +2456,23 @@ async function api(req, res, url) {
   }
   // keeping a project on the built-in git server (the backend's keep.mjs): this mock has no git server connected, so it answers the
   // "not kept" view the backend gives then (available false, nothing asked yet; "Not for this project" is remembered), and refuses to keep
-  const km = /^\/api\/projects\/(ws|p_[0-9a-f]{8})\/keep(?:\/(push|auto|autocommit|decline))?$/.exec(p);
+  const km = /^\/api\/projects\/(ws|p_[0-9a-f]{8})\/keep(?:\/(push|auto|autocommit|decline|restore))?$/.exec(p);
   if (km) {
     const kp = km[1] === 'ws' ? { id: 'ws', name: 'Workspace' } : projectsMock.find((x) => x.id === km[1]) ?? hostMock.find((x) => x.id === km[1] && !x.gone) ?? (HOSTILE_MODE && km[1] === 'p_0bad0baf' ? { id: km[1], name: 'hostile' } : null);
     if (!kp) return json(res, 404, { error: 'no such project (it was removed?)' });
     if (keepKept.kept && km[1] === 'ws') {
       const kv = () => ({ available: true, owner: 'devos', suggested: 'workspace', state: 'kept', repo: 'devos/workspace', remote: 'local', made: true,
-        auto: keepKept.auto, autoCommit: keepKept.autoCommit, pushedAt: Date.now() - 60_000, lastError: null, busy: false, unpushed: [], rejected: [] });
+        auto: keepKept.auto, autoCommit: keepKept.autoCommit, pushedAt: Date.now() - 60_000, lastError: null, busy: false, unpushed: [], rejected: [],
+        snapshot: keepKept.snap > 0 && keepKept.auto && !keepKept.mirrored ? { at: Date.now() - keepKept.snap * 60_000, branch: 'main', files: 3 } : null,
+        snapLeft: keepKept.snap > 0 && keepKept.auto && !keepKept.mirrored ? ['.env: its name says it holds a credential'] : [],
+        snapOff: keepKept.mirrored ? 'Uncommitted work is not kept for this project: its repository has a push mirror to another host, and a mirror copies every ref there, snapshots included.' : null });
       if (!km[2] && m === 'GET') return json(res, 200, kv());
+      if (km[2] === 'restore' && m === 'POST') {
+        if (keepKept.snap <= 0) return json(res, 409, { error: 'no uncommitted work is kept for main' });
+        keepKept.restored = keepKept.clean ? { how: 'applied', branch: null } : { how: 'branch', branch: 'restored/20261129-0900-main' };
+        projectLog.push(`keep restore ${keepKept.restored.how}`);
+        return json(res, 200, { ...kv(), restored: keepKept.restored });
+      }
       if ((km[2] === 'auto' || km[2] === 'autocommit') && m === 'POST') {
         const b = await jsonBody(req);
         if (typeof b.on !== 'boolean') return json(res, 400, { error: 'on: true or false' });
@@ -3192,6 +3203,9 @@ const server = http.createServer(async (req, res) => {
         if (q.has('kept')) keepKept.kept = q.get('kept') === '1';
         if (q.has('hold')) keepKept.hold = Math.min(10_000, Math.max(0, Number(q.get('hold')) || 0));
         if (q.has('refuse')) keepKept.refuse = String(q.get('refuse')).slice(0, 200);
+        if (q.has('snap')) keepKept.snap = Math.max(0, Number(q.get('snap')) || 0);
+        if (q.has('clean')) keepKept.clean = q.get('clean') !== '0';
+        if (q.has('mirrored')) keepKept.mirrored = q.get('mirrored') === '1';
         return json(res, 200, { ok: true });
       }
       if (url.pathname === '/__mock/git-hosts-hold') {

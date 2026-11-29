@@ -2709,6 +2709,137 @@ def ui_keep_on_local_git(ctx):
             "offer was answered Not for this project and not asked again after a reload; Stop keeping it here left the repository; no CSP violations")
 
 
+KEEP_SNAP = "e2e-keep-snapshot"
+
+
+@check("browser", "code-ui-keep-uncommitted-work")
+@saved
+def ui_keep_uncommitted_work(ctx):
+    """JON-1014: a kept project's uncommitted work reaches the local git server without a commit (the same snapshot the 10-minute sweep and
+    the end of an agent turn make; Push now asks for it at once — no model, no turn). An edit of a tracked file and a new file are in
+    refs/devos/snapshots/main of the repository, in a commit of their own: main on the server is unchanged and no snapshot is a branch; a .env
+    and a file holding a (made-up) token are left out and named by the project; the next snapshot replaces the ref (one ref, no pile-up); the
+    server's snapshot holds the work (what a fresh clone gets by fetching it); Restore puts it back in a clean tree, and opens a new branch
+    when the tree has changes (the work in the tree is not touched). Screenshot ku1."""
+    need_on()
+    if not checks_git.ON:
+        raise Skip("the built-in git server is off in this throwaway (LOCALGIT=off)")
+    page, rec = ui_page(ctx, "code-ui-keep-uncommitted-work")
+    c = Code.on(page, rec, goto=False)
+    owner = checks_git.OWNER
+    _drop_projects(c, (KEEP_SNAP,))
+    if KEEP_SNAP in {e["name"] for e in (c.api("GET", "/api/fs?path=.")["json"] or {}).get("entries", [])}:
+        c.api("DELETE", f"/api/fs?path={KEEP_SNAP}")
+    checks_git.forgejo(ctx, "DELETE", f"/api/v1/repos/{owner}/{KEEP_SNAP}")
+    d = KEEP_SNAP
+    key = "ghp" + "_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"   # (built here: no token-shaped literal in the source)
+
+    def put(name, text):
+        r = c.api("PUT", f"/api/fs/file?path={d}/{name}", {"text": text})
+        expect(r["status"] == 200, f"write {name}: {r['status']} {r['text'][:160]}")
+
+    def keep_view(pid):
+        return c.api("GET", f"/api/projects/{pid}/keep")["json"] or {}
+
+    def snapshot_refs():
+        st, refs = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/git/refs/devos/snapshots")
+        return refs if st == 200 and isinstance(refs, list) else []
+
+    def push_and_wait(pid, want, secs=90):
+        """Push now (which keeps the snapshot too) until the snapshot ref is the commit `want` says (a function of the refs), or fail."""
+        end, last = time.time() + secs, []
+        while time.time() < end:
+            expect(c.api("POST", f"/api/projects/{pid}/keep/push", {})["status"] == 200, "push now")
+            last = snapshot_refs()
+            if want(last):
+                return last
+            time.sleep(3)
+        raise AssertionError(f"the snapshot ref on the server is not as expected after {secs} s: {last}")
+
+    try:
+        made = c.api("POST", "/api/projects", {"kind": "new", "folder": d, "name": d, "git": True, "keep": True})
+        expect(made["status"] == 200 and (made["json"].get("keep") or {}).get("state") == "kept", f"kept: {made['status']} {made['text'][:200]}")
+        pid = made["json"]["project"]["id"]
+        # a first commit (a base to snapshot against), pushed by the usual automatic push
+        put("base.txt", "base line\n")
+        expect(c.api("POST", "/api/git/stage", {"all": True, "repo": d})["status"] == 200, "stage")
+        expect(c.api("POST", "/api/git/commit", {"message": "e2e: base", "repo": d})["status"] == 200, "commit")
+        end = time.time() + 60
+        while time.time() < end and checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/contents/base.txt?ref=main")[0] != 200:
+            time.sleep(2)
+        expect(checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/contents/base.txt?ref=main")[0] == 200, "the base commit did not reach the server")
+        st, br0 = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/branches")
+        main_sha0 = next(b["commit"]["id"] for b in br0 if b["name"] == "main")
+        expect(not snapshot_refs(), "a clean tree has a snapshot")
+        expect(keep_view(pid).get("snapshot") is None, "a clean tree says something is kept")
+        # the work: an edit of a tracked file, a new file, a .env and a file holding a token — none of it committed
+        put("base.txt", "base line\nedited, not committed\n")
+        put("new.txt", "a new file, not committed\n")
+        put(".env", "API_TOKEN=abc123\n")
+        put("leak.txt", f"token = {key}\n")
+        refs = push_and_wait(pid, lambda r: len(r) == 1)
+        expect(refs[0]["ref"] == "refs/devos/snapshots/main", f"the ref: {refs}")
+        snap = refs[0]["object"]["sha"]
+        got = lambda name, ref: checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/contents/{name}?ref={ref}")
+        for name, text in (("new.txt", "a new file, not committed"), ("base.txt", "edited, not committed")):
+            st, f = got(name, snap)
+            expect(st == 200 and text in base64.b64decode(f["content"]).decode(), f"{name} is not in the snapshot: HTTP {st}")
+        for name in (".env", "leak.txt"):
+            expect(got(name, snap)[0] == 404, f"{name} is in the snapshot")
+        expect(got("new.txt", "main")[0] == 404, "the uncommitted file is on main")
+        st, br1 = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/branches")
+        expect([b["name"] for b in br1] == ["main"] and br1[0]["commit"]["id"] == main_sha0, f"a branch of the server moved or appeared: {br1}")
+        v = keep_view(pid)
+        expect(v.get("snapshot") and v["snapshot"]["branch"] == "main", f"the project does not say it keeps the work: {v.get('snapshot')}")
+        left = " | ".join(v.get("snapLeft") or [])
+        expect(".env" in left and "leak.txt" in left and key not in json.dumps(v), f"what was left out: {left}")
+        # in the Git panel: the line, what was left out, Restore
+        page.reload()
+        see(page.get_by_test_id("conn")).to_have_text("Connected", timeout=30000)
+        c = Code.on(page, rec, goto=False)
+        page.keyboard.press("Control+Shift+G")
+        see(page.get_by_test_id("keep-snapshot")).to_contain_text("Uncommitted work kept", timeout=60000)
+        see(page.get_by_test_id("keep-snapshot-left")).to_contain_text(".env", timeout=30000)
+        shot(page, "ku1-code-git-panel-uncommitted-work-kept")
+        # a later edit replaces the ref: one ref, a new commit
+        put("new.txt", "a new file, edited again\n")
+        refs2 = push_and_wait(pid, lambda r: len(r) == 1 and r[0]["object"]["sha"] != snap)
+        expect(refs2[0]["ref"] == "refs/devos/snapshots/main", f"the ref: {refs2}")
+        st, f = got("new.txt", refs2[0]["object"]["sha"])
+        expect(st == 200 and "edited again" in base64.b64decode(f["content"]).decode(), "the second snapshot does not hold the later edit")
+        # Restore, clean tree: the work comes back (the files that were left out are taken away first: they are not in a snapshot)
+        for name in (".env", "leak.txt"):
+            c.api("DELETE", f"/api/fs?path={d}/{name}")
+        c.api("DELETE", f"/api/fs?path={d}/new.txt")
+        expect(c.api("POST", "/api/git/discard", {"repo": d, "path": "base.txt"})["status"] == 200, "discard base.txt")
+        stt = c.api("GET", f"/api/git/status?repo={d}")["json"]
+        expect(not (stt["staged"] or stt["unstaged"] or stt["untracked"]), f"the tree is not clean: {stt}")
+        r = c.api("POST", f"/api/projects/{pid}/keep/restore", {})
+        expect(r["status"] == 200 and (r["json"].get("restored") or {}).get("how") == "applied", f"restore (clean tree): {r['status']} {r['text'][:300]}")
+        expect("edited, not committed" in c.api("GET", f"/api/fs/file?path={d}/base.txt")["json"]["text"], "base.txt did not come back")
+        expect("edited again" in c.api("GET", f"/api/fs/file?path={d}/new.txt")["json"]["text"], "new.txt did not come back")
+        stt = c.api("GET", f"/api/git/status?repo={d}")["json"]
+        expect(not stt["staged"] and {x["path"] for x in stt["unstaged"]} == {"base.txt"} and {x["path"] for x in stt["untracked"]} == {"new.txt"}, f"unstaged, as they were: {stt}")
+        # Restore, a tree with changes: a new branch, the tree is as it was
+        put("mine.txt", "my own work\n")
+        r = c.api("POST", f"/api/projects/{pid}/keep/restore", {})
+        rs = (r["json"] or {}).get("restored") or {}
+        expect(r["status"] == 200 and rs.get("how") == "branch" and rs.get("branch"), f"restore (tree with changes): {r['status']} {r['text'][:300]}")
+        stt = c.api("GET", f"/api/git/status?repo={d}")["json"]
+        expect(stt["branch"] == "main" and {x["path"] for x in stt["untracked"]} == {"new.txt", "mine.txt"}, f"the tree moved: {stt['branch']} {stt['untracked']}")
+        csp_clean(page, rec, allow=[r"(429|409) ", r"console\.error Failed to load resource: .*\b(429|409|404)\b"])
+    finally:
+        try:
+            _drop_projects(c, (KEEP_SNAP,))
+            c.api("DELETE", f"/api/fs?path={KEEP_SNAP}")
+            checks_git.forgejo(ctx, "DELETE", f"/api/v1/repos/{owner}/{KEEP_SNAP}")
+        except Exception:  # noqa: BLE001 — cleanup never hides the failure
+            pass
+    return ("a kept project's uncommitted work (an edit, a new file) was on the local git server in refs/devos/snapshots/main without a commit, main and the branches "
+            "unchanged; a .env and a file with a token were left out and named; the next snapshot replaced the ref; Restore gave the work back in a clean tree and opened "
+            "a new branch (the tree untouched) when it had changes; no CSP violations")
+
+
 KEEP_AC = "e2e-keep-autocommit"
 
 

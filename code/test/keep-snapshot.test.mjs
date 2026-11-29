@@ -220,3 +220,14 @@ test('Restore: the snapshot of the branch checked out is put back by the sandbox
   assert.deepEqual(s.w.restores, ['main']);
   assert.deepEqual(v.restored, { how: 'applied', branch: null });
 });
+
+test('Push now renews the snapshot too (with pushes on); with pushes off it does not', async () => {
+  const s = setup();
+  s.w.changes.unstaged = mod('a.txt');
+  await s.keep.pushNow(s.id);
+  assert.equal(snapNets(s).length, 1);
+  const off = setup({ auto: false });
+  off.w.changes.unstaged = mod('a.txt');
+  await off.keep.pushNow(off.id);
+  assert.equal(snapNets(off).length, 0);
+});

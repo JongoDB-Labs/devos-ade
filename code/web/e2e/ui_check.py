@@ -3965,6 +3965,59 @@ def git_mirrors(browser):
     post(NORMAL + "/__mock/reset")
 
 
+@check("git panel, a kept project (JON-1014): \"Uncommitted work kept N min ago\", what was left out, Restore (a clean tree gets it back; a tree with changes gets a new branch), none while the repository has a mirror or the pushes are off")
+def keep_snapshot(browser):
+    post(NORMAL + "/__mock/reset")
+    post(NORMAL + "/__mock/keep?kept=1")
+    p = Page(browser, NORMAL, "keep-snapshot", **DESKTOP)
+    page = p.open()
+    page.keyboard.press("Control+Shift+G")
+    expect(page.get_by_test_id("keep-kept")).to_be_visible(timeout=10_000)
+    # nothing kept (a clean tree): no line, no button, nothing said
+    expect(page.get_by_test_id("keep-snapshot")).to_have_count(0)
+    expect(page.get_by_test_id("keep-snapshot-left")).to_have_count(0)
+    expect(page.get_by_test_id("keep-snapshot-off")).to_have_count(0)
+    # kept 3 minutes ago, with a credential file left out of it (the panel asks again every 15 s: reload to see the new answer now)
+    post(NORMAL + "/__mock/keep?snap=3&clean=1")
+    page.reload()
+    page.keyboard.press("Control+Shift+G")
+    line = page.get_by_test_id("keep-snapshot")
+    expect(line).to_be_visible(timeout=10_000)
+    expect(line).to_contain_text("Uncommitted work kept 3 min ago")
+    expect(page.get_by_test_id("keep-snapshot-left")).to_contain_text(".env: its name says it holds a credential")
+    p.shot("keep-snapshot-line.png")
+    # Restore in a clean tree: the work is back
+    expect(page.get_by_test_id("keep-restore")).to_be_visible()
+    page.get_by_test_id("keep-restore").click()
+    expect(page.locator(".toast").last).to_contain_text("back in the working tree", timeout=10_000)
+    assert mock_get(NORMAL, "/__mock/keep")["restored"] == {"how": "applied", "branch": None}
+    # Restore when the tree has changes: a new branch, said so
+    post(NORMAL + "/__mock/keep?clean=0")
+    expect(page.get_by_test_id("keep-restore")).to_be_enabled(timeout=10_000)
+    page.get_by_test_id("keep-restore").click()
+    expect(page.locator(".toast").last).to_contain_text("opened as the branch restored/20261129-0900-main", timeout=10_000)
+    assert mock_get(NORMAL, "/__mock/keep")["restored"]["how"] == "branch"
+    expect(line).to_be_visible()
+    p.shot("keep-snapshot-restored-as-branch.png")
+    # a push mirror: none is kept, and the panel says why
+    post(NORMAL + "/__mock/keep?mirrored=1")
+    page.reload()
+    page.keyboard.press("Control+Shift+G")
+    expect(page.get_by_test_id("keep-snapshot-off")).to_contain_text("push mirror", timeout=10_000)
+    expect(page.get_by_test_id("keep-snapshot")).to_have_count(0)
+    p.shot("keep-snapshot-mirrored.png")
+    # automatic pushes off: no snapshots either, nothing said
+    post(NORMAL + "/__mock/keep?mirrored=0")
+    page.reload()
+    page.keyboard.press("Control+Shift+G")
+    expect(page.get_by_test_id("keep-snapshot")).to_be_visible(timeout=10_000)
+    page.get_by_test_id("keep-auto").click()
+    expect(page.get_by_test_id("keep-snapshot")).to_have_count(0, timeout=10_000)
+    expect(page.get_by_test_id("keep-snapshot-left")).to_have_count(0)
+    p.assert_clean()
+    p.close()
+
+
 @check("git panel, a kept project (JON-1475): its switches show the new setting at once while it is saved (a slow answer) and keep it; the part waits meanwhile; a refused change goes back and says why")
 def keep_switches(browser):
     post(NORMAL + "/__mock/reset")

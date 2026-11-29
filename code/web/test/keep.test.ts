@@ -4,7 +4,7 @@
 // addresses the buttons go to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boxShown, gitPlace, gitPlaceUrl, keptLine, keptShown, newProjectBody, normKeep, offerShown, repoNameOk, repoSlug } from '../src/keep';
+import { boxShown, gitPlace, gitPlaceUrl, keptLine, keptShown, newProjectBody, normKeep, offerShown, repoNameOk, repoSlug, restoredText, snapLine } from '../src/keep';
 import { keepAutoCommit } from '../src/api';
 
 const view = (over: Record<string, unknown> = {}) => ({ available: true, owner: 'devos', suggested: 'My-App', state: null, auto: true, pushedAt: null, lastError: null, busy: false, ...over });
@@ -124,4 +124,20 @@ test('Commit my work automatically: off unless the backend says so, only for a k
     assert.equal(v.autoCommit, true);
     assert.deepEqual(sent[0], { url: '/api/projects/ws/keep/autocommit', body: { on: true } });
   } finally { globalThis.fetch = real; }
+});
+
+test('uncommitted work kept (JON-1014): the line, what was left out, why none is kept, and what Restore did — only what fits', () => {
+  const plain = normKeep(kept());
+  assert.deepEqual([plain?.snapshot, plain?.snapLeft, plain?.snapOff, plain?.restored], [null, [], null, null]);
+  assert.equal(snapLine(plain!, () => '3 min ago'), null, 'nothing kept: nothing said');
+  const k = normKeep(kept({ snapshot: { at: 5, branch: 'main', files: 3 }, snapLeft: ['.env: its name says it holds a credential', 7], snapOff: null, restored: { how: 'branch', branch: 'restored/x-main' } }));
+  assert.deepEqual(k?.snapshot, { at: 5, branch: 'main', files: 3 });
+  assert.deepEqual(k?.snapLeft, ['.env: its name says it holds a credential']);
+  assert.equal(snapLine(k!, () => '3 min ago'), 'Uncommitted work kept 3 min ago');
+  assert.deepEqual(k?.restored, { how: 'branch', branch: 'restored/x-main' });
+  assert.match(restoredText(k!.restored), /opened as the branch restored\/x-main/);
+  assert.match(restoredText({ how: 'applied', branch: null }), /back in the working tree/);
+  for (const bad of [{ at: 0, branch: 'main' }, { at: 5, branch: '../x' }, { at: 'x', branch: 'main' }, 'x', null]) assert.equal(normKeep(kept({ snapshot: bad }))?.snapshot, null, JSON.stringify(bad));
+  assert.equal(normKeep(kept({ restored: { how: 'weird' } }))?.restored, null);
+  assert.match(normKeep(kept({ snapOff: 'it has a push mirror' }))?.snapOff ?? '', /push mirror/);
 });
