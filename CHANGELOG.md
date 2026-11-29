@@ -6,6 +6,24 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.3] - 2026-11-29
+
+### Fixed
+
+- **The Git tab no longer shows a "500 Internal server error" page right after a project's first push.** The built-in
+  git server records a pushed branch a moment after the push returns, and a page opened before that could hit its own
+  error. The Code page now waits until the git server lists the new branch, at most 10 seconds, before it reports the
+  project as pushed. Later pushes do not wait. (JON-1421)
+
+### Changed
+
+- **The Code page stores its list of a project's sessions under the DevOS ADE name.** It has read both names since
+  v0.84.2, whose backups also hold the Code page's records, so a rollback puts the old list back. (JON-848)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.2] - 2026-11-29
 
 ### Changed
