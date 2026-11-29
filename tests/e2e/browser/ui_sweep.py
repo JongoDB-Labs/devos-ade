@@ -832,6 +832,24 @@ def esc(p, n=2):
         p.wait_for_timeout(200)
 
 
+# a dialog that loads its list once it is open (the plugin catalog: its Install buttons come with the list) is recorded when
+# it has finished, not after a fixed pause: with the pause, whether the list was there depended on how quickly it loaded,
+# and a control "disappeared" in one theme while the other had it (release runs 0.84.0a, 1014f)
+LOADS_AFTER_OPEN = {"plugins": "[data-testid=plugins-dialog]"}
+
+
+def loaded(p, scope: str, secs: float = 15) -> bool:
+    """True once SCOPE showed no spinner on two looks 250 ms apart (its first list's end and the next one's start are a
+    frame apart), within SECS."""
+    end, quiet = time.time() + secs, 0
+    while time.time() < end:
+        quiet = quiet + 1 if p.locator(f"{scope} svg.spin").count() == 0 else 0
+        if quiet >= 2:
+            return True
+        p.wait_for_timeout(250)
+    return False
+
+
 def menu(p, width, item):
     """Open a ⋯ menu entry (desktop/tablet) or the phone's menu entry."""
     if width == "phone" and p.get_by_test_id("phone-menu-btn").count():
@@ -985,6 +1003,8 @@ def sweep_code(browser, width, theme):
         def one(item=item):
             code_fresh(p)
             if menu(p, width, item):
+                if item in LOADS_AFTER_OPEN and not loaded(p, LOADS_AFTER_OPEN[item]):
+                    count(f"menu-{item}: still loading after 15 s (recorded as it was)")
                 capture(p, f"menu-{item}")
         step(f"menu-{item}", one)
     # (last: its Reset to default puts back the Explorer and closes the terminal, which the states above keep open)
