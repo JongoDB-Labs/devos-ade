@@ -2901,18 +2901,19 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
     return true;
   } });
   if (!r.stopped && (r.timedOut || r.code !== 0)) return { repo: false, reason: r.timedOut ? GIT_REASONS.diffNoAnswer : `git diff: ${gitWhy(r)}` };
-  let media;
-  if (asText) {
+  let media, said = asText || scope === 'snapshot';
+  if (said) {
     let head = null;
-    if (scope === 'staged') {
+    if (scope === 'staged' || scope === 'snapshot') {
+      // (the index's blob, or the snapshot commit's own: 16 bytes of it, then git is stopped)
       const parts = [];
       let n = 0;
-      await g.run(['cat-file', 'blob', `:0:${p}`], { maxOut: 4096, onData: (d) => { parts.push(d); n += d.length; return n < 16; } });
+      await g.run(['cat-file', 'blob', scope === 'staged' ? `:0:${p}` : `${req.commit}:${p}`], { maxOut: 4096, onData: (d) => { parts.push(d); n += d.length; return n < 16; } });
       head = Buffer.concat(parts).subarray(0, 16);
     } else head = fileHead(pageJoin(g.ws(p)) ?? '');
     media = mediaOf(head ?? Buffer.alloc(0));
   }
-  return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: r.stopped === true, ...(asText ? { media } : {}) };
+  return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: r.stopped === true, ...(said ? { media } : {}) };
 }
 
 // gitRunning(procDir) -> whether any git process runs in the sandbox now (true when that cannot be known)

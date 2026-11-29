@@ -3,7 +3,7 @@
 // push that follows is keep.mjs's own. The sandbox's git is a stand-in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoCommit, credentialPath, textKind, scanText, TRAILER, PAUSED } from '../server/autocommit.mjs';
+import { autoCommit, credentialPath, scanText, TRAILER, PAUSED } from '../server/autocommit.mjs';
 import { scan } from '../server/secrets.mjs';
 import { makeKeep } from '../server/keep.mjs';
 import { localgitRecord } from '../server/projects.mjs';
@@ -359,29 +359,19 @@ const jpegLike = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x
 const u16le = (t) => Buffer.from(t, 'utf16le');
 const GHT = ['ghp', '_', 'Qw1Er2Ty3Ui4Op5As6Df7Gh8Jk9Lz0Xc1Vb2'].join('');
 
-test('textKind: text, wide text (UTF-16 of ASCII) and real binary', () => {
-  assert.equal(textKind('plain text\nline two'), 'text');
-  assert.equal(textKind(u16le('key = value\nother = 1\n').toString('latin1')), 'wide');
-  for (const b of [pngLike(), jpegLike()]) {
-    assert.equal(textKind(b.toString('latin1')), 'binary');
-    assert.equal(textKind(b.toString('utf8')), 'binary', 'with U+FFFD');
-  }
-  assert.equal(textKind('\0\0\0'), 'binary');
-});
-
 test('the url-password probe: findings in a PNG-like text by the plain scan, none as real binary; a fixed-shape token inside it is still found', () => {
   const t = pngLike().toString('latin1');
   assert.ok(scan(t).filter((f) => f.kind === 'url-password').length > 0, 'the plain scan flags it (the cause)');
-  assert.deepEqual(scanText(t), []);
-  assert.deepEqual(scanText(pngLike().toString('utf8')), []);
+  assert.deepEqual(scanText(t, 'image'), []);
+  assert.deepEqual(scanText(pngLike().toString('utf8'), 'image'), []);
+  assert.ok(scanText(t).length > 0, 'the same bytes with no media get the full scan (a false positive: it pauses, never passes)');
   const hidden = Buffer.concat([pngLike(), Buffer.from(` ${GHT} `), jpegLike()]).toString('latin1');
-  assert.equal(scanText(hidden)[0]?.kind, 'github-token');
+  assert.equal(scanText(hidden, 'image')[0]?.kind, 'github-token');
 });
 
 test('wide text is scanned in full: a UTF-16 password line is found (a heuristic kind)', () => {
   const pw = ['Zx9', 'Qw8', 'Er7', 'Ty6', 'Ui5', 'Op4'].join('') + '!kL3';
   const t = u16le(`database password = ${pw}\n`).toString('latin1');
-  assert.equal(textKind(t), 'wide');
   assert.ok(scanText(t).length > 0);
 });
 
@@ -418,7 +408,7 @@ test('a real binary not read whole is committed only when its own first bytes sa
     const git = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: (o) => (o.text === true ? { files: [entry('pic.png', [head], { cut: true })], truncated: true, media } : undefined) });
     const out = await autoCommit({ git, repo: '' });
     assert.equal(out.committed, committed, String(media));
-    if (!committed) assert.match(out.paused, /pic\.png could not be checked for secrets/);
+    if (!committed) assert.match(out.paused, /pic\.png/);
   }
 });
 
@@ -427,14 +417,42 @@ test('printable runs: probe images and random bytes give no finding; a database 
   const rnd = Buffer.alloc(1 << 20);
   for (let i = 0; i < rnd.length; i++) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; rnd[i] = x & 255; }
   for (const enc of ['latin1', 'utf8']) {
-    assert.deepEqual(scanText(pngLike().toString(enc)), [], `png ${enc}`);
-    assert.deepEqual(scanText(rnd.toString(enc)), [], `random ${enc}`);
+    assert.deepEqual(scanText(pngLike().toString(enc), 'image'), [], `png ${enc}`);
+    assert.deepEqual(scanText(rnd.toString(enc), 'image'), [], `random ${enc}`);
   }
   const pw = ['Zx9', 'Qw8', 'Er7', 'Ty6', 'Ui5', 'Op4'].join('') + '!kL3';
   const rows = `row: password = ${pw}\nlink https://user:pass${'w'}ord@db.example.invalid/x\n`;
   const db = (mid) => Buffer.concat([Buffer.from('SQLite format 3\0'), rnd.subarray(0, 70000), mid, rnd.subarray(70000, 90000)]);
-  const found = scanText(db(Buffer.from(rows)).toString('latin1'));
+  const found = scanText(db(Buffer.from(rows)).toString('latin1'), 'image');
   assert.ok(found.length > 0 && found.every((f) => f.kind !== 'url-password' || true));
   assert.ok(found.some((f) => f.kind === 'url-password') || found.some((f) => f.kind === 'assignment' || f.kind === 'named'), JSON.stringify(found.map((f) => f.kind)));
-  assert.ok(scanText(db(u16le(rows)).toString('latin1')).length > 0, 'UTF-16 region');
+  assert.ok(scanText(db(u16le(rows)).toString('latin1'), 'image').length > 0, 'UTF-16 region');
+});
+
+// JON-1149 round 4: the scan depth is decided by media, not by how printable the content looks; a big untracked image is committed
+const big = (head, n = 300 << 10) => Buffer.concat([head, Buffer.alloc(n, 0x41)]);
+// a stand-in for bn-coded on an untracked file over the cap: nothing (truncated) without text, the head + media + truncated with it
+// (once staged, the whole-staged answer lists it as a binary, and its text answer is cut at the patch cap)
+const overCap = (path, bytes, media) => (o) => (o.text === true
+  ? { files: [entry(path, [bytes.subarray(0, 256 << 10).toString('latin1')], { cut: true })], truncated: true, media }
+  : o.scope === 'staged' ? { files: [entry(path, [], { binary: true })] } : { files: [], truncated: true });
+test('an untracked file over the cap: an image is committed; a database or a text file pauses', async () => {
+  const png = big(pngLike());
+  for (const [name, bytes, media, committed] of [['pic.png', png, 'image', true], ['db.sqlite3', big(Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(50, 1)])), null, false],
+    ['notes.txt', Buffer.alloc(300 << 10, 0x61), null, false]]) {
+    const git = fakeGit({ untracked: [{ path: name }], answer: overCap(name, bytes, media) });
+    const out = await autoCommit({ git, repo: '' });
+    assert.equal(out.committed, committed, name);
+    if (!committed) assert.match(out.paused, new RegExp(`${name.replace('.', '\\.')} could not be checked for secrets`));
+  }
+});
+test('a whole small file: a non-media binary with a short heuristic secret pauses; a mostly-0xFF image with media is committed', async () => {
+  const sec = 'API_KEY=short1';
+  const bad = fakeGit({ untracked: [{ path: 'x.dat' }], binary: ['x.dat'], lines: { 'x.dat': [`\0\u0001\u0002\ufffd\ufffd\ufffd\ufffd${sec}\0\u0003\ufffd\ufffd`] } });
+  const o1 = await autoCommit({ git: bad, repo: '' });
+  assert.equal(o1.committed, false);
+  assert.match(o1.paused, /x\.dat/);
+  const ff = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]), Buffer.alloc(3000, 0xff), Buffer.from('a:b@c')]).toString('latin1');
+  const ok = fakeGit({ untracked: [{ path: 'ff.png' }], binary: ['ff.png'], lines: { 'ff.png': [ff] }, answer: (o) => (o.text === true ? { files: [entry('ff.png', [ff])], media: 'image' } : undefined) });
+  assert.equal((await autoCommit({ git: ok, repo: '' })).committed, true);
 });

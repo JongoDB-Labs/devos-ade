@@ -724,7 +724,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   async function gitSnapshotFile(repo, commit, p) {
     if (!gitPathOk(p) || typeof commit !== 'string' || !GIT_HEX.test(commit)) throw new HttpError(400, 'bad path or commit');
     const { result, stdout } = await gitCall({ op: 'git.file', repo: repoOf(repo), scope: 'snapshot', commit, path: p }, { maxBytes: 3 << 20 });
-    return gitFileOf(result, stdout.toString('utf8'), p, 'snapshot');
+    return { ...gitFileOf(result, stdout.toString('utf8'), p, 'snapshot'), media: ['image', 'font', 'audio', 'video'].includes(result?.media) ? result.media : null };
   }
   async function gitSnapshotRestore(repo, branch) {
     const { result } = await gitCall({ op: 'git.snapshot.restore', repo: repoOf(repo), branch }, { timeoutMs: 120000 });

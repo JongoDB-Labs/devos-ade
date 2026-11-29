@@ -680,3 +680,17 @@ test('mediaOf: magic numbers; git.file {text: true} says media from the real con
   assert.equal(await ask({ scope: 'staged', path: 'i.dat', text: true }), 'image', 'the index blob');
   assert.equal(await ask({ scope: 'unstaged', path: 'i.dat', text: true }), null, 'the working file');
 });
+
+test('git.file scope snapshot says media from the snapshot commit\'s own blob', async () => {
+  baseRepo();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.alloc(40, 7)]);
+  write('s.png', png);
+  write('s.txt', 'plain\n');
+  git(WS, 'add', 's.png', 's.txt');
+  git(WS, ...ID, 'commit', '-qm', 'snap', '--no-verify');
+  const sha = git(WS, 'rev-parse', 'HEAD').trim();
+  write('s.png', 'now text\n');
+  const ask = async (p) => (await coded.gitFile(noop, { scope: 'snapshot', commit: sha, path: p }, O)).media;
+  assert.equal(await ask('s.png'), 'image', 'the commit\'s blob, not the working file');
+  assert.equal(await ask('s.txt'), null);
+});

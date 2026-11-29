@@ -292,12 +292,15 @@ test('plan refuses a snapshot unless the remote is the built-in git server', asy
   assert.ok((await remote.plan({ action: 'push', repo: 'app', remote: 'origin', branch: 'main' })).planId);
 });
 
-test('an image-like file (a NUL, bytes that are not text) is not left out as a secret; a token inside one still is', async () => {
+test('snapshot scan depth follows media, not looks: an image is not left out; a text file with a NUL and control bytes holding pw= is; no media: full scan', async () => {
   const { vetted } = await import('../server/autocommit.mjs');
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 37) % 256))]);
-  const ans = (t) => ({ files: [{ path: 'p.png', status: 'added', binary: false, symlink: false, cut: false, bad: false, hunks: [{ lines: [`+${t}`] }] }] });
-  assert.equal(vetted(ans(png.toString('utf8')), ['p.png']), null);
-  assert.equal(vetted(ans(png.toString('latin1')), ['p.png']), null);
+  const ans = (t, media) => ({ media, files: [{ path: 'p.png', status: 'added', binary: false, symlink: false, cut: false, bad: false, hunks: [{ lines: [`+${t}`] }] }] });
+  assert.equal(vetted(ans(png.toString('utf8'), 'image'), ['p.png']), null);
+  assert.equal(vetted(ans(png.toString('latin1'), 'image'), ['p.png']), null);
+  assert.ok(vetted(ans(png.toString('latin1'), null), ['p.png']), 'same bytes, no media: the full scan (left out is accepted)');
   const tok = ['ghp', '_', 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2'].join('');
-  assert.equal(vetted(ans(`\0\u0001${tok}\0\u0002`), ['p.png'])?.kind, 'github-token');
+  assert.equal(vetted(ans(`\0\u0001${tok}\0\u0002`, 'image'), ['p.png'])?.kind, 'github-token');
+  const ctl = '\0\u0080\u0081\u0082\u0083\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\u0084\u0085\ufffd\ufffddb_password=abc123\u0086\ufffd\u0087\ufffd';
+  assert.ok(vetted(ans(ctl, null), ['p.png']), 'a text file with a NUL and many control bytes: full scan finds db_password=abc123');
 });

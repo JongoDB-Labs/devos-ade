@@ -46,35 +46,24 @@ const addedText = (f) => f.hunks.flatMap((h) => h.lines.filter((l) => l[0] === '
 const FIXED = new Set(['private-key', 'aws-key-id', 'aws-secret', 'bedrock-api-key', 'github-token', 'gitlab-token', 'slack-token', 'slack-webhook',
   'anthropic-key', 'openai-key', 'google-api-key', 'google-oauth', 'stripe-key', 'sendgrid-key', 'azure-key', 'digitalocean-token', 'shopify-token',
   'linear-key', 'atlassian-token', 'age-key', 'base64-key', 'npm-token', 'pypi-token', 'huggingface-token', 'jwt']);
-const SAMPLE = 64 << 10, WIDE = 0.9;
-/** textKind(text) -> 'text' (no NUL: git's own rule for text), 'wide' (a NUL, but with the NULs out nearly all printable: UTF-16 text,
- *  mostly ASCII) or 'binary' (a NUL and not printable: an image, an archive). Printable: tab, newline, return, 0x20-0x7e, and from 0xa0
- *  except U+FFFD. Measured on the first 64 Ki characters. */
-export function textKind(text) {
-  if (!text.includes('\0')) return 'text';
-  const s = text.replaceAll('\0', '').slice(0, SAMPLE);
-  if (!s.length) return 'binary';
-  let ok = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c !== 0xfffd)) ok++;
-  }
-  return ok / s.length >= WIDE ? 'wide' : 'binary';
-}
+const MEDIA = ['image', 'font', 'audio', 'video'];
 // the printable runs of at least 16 characters anywhere in a text, joined: a text region inside binary data (a database row, a config)
 // (ASCII only: with the 0xa0-0xff of a latin1 reading, 1 MiB of random bytes holds runs of 16 that the heuristic kinds then take for secrets)
 const RUN = /[\t\r\n\x20-\x7e]{16,}/g;
 const printableRuns = (t) => (t.match(RUN) ?? []).join('\n');
-/** scanText(text) -> the findings: text without a NUL, and wide text (UTF-16), are scanned in full, as it is and with its NULs taken out
- *  (never more lenient than before). Real binary data: the fixed-shape kinds over all of it, and every kind over its printable runs of 16
- *  characters or more (as it is and with NULs out, so UTF-16 regions count): a text region later in a database is checked as text. */
-export function scanText(text) {
-  const kind = textKind(text);
-  if (kind !== 'binary') {
-    const found = scan(text);
-    return found.length || kind === 'text' ? found : scan(text.replaceAll('\0', ''));
-  }
+/** scanText(text, media) -> the findings. Content without a NUL, or a file whose own first bytes do not say it is media (media: image, font,
+ *  audio or video, from bn-coded's git.file), is scanned in full, as it is and with its NULs taken out (UTF-16 text has a NUL between its
+ *  letters): as a text file always was. Media with a NUL in it (an image read as text is full of ':' and '@' that the heuristic kinds take for
+ *  secrets): the fixed-shape kinds over all of it, and every kind over its printable ASCII runs of 16 characters or more (as it is and with
+ *  NULs out), so a text region inside it is still checked as text. Whether a file is media is decided by its first bytes, never by how
+ *  printable its content looks (a text file with a NUL and many control bytes gets the full scan). */
+export function scanText(text, media = null) {
+  if (!text.includes('\0')) return scan(text);
   const s = text.replaceAll('\0', '');
+  if (!MEDIA.includes(media)) {
+    const found = scan(text);
+    return found.length ? found : scan(s);
+  }
   const fixed = scan(text, { kinds: FIXED });
   if (fixed.length) return fixed;
   const fixed2 = scan(s, { kinds: FIXED });
@@ -82,13 +71,14 @@ export function scanText(text) {
   const runs = scan(printableRuns(text));
   return runs.length ? runs : scan(printableRuns(s));
 }
-const scanAdded = (f) => scanText(addedText(f));
+const scanAdded = (f, media = null) => scanText(addedText(f), media);
 const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} could not be checked for secrets`) });
 /** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
  *  diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry) or {secret: path, kind}. Fails closed: only a file git
- *  itself calls binary (or a symlink, or a deletion) is passed over. want: the paths that must be in the answer. The snapshot of
- *  uncommitted work (snapshot.mjs, JON-1014) uses this very check, file by file, on answers asked for with text (git.file {text: true}).
- *  A file the answer calls binary is passed over HERE: the auto-commit asks for it again as text (checkedFile below), so a token in a
+ *  itself calls binary (or a symlink, or a deletion) is passed over. want: the paths that must be in the answer. answer.media (image, font,
+ *  audio, video: bn-coded's, from the file's own first bytes) decides how deep content with a NUL is scanned (scanText); no media: in full.
+ *  The snapshot of uncommitted work (snapshot.mjs, JON-1014) uses this very check, file by file, on the snapshot commit's diff, which
+ *  git makes with --text (so a file git calls binary is read as lines there). A file the answer calls binary is passed over HERE: the auto-commit asks for it again as text (checkedFile below), so a token in a
  *  file git calls binary (a UTF-16 config) is never committed unscanned. */
 export function vetted(answer, want = []) {
   const files = Array.isArray(answer?.files) ? answer.files : [];
@@ -98,7 +88,7 @@ export function vetted(answer, want = []) {
     seen.add(f.path);
     if (f.cut || f.bad) return { unchecked: ascii(f.path) };
     if (f.binary || f.symlink || f.status === 'deleted') continue;
-    const found = scanAdded(f);
+    const found = scanAdded(f, answer?.media);
     if (found.length) return { secret: ascii(f.path), kind: found[0].kind };
   }
   for (const p of want) if (!seen.has(p)) return { unchecked: ascii(p) };
@@ -111,32 +101,34 @@ function secretIn(answer, want = []) {
   return v.secret !== undefined ? hit(v.secret, v.kind) : unchecked(v.unchecked);
 }
 // checkedFile(git, repo, req, want) -> null when what git.file answered for req is fine, else the pause. A file the answer calls binary (not a
-// link, not a deletion) is asked for again on its own as text (git.file {scope, path, text: true}: git hands over its bytes as lines) and
-// that answer is vetted too: a secret is a pause naming the file; one still binary, or text (or wide text) not read whole, could not be checked;
-// real binary data not read whole is scanned as far as it was read, and committed only when media (git.file's, from the file's own first bytes) says it is an image, font, audio or video.
-const MEDIA = ['image', 'font', 'audio', 'video'];
+// link, not a deletion), and an untracked file too big to be shown at all, is asked for again on its own as text (git.file {scope, path, text:
+// true}: git hands over its bytes as lines, with media) and that answer is vetted too: a secret is a pause naming the file; one still binary,
+// or not read whole, could not be checked -- except a file whose own first bytes say it is media (an image, font, audio or video): what was
+// read of it is scanned, and it is committed. Accepted risk: a file that starts with a media signature is committed with what lies past the
+// read cap unscanned (a crafted file could hide a token there; this gate guards against accidents, not a hostile author).
 const isBinary = (f) => f.binary && !f.symlink && f.status !== 'deleted';
+async function asText(git, repo, scope, path) {
+  const text = await git.file(repo, { scope, path, text: true });
+  const files = Array.isArray(text?.files) ? text.files : [];
+  if (files.some(isBinary)) return unchecked(ascii(path));
+  const v = vetted(text, [path]);
+  if (!v) return null;
+  if (v.secret !== undefined) return hit(v.secret, v.kind);
+  const got = files.find((x) => x.path === path);
+  if (!got || got.bad) return unchecked(ascii(path));
+  const found = scanAdded(got, text.media);
+  if (found.length) return hit(ascii(path), found[0].kind);
+  return MEDIA.includes(text.media) ? null : unchecked(ascii(path));
+}
 async function checkedFile(git, repo, req, want = [], first = null) {
   const answer = first ?? await git.file(repo, req);
+  if (req.scope === 'untracked' && req.path && answer?.truncated === true) return asText(git, repo, 'untracked', req.path);
   const r = secretIn(answer, want);
   if (r) return r;
   for (const f of Array.isArray(answer?.files) ? answer.files : []) {
     if (!isBinary(f)) continue;
-    const text = await git.file(repo, { scope: req.scope, path: f.path, text: true });
-    const files = Array.isArray(text?.files) ? text.files : [];
-    if (files.some(isBinary)) return unchecked(ascii(f.path));
-    const v = vetted(text, [f.path]);
-    if (!v) continue;
-    if (v.secret !== undefined) return hit(v.secret, v.kind);
-    // not read whole: what WAS read is scanned; real binary data is then committed (its rest unscanned, as every binary was before),
-    // wide text, text, or nothing read at all could not be checked
-    const got = files.find((x) => x.path === f.path);
-    if (!got || got.bad) return unchecked(ascii(f.path));
-    const found = scanAdded(got);
-    if (found.length) return hit(ascii(f.path), found[0].kind);
-    // (its unread part is never scanned: only a file whose own first bytes say it is media is committed so — an image, a font, audio, video;
-    // not a database, an archive or a dump. bn-coded reads those bytes from the real content, as a patch's decoded text cannot say them)
-    if (textKind(addedText(got)) !== 'binary' || !MEDIA.includes(text.media)) return unchecked(ascii(f.path));
+    const t = await asText(git, repo, req.scope, f.path);
+    if (t) return t;
   }
   return null;
 }
