@@ -6,9 +6,15 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.82.2] - 2026-11-29
+
 ### Changed
 
 - **GitHub Copilot CLI 1.0.107 → 1.0.116 in the Terminal.** Among its changes: it also reads a project's instructions from `.claude/CLAUDE.md`, a project's `.mcp.json` may hold comments, and long sessions resume faster. As with every Copilot update, what it reads in a project was checked again first: it reads the same configuration files as before, so a project you trusted stays trusted, and the Code page asks again only when those files change. Its own session files were checked on the new version too: its sessions from the Terminal still show in the Code page's history, and one it still runs is still not taken up. (JON-1528)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.82.1] - 2026-11-29
 
