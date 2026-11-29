@@ -561,14 +561,14 @@ test_a_code_archive_that_lists_but_will_not_unpack_stops_the_restore_before_anyt
 test_a_code_archive_with_special_bits_links_or_devices_is_refused_before_anything_changes() {
   printf 'CODE_ENABLED=true\n' > "$ENV_FILE"; _mk_backup 'X=1\n'; _stub_dc; ASSUME_YES=1
   confirm() { return 0; }
-  for k in setuid setgid sticky hard device; do
+  for k in setuid setgid stickyfile hard device; do
     python3 -c 'import sys,tarfile,io
 k=sys.argv[1]; t=tarfile.open(sys.argv[2],"w:gz")
 def f(n,m): i=tarfile.TarInfo(n); i.size=1; i.mode=m; t.addfile(i,io.BytesIO(b"x"))
 f("ok",0o600)
 if k=="setuid": f("su",0o4755)
 if k=="setgid": i=tarfile.TarInfo("sg"); i.type=tarfile.DIRTYPE; i.mode=0o2755; t.addfile(i)
-if k=="sticky": i=tarfile.TarInfo("st"); i.type=tarfile.DIRTYPE; i.mode=0o1777; t.addfile(i)
+if k=="stickyfile": f("st",0o1644)
 if k=="hard": i=tarfile.TarInfo("h"); i.type=tarfile.LNKTYPE; i.linkname="ok"; t.addfile(i)
 if k=="device": i=tarfile.TarInfo("d"); i.type=tarfile.CHRTYPE; i.devmajor=1; i.devminor=3; t.addfile(i)
 t.close()' "$k" "$B/codestate.tar.gz"
@@ -581,6 +581,15 @@ t.close()' "$k" "$B/codestate.tar.gz"
   # a plain archive is accepted by the same check
   tar -C "$TMP" -czf "$B/codestate.tar.gz" ./b
   code_validate_archive "$B/codestate.tar.gz"
+  # and so is the real volume's: its top folder is 1777 (the code image makes /var/lib/bn-code so), and a sticky folder
+  # inside it is harmless too (the sticky bit only limits who may delete in it) -- release tests 0.84.2a refused it
+  python3 -c 'import sys,tarfile,io
+t=tarfile.open(sys.argv[1],"w:gz")
+i=tarfile.TarInfo("."); i.type=tarfile.DIRTYPE; i.mode=0o1777; t.addfile(i)
+i=tarfile.TarInfo("./imports"); i.type=tarfile.DIRTYPE; i.mode=0o1777; t.addfile(i)
+i=tarfile.TarInfo("./hosts.json"); i.size=2; i.mode=0o600; t.addfile(i,io.BytesIO(b"{}"))
+t.close()' "$B/codestate.tar.gz"
+  code_validate_archive "$B/codestate.tar.gz" || { echo "an archive with a sticky top folder was refused" >&2; return 1; }
 }
 
 test_the_code_copy_runs_beside_the_dumps_and_leaves_out_temporary_files_and_locks() {

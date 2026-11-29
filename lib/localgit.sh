@@ -390,7 +390,7 @@ stage() {
   enough_space
   mkdir "$N" || bail "the staging folder could not be made (is the disk full?)"
   tar -C "$N" -xzf "$A" || bail "the archive did not unpack completely (it is damaged, or the disk is full)"
-  [ -z "$LG_SAFE" ] || find "$N" -perm /7000 -exec chmod u-s,g-s,-t {} + 2>/dev/null
+  [ -z "$LG_SAFE" ] || find "$N" -perm /6000 -exec chmod u-s,g-s {} + 2>/dev/null
   want="$(tar -tzf "$A" | sed 's|^\./||; s|/$||' | sed '/^[.]\{0,1\}$/d' | sort -u)"
   got="$(cd "$N" && find . -mindepth 1 | sed 's|^\./||' | sort -u)"
   [ "$want" = "$got" ] || bail "what unpacked is not what the archive lists"

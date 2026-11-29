@@ -687,7 +687,9 @@ code_backup_into() {
 # a crafted backup must not plant such a file in a volume the code container uses
 code_validate_archive() {
   localgit_validate_archive "$1" || return 1
-  ! tar -tvzf "$1" 2>/dev/null | cut -c2-10 | grep '[sStT]' >/dev/null
+  # (no setuid or setgid bit anywhere, and a sticky bit only on a folder: the volume's own top folder is 1777, as the
+  # code image makes /var/lib/bn-code, and on a folder the bit only limits who may delete in it)
+  tar -tvzf "$1" 2>/dev/null | awk '{ m = $1; if (substr(m, 4, 1) ~ /[sS]/ || substr(m, 7, 1) ~ /[sS]/ || (substr(m, 10, 1) ~ /[tT]/ && substr(m, 1, 1) != "d")) bad = 1 } END { exit bad }'
 }
 
 # code_state_kb -> the volume's size in KB (nothing when there is none to copy or it cannot be read)
