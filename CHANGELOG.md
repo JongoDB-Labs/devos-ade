@@ -6,6 +6,14 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Security
+
+- **gh 2.105.0 → 2.106.0 in the Terminal.** It has seven low-severity security fixes from GitHub. In each, text from a repository or an API could reach your terminal with control characters left in (GHSA-45h6-2fh4-pr93 and six others). The new version waited out the usual three days, and its download is checked against GitHub's published SHA-256. (JON-1525)
+
+### Changed
+
+- **Core services updated.** AWS CLI 2.42.3 → 2.42.4, and boto3/botocore 1.44.11 → 1.44.12 in the shared MCP server. Each image stays pinned by digest. (JON-1525)
+
 ## [0.81.2] - 2026-11-29
 
 ### Fixed
