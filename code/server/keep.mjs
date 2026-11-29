@@ -288,15 +288,18 @@ export function makeKeep({ store, remote, mirrors, git = null, snap = null, head
     const r = await remote().run({ planId: pl.planId });
     if (r?.ok !== true) throw new Error('the push did not go through');
   }
-  // a push mirror exists: no snapshot, and the ones kept before are taken off the server (a mirror made later would carry them on)
+  // a push mirror exists: no snapshot, and EVERY snapshot ref the server lists for the repository is taken off (not only the ones the record
+  // knows: a ref whose entry was cleared when the tree went clean is still on the server, and a mirror made in the git server's own web page
+  // would carry it); then the mirror is asked to sync at once, so the deletion reaches the other host now. Neither failure throws.
   async function dropSnaps(id, rec, root, owner, name) {
-    const kept = Object.entries(rec.snaps || {}).filter(([, e]) => e.commit);
     const gone = [];
-    for (const [branch] of kept) {
-      try { await pushSnap(rec, root, branch, null, owner, name); gone.push(branch); } catch (e) {
-        if (/does not exist|unable to delete/i.test(`${e?.said ?? ''} ${e?.message ?? ''}`)) gone.push(branch); else log(`keep ${id}: could not take the snapshot of ${branch} off the server: ${failText(e)}`);
+    try {
+      const n = await mirrors.dropSnapshots(name);
+      gone.push(...Object.keys(rec.snaps || {}));
+      if (n > 0) {
+        try { await mirrors.sync({ repo: name, direction: 'push' }); } catch (e) { log(`keep ${id}: the snapshots were taken off the server, but the mirror could not be asked to sync: ${failText(e)}`); }
       }
-    }
+    } catch (e) { log(`keep ${id}: could not take the snapshots off the server: ${failText(e)}`); }
     store().setLocalgit(id, (cur) => {
       if (cur?.state !== 'kept' || cur.repo !== rec.repo) return cur;
       const snaps = Object.fromEntries(Object.entries(cur.snaps || {}).filter(([k]) => !gone.includes(k)));

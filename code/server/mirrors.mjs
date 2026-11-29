@@ -340,5 +340,5 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     for (const m of await list()) { try { set.add(new URL(m.remote).hostname); } catch { /* not a URL */ } }
     return [...set].sort();
   }
-  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror, snapshotRefs };
+  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror, snapshotRefs, dropSnapshots };
 }

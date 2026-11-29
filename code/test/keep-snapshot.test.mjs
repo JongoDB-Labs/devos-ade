@@ -30,18 +30,21 @@ function setup({ mirrored = false, auto = true } = {}) {
   const hosts = new GitHosts({ dir });
   hosts.addLocalGit({ ca: CA, token: LTOK, account: 'devos' });
   const projects = new Projects({ dir, hostsFile: path.join(dir, 'none.json') });
-  const w = { mirrored, changes: { staged: [], unstaged: [], untracked: [] }, branch: 'main', builds: [], nets: [], files: {}, blobs: {}, restores: [], mirrorFails: false, calls: [], commitN: 0 };
+  const w = { mirrored, changes: { staged: [], unstaged: [], untracked: [] }, branch: 'main', builds: [], nets: [], files: {}, blobs: {}, restores: [], mirrorFails: false, serverRefs: [], drops: [], syncs: [], calls: [], commitN: 0 };
   const call = async (req) => {
     w.calls.push(req);
     if (req.op === 'git.remote.state') {
       return { result: { repo: true, root: '', branch: w.branch, head: sha('a'), state: null, rewrites: 0, remotes: [{ name: 'origin', urls: [URL], pushUrls: [] }],
         branches: [{ name: 'main', head: sha('a'), upstream: null }], remoteBranches: [], remoteHeads: {} } };
     }
-    if (req.op === 'git.net') { w.nets.push(req); return { result: { ok: true, action: req.action, sha: req.snapshot ?? null } }; }
+    if (req.op === 'git.net') { w.nets.push(req); if (req.action === 'snapshot' && req.snapshot) w.serverRefs = [`refs/devos/snapshots/${req.branch}`]; return { result: { ok: true, action: req.action, sha: req.snapshot ?? null } }; }
     throw new Error(`unexpected ${req.op}`);
   };
   const remote = makeGitRemote({ call, store: hosts });
-  const mirrors = { owner: () => 'devos', hasPushMirror: async () => { if (w.mirrorFails) throw new Error('the server did not answer'); return w.mirrored; }, protect: async () => 'main', defaultBranch: async () => 'main' };
+  const mirrors = { owner: () => 'devos', hasPushMirror: async () => { if (w.mirrorFails) throw new Error('the server did not answer'); return w.mirrored; }, protect: async () => 'main', defaultBranch: async () => 'main',
+    // what the server lists for the repository, all of it taken off (mirrors.mjs dropSnapshots: how many), and the mirror asked to sync
+    dropSnapshots: async (name) => { if (w.dropFails) throw new Error('the server refused'); const n = w.serverRefs.length; w.serverRefs = []; w.drops.push(name); return n; },
+    sync: async (b) => { if (w.syncFails) throw new Error('no answer'); w.syncs.push(b); return { ok: true }; } };
   const git = { status: async () => ({ repo: true, branch: w.branch, detached: false, state: null, conflicts: [], truncated: false, ...w.changes }) };
   let now = 1_000_000;
   const snap = {
@@ -189,9 +192,9 @@ test('a repository with a push mirror keeps none, says why, and the snapshots ke
   s.w.changes.unstaged = mod('a.txt', 'c.txt');
   await s.keep.snapshot(s.id);
   assert.equal(s.w.builds.length, 1, 'nothing built once there is a mirror');
-  const nets = snapNets(s);
-  assert.equal(nets.length, 2);
-  assert.equal(nets[1].snapshot, null, 'the ref kept before is taken off the server');
+  assert.equal(snapNets(s).length, 1, 'no further push');
+  assert.deepEqual([s.w.serverRefs, s.w.drops], [[], ['app']], 'the ref kept before is taken off the server');
+  assert.deepEqual(s.w.syncs, [{ repo: 'app', direction: 'push' }], 'and the mirror is asked to sync');
   const rec = s.projects.localgit(s.id);
   assert.equal(rec.snaps, undefined);
   assert.match(rec.snapOff, /push mirror/);
@@ -201,7 +204,7 @@ test('a repository with a push mirror keeps none, says why, and the snapshots ke
   // the mirror goes: snapshots again
   s.w.mirrored = false;
   await s.keep.snapshot(s.id);
-  assert.equal(snapNets(s).length, 3);
+  assert.equal(snapNets(s).length, 2);
   assert.equal(s.projects.localgit(s.id).snapOff, undefined);
   // the server does not answer: no snapshot (fail closed)
   const f = setup();
@@ -251,4 +254,23 @@ test('a file reported as deleted that is written again before the build is check
   const why = Object.fromEntries(s.projects.localgit(s.id).snaps.main.left.map((l) => [l.path, l.why]));
   assert.match(why['.env'], /credential/);
   assert.ok(Object.keys(s.w.commits.get(snapNets(s)[0].snapshot)).every((p) => p === 'ok.txt'));
+});
+
+test('a mirror found: every snapshot ref the server lists is taken off, even one the record does not know, and the mirror is asked to sync; a failure is logged, never thrown', async () => {
+  const s = setup({ mirrored: true });
+  s.w.serverRefs = ['refs/devos/snapshots/old-branch'];   // (its entry was cleared when the tree went clean: the record has none)
+  s.w.changes.unstaged = mod('a.txt');
+  assert.equal(s.projects.localgit(s.id).snaps, undefined);
+  await s.keep.snapshot(s.id);
+  assert.deepEqual([s.w.serverRefs, s.w.syncs.length, s.w.builds.length], [[], 1, 0]);
+  assert.match(s.projects.localgit(s.id).snapOff, /push mirror/);
+  // nothing left on the server: no sync to ask for
+  await s.keep.snapshot(s.id);
+  assert.equal(s.w.syncs.length, 1);
+  // the sync fails: logged, nothing thrown, the mode is kept
+  const f = setup({ mirrored: true });
+  f.w.serverRefs = ['refs/devos/snapshots/x']; f.w.syncFails = true; f.w.changes.unstaged = mod('a.txt');
+  await f.keep.snapshot(f.id);
+  assert.ok(f.logs.some((l) => /could not be asked to sync/.test(l)), f.logs.join('|'));
+  assert.match(f.projects.localgit(f.id).snapOff, /push mirror/);
 });
