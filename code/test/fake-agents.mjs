@@ -23,7 +23,9 @@ const waitStop = async (key) => { for (let i = 0; i < 40; i++) { if (cancelled.h
 // its modes: Copilot's ids (the protocol's), else Cursor's — and one that approves by itself
 const U = 'https://agentclientprotocol.com/protocol/session-modes#';
 const COPILOT = process.env.FAKE_TOOL === 'copilot';
-const M = COPILOT ? { agent: `${U}agent`, plan: `${U}plan`, yolo: `${U}autopilot` } : { agent: 'agent', plan: 'plan', ask: 'ask', yolo: 'yolo' };
+// (FAKE_DEFAULT_MODES=1: the ids Grok and Gemini CLI report — their asking mode is "default")
+const DEFAULTS = process.env.FAKE_DEFAULT_MODES === '1';
+const M = COPILOT ? { agent: `${U}agent`, plan: `${U}plan`, yolo: `${U}autopilot` } : DEFAULTS ? { agent: 'default', plan: 'plan', yolo: 'yolo' } : { agent: 'agent', plan: 'plan', ask: 'ask', yolo: 'yolo' };
 const MODES = [{ id: M.agent, name: 'Agent' }, { id: M.plan, name: 'Plan' }, ...(M.ask ? [{ id: M.ask, name: 'Ask' }] : []), { id: M.yolo, name: COPILOT ? 'Autopilot' : 'YOLO' }];
 // a mode given as a config option of the mode category (config-mode: only that way)
 const modeOption = (current) => ({ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: current, options: MODES.map((x) => ({ value: x.id, name: x.name })) });
@@ -75,6 +77,7 @@ async function acp(m) {
         models: { currentModelId: 'fast-1', availableModels: [{ modelId: 'fast-1', name: 'Fast' }, { modelId: 'smart-2', name: 'Smart' }] } } };
     }
     case 'session/load': {
+      seen(`acp load ${m.params.sessionId} in ${m.params.cwd}`);
       const s = sessions.get(m.params.sessionId) ?? (scenario === 'remembers' || scenario === 'remembers-yolo' ? { cwd: m.params.cwd, history: ['(earlier)'] } : null);
       if (!s) return { error: { code: -32002, message: 'no such session' } };
       sessions.set(m.params.sessionId, s);

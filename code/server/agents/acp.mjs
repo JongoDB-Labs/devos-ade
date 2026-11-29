@@ -507,14 +507,32 @@ export function acpHistory(tool, entries, seed = '') {
     run = null;
     if (t) { a.flush(); out.push({ type: 'user', text: str(t, TEXT), uuid: derivedId(`${seed}:user:${n++}`), images: 0 }); }
   };
-  for (const e of arr(entries).slice(-20000)) {
-    const u = obj(obj(e).update);
+  const list = arr(entries).slice(-20000).map((e) => obj(obj(e).update));
+  // (a tool call is one card: all the updates the agent sent of it are merged first — its kind, locations and result usually come after
+  // the first — and it is shown where it first appeared, with its result)
+  const merged = new Map();
+  for (const u of list) {
+    if ((u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && typeof u.toolCallId === 'string') {
+      if (!merged.has(u.toolCallId) && merged.size >= 2000) continue;
+      const m = merged.get(u.toolCallId) ?? { sessionUpdate: 'tool_call_update', toolCallId: u.toolCallId };
+      for (const k of ['title', 'kind', 'status', 'content', 'locations', 'rawInput', 'rawOutput']) if (u[k] !== undefined) m[k] = u[k];
+      merged.set(u.toolCallId, m);
+    }
+  }
+  const shown = new Set();
+  for (const u0 of list) {
+    let u = u0;
     if (u.sessionUpdate === 'user_message_chunk') {
       const t = contentText([u.content], DELTA);
       if (t) run = (run ?? '') + t;
       continue;
     }
     if (!['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan'].includes(u.sessionUpdate)) continue;
+    if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+      if (typeof u.toolCallId !== 'string' || shown.has(u.toolCallId) || !merged.has(u.toolCallId)) continue;
+      shown.add(u.toolCallId);
+      u = merged.get(u.toolCallId);
+    }
     endRun();
     a.notified('session/update', { update: u });
   }

@@ -385,7 +385,7 @@ test('the ops over the socket: cli.sessions, cli.load and cli.running as the cod
   const c = copilot(), w = copilot({ account: 'work' });
   const call = async (req) => result(await talk(SOCK, [open(req)]));
   assert.deepEqual((await call({ op: 'cli.sessions', tool: 'copilot' })).sessions.map((r) => [r.id, r.account]).sort(), [[c.id, null], [w.id, 'work']].sort());
-  assert.equal((await call({ op: 'cli.load', tool: 'copilot', id: w.id, account: 'work' })).entries.length, 3);
+  assert.equal((await call({ op: 'cli.load', tool: 'copilot', id: w.id, account: 'work' })).entries.length, 2);
   assert.match((await call({ op: 'cli.load', tool: 'copilot', id: c.id, account: '../..' })).error, /no such account/);
   assert.match((await call({ op: 'cli.load', tool: 'copilot', id: c.file })).error, /bad session id/);
   assert.match((await call({ op: 'cli.sessions', tool: 'claude' })).error, /no such tool/);

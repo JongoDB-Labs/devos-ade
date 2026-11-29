@@ -121,7 +121,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   // what a session id of each looks like
   const TERM_TOOLS = ['codex', 'copilot', 'grok', 'gemini'];
   const termOp = (tool, what, extra = {}) => (tool === 'codex' ? { op: `codex.${what}`, ...extra } : { op: `cli.${what}`, tool, ...extra });
-  const termIdOk = (tool, v) => (tool === 'codex' ? /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/ : /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/).test(String(v));
+  const termIdOk = (tool, v) => typeof v === 'string' && (tool === 'codex' ? /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/ : /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/).test(v);
   const toolName = (tool) => HARNESSES[tool]?.name ?? tool;
   async function listSessions(q) {
     const { result } = await call({ op: 'sessions.list' });
