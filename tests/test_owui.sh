@@ -545,17 +545,28 @@ _stub_admin_users() {  # ADMIN_NEW and ADMIN_OLD: 200 or 404, what LiteLLM answe
 
 test_litellm_admin_id_is_the_one_that_exists() {
   _stub_admin_users
-  assert_eq "$(ADMIN_NEW=200 ADMIN_OLD=200 litellm_admin_id)" devos-ade-admin
-  assert_eq "$(ADMIN_NEW=200 litellm_admin_id)" devos-ade-admin
-  assert_eq "$(ADMIN_OLD=200 litellm_admin_id)" bedrock-now-admin
-  assert_eq "$(litellm_admin_id)" devos-ade-admin
+  local id rc
+  id="$(ADMIN_NEW=200 ADMIN_OLD=200 litellm_admin_id)"; assert_eq "$id" devos-ade-admin
+  id="$(ADMIN_NEW=200 litellm_admin_id)"; assert_eq "$id" devos-ade-admin
+  id="$(ADMIN_OLD=200 litellm_admin_id)"; assert_eq "$id" bedrock-now-admin
+  # neither: a confirmed absence (404 twice) says the new id and 1; anything else unknown: nothing and 2
+  rc=0; id="$(litellm_admin_id)" || rc=$?; assert_eq "$id|$rc" "devos-ade-admin|1"
+  rc=0; id="$(ADMIN_OLD=500 litellm_admin_id)" || rc=$?; assert_eq "$id|$rc" "|2"
+  rc=0; id="$(ADMIN_NEW=000 litellm_admin_id)" || rc=$?; assert_eq "$id|$rc" "|2"
+  rc=0; id="$(ADMIN_NEW=503 ADMIN_OLD=200 litellm_admin_id)" || rc=$?; assert_eq "$id|$rc" "bedrock-now-admin|0"
 }
 
 test_db_admin_creates_the_new_id_and_follows_the_old_one_when_that_is_all_there_is() {
-  _stub_litellm; _stub_admin_users
+  _stub_litellm; _stub_admin_users; LITELLM_ADMIN_ERR=''
   ensure_litellm_db_admin 2>/dev/null
   assert_contains "$(cat "$TMP/calls")" '"user_id":"devos-ade-admin"'
   assert_not_contains "$(cat "$TMP/calls")" 'bedrock-now-admin"'
+  # LiteLLM does not answer for the old id (a 5xx): nothing is created next to an admin that may be there
+  : > "$TMP/calls"; set_env LITELLM_DB_ADMIN_READY ""
+  rc=0; ADMIN_OLD=500 ensure_litellm_db_admin 2>"$TMP/err" || rc=$?
+  assert_eq "$rc" 1
+  assert_not_contains "$(cat "$TMP/calls")" 'POST /user/new'
+  assert_contains "$LITELLM_ADMIN_ERR" "did not say whether"
   # only the old user exists (a store the rename did not reach), set up before: left as it is, not created again
   : > "$TMP/calls"; set_env LITELLM_DB_ADMIN_READY true
   ADMIN_OLD=200 ensure_litellm_db_admin 2>"$TMP/err"
@@ -566,6 +577,10 @@ test_db_admin_creates_the_new_id_and_follows_the_old_one_when_that_is_all_there_
 test_litellm_admin_rename_sql_is_one_guarded_transaction() {
   sql="$(litellm_admin_rename_sql bedrock-now-admin devos-ade-admin)"
   assert_contains "$sql" "BEGIN;"; assert_contains "$sql" "COMMIT;"
+  # (a lock or a statement that waits is given up on: LiteLLM is running and may hold a row)
+  assert_eq "$(printf '%s\n' "$sql" | sed -n 2p)" "SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '60s';"
+  # (history is kept as written)
+  assert_contains "$sql" "c.table_name NOT IN ('LiteLLM_UserTable', 'LiteLLM_EndUserTable', 'LiteLLM_AuditLog', 'LiteLLM_SpendLogs')"
   assert_eq "$(printf '%s\n' "$sql" | grep -c -E '^(BEGIN|COMMIT);$')" 2
   # only when the old user is there and the new one is not (checked inside the transaction)
   assert_contains "$sql" "IF NOT EXISTS (SELECT 1 FROM \"LiteLLM_UserTable\" WHERE user_id = 'bedrock-now-admin') THEN"
@@ -603,13 +618,40 @@ test_litellm_admin_id_migrate_does_nothing_otherwise() {
 
 test_litellm_admin_id_migrate_failure_keeps_the_old_id() {
   _stub_admin_users; _stub_admin_psql
-  ADMIN_OLD=200 PSQL_RC=3 PSQL_OUT='ERROR:  update or delete on table violates foreign key constraint' litellm_admin_id_migrate 2> "$TMP/err" || return 1   # never fatal
-  assert_contains "$(cat "$TMP/err")" "could not rename LiteLLM's admin user to devos-ade-admin (ERROR:  update or delete on table violates foreign key constraint) — it keeps bedrock-now-admin"
+  ADMIN_OLD=200 ADMIN_NEW=404 PSQL_RC=3 PSQL_OUT='ERROR:  update or delete on table violates foreign key constraint' litellm_admin_id_migrate 2> "$TMP/err" || return 1   # never fatal
+  assert_contains "$(cat "$TMP/err")" "could not rename LiteLLM's admin user to devos-ade-admin (ERROR:  update or delete on table violates foreign key constraint) — it keeps bedrock-now-admin; re-run ./stack setup to try again"
   # nothing was renamed: the next call still finds the old one
   assert_eq "$(ADMIN_OLD=200 litellm_admin_id)" bedrock-now-admin
   # the SQL's own refusal (a user appeared meanwhile) is not an error
   ADMIN_OLD=200 PSQL_OUT='NOTICE:  ADMIN_RENAME new id exists' litellm_admin_id_migrate 2> "$TMP/err"
   assert_eq "$(cat "$TMP/err")" ""
+}
+
+# only a 404 means "not there": any other answer (a 5xx, no answer) skips the move and says so; a stop by the time bound is a warning too
+test_litellm_admin_id_migrate_only_acts_on_confirmed_answers() {
+  _stub_admin_users; _stub_admin_psql
+  ADMIN_OLD=500 litellm_admin_id_migrate 2> "$TMP/err" || return 1
+  assert_contains "$(cat "$TMP/err")" "re-run ./stack setup"
+  ADMIN_OLD=000 litellm_admin_id_migrate 2> "$TMP/err"
+  assert_contains "$(cat "$TMP/err")" "re-run ./stack setup"
+  ADMIN_OLD=200 ADMIN_NEW=503 litellm_admin_id_migrate 2> "$TMP/err"
+  assert_contains "$(cat "$TMP/err")" "re-run ./stack setup"
+  assert_eq "$(grep -c '^docker ' "$TMP/calls")" 0
+  : > "$TMP/calls"
+  ADMIN_OLD=200 ADMIN_NEW=404 PSQL_OUT='NOTICE:  ADMIN_RENAME done' litellm_admin_id_migrate 2> "$TMP/err"
+  assert_eq "$(grep -c '^docker ' "$TMP/calls")" 1
+  ADMIN_OLD=200 ADMIN_NEW=404 PSQL_RC=143 litellm_admin_id_migrate 2> "$TMP/err" || return 1
+  assert_contains "$(cat "$TMP/err")" "it keeps bedrock-now-admin; re-run ./stack setup to try again"
+}
+
+test_litellm_admin_id_migrate_gives_up_on_a_hung_call() {
+  _stub_admin_users; _stub_admin_psql
+  LITELLM_ADMIN_RENAME_SECS=1
+  docker() { sleep 30; }
+  local t0=$SECONDS
+  ADMIN_OLD=200 ADMIN_NEW=404 litellm_admin_id_migrate 2> "$TMP/err" || return 1
+  [ $((SECONDS - t0)) -lt 15 ] || { echo "waited $((SECONDS - t0)) s" >&2; return 1; }
+  assert_contains "$(cat "$TMP/err")" "re-run ./stack setup to try again"
 }
 
 test_setup_litellm_admin_moves_the_old_user_first() {

@@ -799,17 +799,20 @@ litellm_drop_session_key() {
   litellm_api POST /key/delete "{\"keys\":[\"$key\"]}" >/dev/null || true
 }
 
-# litellm_admin_id -> the LiteLLM database admin's user id that exists: the new one, else the old one (a store the rename
-# has not reached), else the new one (nothing exists yet: ensure_litellm_db_admin creates it).
+# litellm_admin_id -> the LiteLLM database admin's user id that exists, by what LiteLLM answers for /user/info (200: there,
+# 404: not there; LiteLLM 1.111.0 answers 404 for an unknown user_id): the new one, else the old one (a store the rename
+# has not reached). Prints the new id and returns 1 when both answered 404 (a confirmed absence: ensure_litellm_db_admin
+# creates it); prints nothing and returns 2 when an answer was anything else (a 5xx, no answer) and no id answered 200.
 litellm_admin_id() {
-  local tmp code id=$LITELLM_DB_ADMIN_ID
+  local tmp code new_code
   tmp="$(mktemp)"
-  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
-  if [ "$code" != 200 ]; then
-    code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
-    [ "$code" != 200 ] || id=$LITELLM_DB_ADMIN_ID_OLD
-  fi
-  rm -f "$tmp"; printf '%s\n' "$id"
+  new_code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
+  if [ "$new_code" = 200 ]; then rm -f "$tmp"; printf '%s\n' "$LITELLM_DB_ADMIN_ID"; return 0; fi
+  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
+  rm -f "$tmp"
+  if [ "$code" = 200 ]; then printf '%s\n' "$LITELLM_DB_ADMIN_ID_OLD"; return 0; fi
+  if [ "$new_code" = 404 ] && [ "$code" = 404 ]; then printf '%s\n' "$LITELLM_DB_ADMIN_ID"; return 1; fi
+  return 2
 }
 
 # litellm_admin_rename_sql OLD NEW -> the SQL that renames the admin's user id in LiteLLM's database (LiteLLM has no API
@@ -818,12 +821,14 @@ litellm_admin_id() {
 # row's own update carries them; every other table that stores a user id as plain text (a key's user_id, a team
 # membership, the daily spend rows, the created_by and updated_by of whatever the admin made) is found by its column name
 # (user_id, created_by, updated_by) and updated where it equals OLD, so a column a later release adds is covered too.
-# History that names the user in another column (the spend logs, the audit log) is left as it was written. Any error
-# (a foreign key that does not cascade, a clash) aborts the transaction: psql stops at the first one (ON_ERROR_STOP) and
-# the connection closes, which rolls everything back.
+# History is left as it was written: the spend logs and the audit log (all their columns, whatever they are called), and
+# the end users (another kind of user). A lock or a statement that waits longer than 10 s / 60 s ends the transaction
+# (LiteLLM is running and may hold the row). Any error (a foreign key that does not cascade, a clash, a timeout) aborts
+# the transaction: psql stops at the first one (ON_ERROR_STOP) and the connection closes, which rolls everything back.
 litellm_admin_rename_sql() {
   cat <<SQL
 BEGIN;
+SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '60s';
 DO \$do\$
 DECLARE r record;
 BEGIN
@@ -833,7 +838,7 @@ BEGIN
   FOR r IN SELECT c.table_name, c.column_name FROM information_schema.columns c
       JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.column_name IN ('user_id', 'created_by', 'updated_by')
-        AND c.data_type IN ('text', 'character varying') AND c.table_name NOT IN ('LiteLLM_UserTable', 'LiteLLM_EndUserTable')
+        AND c.data_type IN ('text', 'character varying') AND c.table_name NOT IN ('LiteLLM_UserTable', 'LiteLLM_EndUserTable', 'LiteLLM_AuditLog', 'LiteLLM_SpendLogs')
   LOOP
     EXECUTE format('UPDATE public.%I SET %I = %L WHERE %I = %L', r.table_name, r.column_name, '$2', r.column_name, '$1');
   END LOOP;
@@ -851,19 +856,35 @@ SQL
 # (UserAPIKeyCacheTTLEnum in 1.111.0), so the admin page's own session can be told "unknown user" for up to a minute;
 # nothing else uses this user.
 litellm_admin_id_migrate() {
-  local tmp code pg out
+  local tmp old_code new_code pg sqlf outf pid wd rc=0 out
   tmp="$(mktemp)"
-  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
-  if [ "$code" != 200 ]; then rm -f "$tmp"; return 0; fi
-  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
+  old_code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
+  [ "$old_code" != 404 ] || { rm -f "$tmp"; return 0; }   # (no old user: nothing to move)
+  if [ "$old_code" = 200 ]; then new_code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"; else new_code=''; fi
   rm -f "$tmp"
-  [ "$code" != 200 ] || return 0
+  if [ "$old_code" != 200 ] || { [ "$new_code" != 404 ] && [ "$new_code" != 200 ]; }; then
+    warn "LiteLLM did not say whether its admin user exists (HTTP ${new_code:-$old_code}) — the admin user is left as it is; re-run ./stack setup to try again"
+    return 0
+  fi
+  [ "$new_code" = 404 ] || return 0   # (both exist: left alone)
   pg="$(_compose_cid postgres)"
   [ -n "$pg" ] || return 0
-  out="$(litellm_admin_rename_sql "$LITELLM_DB_ADMIN_ID_OLD" "$LITELLM_DB_ADMIN_ID" | docker exec -i "$pg" psql -U postgres -d litellm -v ON_ERROR_STOP=1 -q 2>&1)" || {
-    warn "could not rename LiteLLM's admin user to $LITELLM_DB_ADMIN_ID ($(printf '%s' "$out" | head -c 200 | tr '\n' ' ')) — it keeps $LITELLM_DB_ADMIN_ID_OLD"
+  # (bounded: LITELLM_ADMIN_RENAME_SECS, 90; the SQL's own lock and statement timeouts end a wait inside Postgres first.
+  # The docker call runs in the background with its input and output in files, and a watcher stops it when the time is up.)
+  sqlf="$(mktemp)"; outf="$(mktemp)"
+  litellm_admin_rename_sql "$LITELLM_DB_ADMIN_ID_OLD" "$LITELLM_DB_ADMIN_ID" > "$sqlf"
+  docker exec -i "$pg" psql -U postgres -d litellm -v ON_ERROR_STOP=1 -q < "$sqlf" > "$outf" 2>&1 &
+  pid=$!
+  ( sleep "${LITELLM_ADMIN_RENAME_SECS:-90}"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  wd=$!
+  wait "$pid" || rc=$?
+  kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true
+  out="$(cat "$outf")"; rm -f "$sqlf" "$outf"
+  if [ "$rc" != 0 ]; then
+    [ -n "$out" ] || out="no answer in time (exit $rc)"
+    warn "could not rename LiteLLM's admin user to $LITELLM_DB_ADMIN_ID ($(printf '%s' "$out" | head -c 200 | tr '\n' ' ')) — it keeps $LITELLM_DB_ADMIN_ID_OLD; re-run ./stack setup to try again"
     return 0
-  }
+  fi
   case "$out" in *"ADMIN_RENAME done"*) log "LiteLLM's admin user is now $LITELLM_DB_ADMIN_ID (it was $LITELLM_DB_ADMIN_ID_OLD)" ;; esac
   return 0
 }
@@ -873,11 +894,14 @@ litellm_admin_id_migrate() {
 # change it to LITELLM_UI_PASSWORD (which clears LiteLLM's "change your password" flag). If the admin
 # exists with a different password (changed in the LiteLLM UI), it is left alone.
 ensure_litellm_db_admin() {
-  local email pw tmp code temp token key body admin_id
+  local email pw tmp code temp token key body admin_id id_rc=0
   email="$(get_env OPENWEBUI_ADMIN_EMAIL)"; pw="$(get_env LITELLM_UI_PASSWORD)"; tmp="$(mktemp)"
   if [ "$(_litellm_login "$email" "$pw" "$tmp")" = 200 ]; then litellm_drop_session_key "$(json_get token < "$tmp")"; rm -f "$tmp"; return 0; fi
-  admin_id="$(litellm_admin_id)"
-  code="$(litellm_api GET "/user/info?user_id=$admin_id" "" "$tmp")"
+  admin_id="$(litellm_admin_id)" || id_rc=$?
+  if [ "$id_rc" = 2 ]; then
+    LITELLM_ADMIN_ERR="LiteLLM did not say whether the admin user exists (not a 404 either): nothing was created; re-run ./stack setup"; rm -f "$tmp"; return 1
+  fi
+  if [ "$id_rc" = 0 ]; then code=200; else code=404; fi
   if [ "$code" = 200 ] && [ "$(get_env LITELLM_DB_ADMIN_READY)" = true ]; then
     rm -f "$tmp"
     warn "LiteLLM admin $email exists but LITELLM_UI_PASSWORD in .env no longer logs in (changed in the LiteLLM UI?) — left as is"
