@@ -201,7 +201,7 @@ test('a Codex session whose folder is no longer added is read only: opened as hi
   const rows = (await api.listSessions('')).sessions;
   assert.deepEqual(rows.map((r) => [r.harness, r.gone, r.cwd]), [['codex', true, '/home/me/old/app']]);
   assert.equal((await api.messages(rows[0].id)).events.length, 1);
-  await assert.rejects(() => api.adoptTerminalCodex(rows[0].id), (e) => e.status === 409 && /read only/.test(e.message));
+  await assert.rejects(() => api.adoptTerminal(rows[0].id), (e) => e.status === 409 && /read only/.test(e.message));
 });
 
 test('the rollout reader: what Codex writes, as the page\'s events — bounded, checked, never markup', () => {

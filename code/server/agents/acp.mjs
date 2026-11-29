@@ -7,6 +7,7 @@ import { Peer, RpcError, said, TOOL_STOP_MS } from './jsonrpc.mjs';
 import { acpCall, acpPlan, callId, contentText, usageOf } from './map.mjs';
 import { str, short, int } from '../validate.mjs';
 import { HARNESSES } from './tools.mjs';
+import { derivedId, ROLLOUT_EVENTS } from './rollout.mjs';
 
 const obj = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -487,4 +488,37 @@ export class AcpAgent {
     if (answer === 'once') return pick('allow_once');
     return pick('reject_once', 'reject_always');
   }
+}
+
+/** acpHistory(tool, entries, seed) -> the page's history events for the session/update notifications an ACP agent kept of a session
+ *  (Grok Build's updates.jsonl, read by bn-coded's cli.load as {update}): mapped by the same code as a live session's (notified,
+ *  call, show, flush — what the page shows of a tool call, a thought, a plan), with nothing of the live side: no process, no
+ *  permission, no mode, and the streamed deltas dropped (the history keeps whole blocks). A user's prompt is a run of
+ *  user_message_chunk updates. seed names the prompts' ids (the same ones each time it is read). */
+export function acpHistory(tool, entries, seed = '') {
+  const out = [];
+  const a = Object.create(AcpAgent.prototype);
+  Object.assign(a, { tool, model: '', calls: new Map(), loading: false, text: '', thought: '', toolTried: null, sessionId: null, chat: false,
+    onEvent: (e) => { if (e.type !== 'delta' && e.type !== 'thinking_delta') out.push(e); } });
+  let run = null, n = 0;
+  const endRun = () => {
+    if (run === null) return;
+    const t = run.trim();
+    run = null;
+    if (t) { a.flush(); out.push({ type: 'user', text: str(t, TEXT), uuid: derivedId(`${seed}:user:${n++}`), images: 0 }); }
+  };
+  for (const e of arr(entries).slice(-20000)) {
+    const u = obj(obj(e).update);
+    if (u.sessionUpdate === 'user_message_chunk') {
+      const t = contentText([u.content], DELTA);
+      if (t) run = (run ?? '') + t;
+      continue;
+    }
+    if (!['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan'].includes(u.sessionUpdate)) continue;
+    endRun();
+    a.notified('session/update', { update: u });
+  }
+  endRun();
+  a.flush();
+  return out.slice(-ROLLOUT_EVENTS);
 }

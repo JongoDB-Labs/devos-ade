@@ -21,6 +21,9 @@ import { WS, WORKSPACE_ID, PROJECTS_MAX, TRUST_EPOCH, absOf, cwdOk, hostRoots, n
 import { BYPASS_ASK, READ_ONLY_DENY } from './modes.mjs';
 import { quoted, QUOTE_MAX } from './agents/quote.mjs';
 import { codexEvents, derivedId } from './agents/rollout.mjs';
+import { copilotEvents, geminiEvents } from './agents/history.mjs';
+import { acpHistory } from './agents/acp.mjs';
+import { HARNESSES } from './agents/tools.mjs';
 import { PRODUCT } from './brand.mjs';
 
 export class HttpError extends Error {
@@ -108,11 +111,18 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   const planIds = new Set();
   // and in which store: 'plan' (the first account's) or 'plan:NAME' (another account's folder in the sandbox), from the same list
   const planStores = new Map();
-  // Codex sessions started in the terminal (or anywhere in the sandbox but this page), from the last list: the page's id
-  // for each — made of the account and the thread id (derivedId), never one the sandbox names — -> {thread, account, cwd,
-  // title, created}. Until the page takes one up (adoptTerminalCodex) it has no record of its own.
+  // Sessions of Codex, Copilot CLI, Grok Build and Gemini CLI started in the terminal (or anywhere in the sandbox but this page),
+  // from the last list: the page's id for each — made of the tool, the account and the tool's own session id (derivedId), never one
+  // the sandbox names — -> {tool, thread, account, cwd, title, created}. Until the page takes one up (adoptTerminal) it has no
+  // record of its own.
   const codexTerm = new Map();
-  const codexDeleted = new Set();   // ids of Codex sessions deleted here (a stale page's second delete is 404)
+  const codexDeleted = new Set();   // ids of such sessions deleted here (a stale page's second delete is 404)
+  // how each tool's own sessions are asked for in the sandbox (bn-coded: codex.* for Codex, cli.* with the tool for the others), and
+  // what a session id of each looks like
+  const TERM_TOOLS = ['codex', 'copilot', 'grok', 'gemini'];
+  const termOp = (tool, what, extra = {}) => (tool === 'codex' ? { op: `codex.${what}`, ...extra } : { op: `cli.${what}`, tool, ...extra });
+  const termIdOk = (tool, v) => (tool === 'codex' ? /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/ : /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/).test(String(v));
+  const toolName = (tool) => HARNESSES[tool]?.name ?? tool;
   async function listSessions(q) {
     const { result } = await call({ op: 'sessions.list' });
     let planned = [];
@@ -170,33 +180,37 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
       rows.push({ id: a.id, title: a.title, first_prompt: a.title, branch: '', firstPrompt: a.title, lastPrompt: '', customTitle: '', gitBranch: '',
         modified: a.modified, size: a.size, created: a.created, cwd: a.cwd, project: place(a.id, a.cwd), harness: a.harness, ...(a.account ? { account: a.account } : {}), ...(archived.has(a.id) ? { archived: true } : {}) });
     }
-    // the Codex sessions of the sandbox's own record (rollouts: started in the terminal), those the page has no record of: a
-    // thread the page's record names is that row's (the page's own sessions write rollouts too), shown once
-    let terminalCodex = [];
-    try {
-      const got = (await call({ op: 'codex.sessions' })).result?.sessions;
-      terminalCodex = Array.isArray(got) ? got.slice(0, SESSIONS_MAX) : [];
-    } catch (e) { log(`codex sessions not listed: ${short(e?.message || String(e), 200)}`); }
-    const known = new Set(agentStore ? agentStore.list().filter((a) => a.harness === 'codex' && a.ref).map((a) => a.ref) : []);
+    // the sessions of each tool's own record in the sandbox (Codex's rollouts, Copilot's, Grok's and Gemini's own files: started in the
+    // terminal), those the page has no record of: a session the page's record names is that row's (the page's own sessions are in
+    // the tools' records too), shown once
+    const listed = await Promise.all(TERM_TOOLS.map(async (tool) => {
+      try {
+        const got = (await call(termOp(tool, 'sessions'))).result?.sessions;
+        return Array.isArray(got) ? got.slice(0, SESSIONS_MAX) : [];
+      } catch (e) { if (!unknownOp(e)) log(`${tool} sessions not listed: ${short(e?.message || String(e), 200)}`); return []; }
+    }));
     const taken = new Set(rows.map((r) => r.id));
     if (codexTerm.size >= 5000) codexTerm.clear();
-    for (const raw of terminalCodex) {
-      const thread = typeof raw?.id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw.id) ? raw.id : null;
-      const account = typeof raw?.account === 'string' && /^[a-z0-9][a-z0-9-]{0,19}$/.test(raw.account) ? raw.account : null;
-      if (!thread || known.has(thread) || agentStore?.isForgotten(raw.account ?? null, thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
-      const id = derivedId(`codex-terminal:${account ?? ''}:${thread}`);
-      // (an id of the page's own or of Claude's is never shadowed)
-      if (taken.has(id) || agentStore?.get(id) || sessions.get?.(id)) continue;
-      const r = sessionRow({ ...raw, id }, null);
-      const cwd = raw.cwd;
-      if (!r || typeof cwd !== 'string') continue;
-      const outside = !cwdOk(cwd);
-      if (outside && !inGone(cwd)) continue;
-      taken.add(id);
-      noteCwd(id, cwd);
-      codexTerm.set(id, { thread, account, cwd, title: r.title, created: r.created });
-      rows.push({ ...r, cwd, project: place(id, cwd), harness: 'codex', ...(account ? { account } : {}), ...(outside ? { gone: true } : {}), ...(archived.has(id) ? { archived: true } : {}) });
-    }
+    TERM_TOOLS.forEach((tool, ti) => {
+      const known = new Set(agentStore ? agentStore.list().filter((a) => a.harness === tool && a.ref).map((a) => a.ref) : []);
+      for (const raw of listed[ti]) {
+        const thread = termIdOk(tool, raw?.id) ? raw.id : null;
+        const account = typeof raw?.account === 'string' && /^[a-z0-9][a-z0-9-]{0,19}$/.test(raw.account) ? raw.account : null;
+        if (!thread || known.has(thread) || agentStore?.isForgotten(raw.account ?? null, thread) || (raw.account !== null && raw.account !== undefined && !account)) continue;
+        const id = derivedId(`${tool}-terminal:${account ?? ''}:${thread}`);
+        // (an id of the page's own or of Claude's is never shadowed)
+        if (taken.has(id) || agentStore?.get(id) || sessions.get?.(id)) continue;
+        const r = sessionRow({ ...raw, id, ...(typeof raw?.title === 'string' && raw.title ? { summary: raw.title } : {}) }, null);
+        const cwd = raw.cwd;
+        if (!r || typeof cwd !== 'string') continue;
+        const outside = !cwdOk(cwd);
+        if (outside && !inGone(cwd)) continue;
+        taken.add(id);
+        noteCwd(id, cwd);
+        codexTerm.set(id, { tool, thread, account, cwd, title: r.title, created: r.created });
+        rows.push({ ...r, cwd, project: place(id, cwd), harness: tool, ...(account ? { account } : {}), ...(outside ? { gone: true } : {}), ...(archived.has(id) ? { archived: true } : {}) });
+      }
+    });
     rows.sort((a, b) => b.modified - a.modified);
     const open = new Map(sessions.list().map((s) => [s.id, s]));
     const needle = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 200) : '';
@@ -226,7 +240,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s?.harness) return s.harness;
     const a = agentStore?.get(id);
     if (a) return a.harness;
-    if (codexTerm.has(id)) return 'codex';
+    if (codexTerm.has(id)) return codexTerm.get(id).tool;
     return planIds.has(id) ? 'claude' : 'bedrock';
   }
   // (a session open here on another account of your plan: that account's transcripts — its sandbox folder; else the first's)
@@ -305,8 +319,8 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
 
   // A transcript as events: offset/limit count the SDK's messages (total: how many there are), each message gives one
   // or more events (`messages` and `events` are the same list). tail: the last `tail` messages (more: earlier ones)
-  /** terminalCodex(id) -> a Codex session of the sandbox's own record that the page has no record of ({thread, account, cwd …}),
-   *  from the last list (listed again once when the id is not in it), or null */
+  /** terminalCodex(id) -> a session of a tool's own record in the sandbox (Codex, Copilot, Grok or Gemini) that the page has no record
+   *  of ({tool, thread, account, cwd …}), from the last list (listed again once when the id is not in it), or null */
   async function terminalCodex(id) {
     if (!isUuid(id) || agentStore?.get(id) || sessions.get?.(id)) return null;
     if (!codexTerm.has(id) && !cwds.has(id)) { try { await listSessions(''); } catch { /* none */ } }
@@ -315,30 +329,32 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (t && agentStore?.isForgotten(t.account ?? null, t.thread)) { codexTerm.delete(id); return null; }
     return t;
   }
-  // its conversation as the page's events (bn-coded's codex.load: Codex's rollout, found by its thread id and account)
+  // its conversation as the page's events (bn-coded's codex.load / cli.load: the tool's own record, found by its id and account)
   async function codexHistory(id, t) {
-    const { result } = await call({ op: 'codex.load', id: t.thread, ...(t.account ? { account: t.account } : {}) });
-    if (!Array.isArray(result?.entries)) throw new HttpError(404, 'no such session (Codex no longer has its record)');
-    return { events: codexEvents(result.entries, id), truncated: result.truncated === true };
+    const { result } = await call(termOp(t.tool, 'load', { id: t.thread, ...(t.account ? { account: t.account } : {}) }));
+    if (!Array.isArray(result?.entries)) throw new HttpError(404, `no such session (${toolName(t.tool)} no longer has its record)`);
+    const events = t.tool === 'codex' ? codexEvents(result.entries, id) : t.tool === 'copilot' ? copilotEvents(result.entries, id)
+      : t.tool === 'grok' ? acpHistory('grok', result.entries, id) : geminiEvents(result.entries, id);
+    return { events, truncated: result.truncated === true };
   }
-  /** adoptTerminalCodex(id) -> true when the page took up a Codex session of the terminal's: its record is made (ref = the thread
-   *  id, its folder, its account, its conversation as the page's events), so that it is resumed through the same path
-   *  as the page's own and the record owns it from then on. Refused (409) for a folder no longer added: read only. */
-  async function adoptTerminalCodex(id) {
+  /** adoptTerminal(id) -> true when the page took up a session of the terminal's (Codex, Copilot, Grok or Gemini): its record is made
+   *  (ref = the tool's own session id, its folder, its account, its conversation as the page's events), so that it is resumed through
+   *  the same path as the page's own and the record owns it from then on. Refused (409) for a folder no longer added: read only. */
+  async function adoptTerminal(id) {
     if (codexDeleted.has(id) && !agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted here: a stale page)
     const t = await terminalCodex(id);
     if (!t || !agentStore) return false;
     if (!cwdOk(t.cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
     const h = await codexHistory(id, t);
     if (agentStore.get(id)) return false;   // (taken up meanwhile)
-    agentStore.put(id, { harness: 'codex', ...(t.account ? { account: t.account } : {}), ref: t.thread, cwd: t.cwd, title: t.title, model: null, ...(t.created ? { created: t.created } : {}) });
+    agentStore.put(id, { harness: t.tool, ...(t.account ? { account: t.account } : {}), ref: t.thread, cwd: t.cwd, title: t.title, model: null, ...(t.created ? { created: t.created } : {}) });
     for (const ev of h.events) agentStore.append(id, ev);
     codexTerm.delete(id);   // (the page's record owns it now)
     return true;
   }
   async function messages(id, offset, limit, tail) {
     if (!isUuid(id)) throw new HttpError(400, 'bad session id');
-    // a Codex session of the terminal's, not taken up here yet: its own record, read without starting Codex
+    // a session of the terminal's, not taken up here yet: the tool's own record, read without starting the tool
     const term = await terminalCodex(id);
     if (term) {
       const h = await codexHistory(id, term);
@@ -380,9 +396,9 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (codexDeleted.has(id) && !agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted here: a stale page)
     const s = sessions.get?.(id);
     if (s) s.title = t;
-    // (a Codex session of the terminal's: the page takes it up first — the title is the page's own record's)
+    // (a session of the terminal's: the page takes it up first — the title is the page's own record's)
     if (!agentStore?.get(id) && codexTerm.has(id)) {
-      await adoptTerminalCodex(id);
+      await adoptTerminal(id);
       if (!agentStore?.get(id)) throw new HttpError(404, 'no such session');   // (deleted meanwhile)
     }
     if (agentStore?.get(id)) { agentStore.put(id, { title: t }); return { ok: true }; }
@@ -448,25 +464,26 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s) s.inTerminal = null;
   }
 
-  // codexNotRunning(id) — before a Codex session of the terminal's is taken up or resumed (or the page's own record of one is
-  // resumed): throws 409 while a process in the sandbox other than this side's has its rollout open (Codex still running it in the
-  // Terminal), the same as notRunning for a Claude conversation. This side's own process for it, just closed, is waited for first.
-  // An older sandbox without the check: not checked. Not a Codex session, or none with a rollout: nothing to check.
-  async function codexNotRunning(id) {
+  // terminalNotRunning(id) — before a session of the terminal's (Codex, Copilot, Grok or Gemini) is taken up or resumed (or the page's
+  // own record of one is resumed): throws 409 while a process in the sandbox other than this side's has its record open (the tool
+  // still running it in the Terminal; Gemini CLI holds none open, so that one is not told), the same as notRunning for a Claude
+  // conversation. This side's own process for it, just closed, is waited for first. An older sandbox without the check: not checked.
+  // Not one of these tools' sessions, or none with a record: nothing to check.
+  async function terminalNotRunning(id) {
     if (!isUuid(id)) return;
     const a = agentStore?.get(id);
-    const t = a ? (a.harness === 'codex' && a.ref ? { thread: a.ref, account: a.account ?? null } : null) : await terminalCodex(id);
+    const t = a ? (TERM_TOOLS.includes(a.harness) && a.ref ? { tool: a.harness, thread: a.ref, account: a.account ?? null } : null) : await terminalCodex(id);
     if (!t) return;
     const s = sessions.get?.(id);
     if (s && !s.open && s.exited) await Promise.race([s.exited, new Promise((r) => { const tm = setTimeout(r, 8000); tm.unref?.(); })]);
     let result;
     try {
-      ({ result } = await call({ op: 'codex.running', id: t.thread, ...(t.account ? { account: t.account } : {}) }, { timeoutMs: 10000 }));
+      ({ result } = await call(termOp(t.tool, 'running', { id: t.thread, ...(t.account ? { account: t.account } : {}) }), { timeoutMs: 10000 }));
     } catch (e) {
       if (unknownOp(e)) return;
       throw e;
     }
-    if (result?.running === true) throw new HttpError(409, 'Codex is still running this session in the Terminal: end it there, then continue it here');
+    if (result?.running === true) throw new HttpError(409, `${toolName(t.tool)} is still running this session in the Terminal: end it there, then continue it here`);
   }
 
   // --- the Permissions view: the sandbox's user settings (the rules "Always" wrote; removable) and the workspace's
@@ -1110,14 +1127,14 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (s && (s.state === 'busy' || s.state === 'starting')) throw new HttpError(409, 'a turn is running in this session: stop it first');
     const a = agentStore?.get(id);
     if (!a && codexDeleted.has(id)) throw new HttpError(404, 'no such session');
-    if (!a && codexTerm.has(id)) throw new HttpError(409, 'Codex keeps this session (started in the terminal): remove it there — here it can be archived');
+    if (!a && codexTerm.has(id)) throw new HttpError(409, `${toolName(codexTerm.get(id).tool)} keeps this session (started in the terminal): remove it there — here it can be archived`);
     const cwd = await cwdFor(id);
     if (!cwdOk(cwd)) throw new HttpError(409, 'its folder is no longer added: its sessions are read only here');
     if (!a) await notRunning(id);
     if (s?.open) s.close();
     let none = false;
     if (a) {
-      if (a.harness === 'codex' && a.ref) { agentStore.forgetThread(a.account ?? null, a.ref); codexDeleted.add(id); }
+      if (TERM_TOOLS.includes(a.harness) && a.ref) { agentStore.forgetThread(a.account ?? null, a.ref); codexDeleted.add(id); }
       codexTerm.delete(id); agentStore.remove(id);
     }
     else {
@@ -1192,7 +1209,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (asked !== undefined && asked !== null && asked !== was) throw new HttpError(409, `that session ran on ${was ? `the account ${was}` : 'the first account'}: it is resumed on it`);
     return was;
   }
-  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminalCodex, codexNotRunning, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
+  return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminal, terminalNotRunning, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
     gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
     marketplaces: async () => ({ marketplaces: (await plugins()).marketplaces }), marketplaceAdd, marketplaceRemove, marketplaceUpdate, mcpAdd, mcpRemove,
     ports, stopPort, launch, launchStart, runTasks, runStart, runResults, runShow, terminalCapture,
