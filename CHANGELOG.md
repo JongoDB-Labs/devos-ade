@@ -6,6 +6,25 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.6] - 2026-11-29
+
+### Fixed
+
+- **`/clear` and a first prompt keep your agent.** On the Code page, typing `/clear` in a Codex, Copilot, Cursor, Grok,
+  Gemini or Claude-plan session, or typing the first prompt into such a session after it had closed, started a new
+  session of Claude Code on Bedrock instead, which is billed per use. The new session now uses the same tool and the
+  same account. If the project's own settings have not been checked for that tool yet, you are asked about them first,
+  as for any new session of it. (JON-449)
+- **An update keeps the old copy when a model runtime only timed out before the move.** When an update moves an old
+  install folder, it checks each installed model runtime before and after. If the check before the move only ran out
+  of time (a busy computer), it was counted as "did not run", and that excused a runtime the move really broke: the
+  old copy was removed. A timeout, or a check that could not be run at all, now counts as unknown: a failure after the
+  move keeps the old copy and says why. (JON-949)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.5] - 2026-11-29
 
 ### Changed
