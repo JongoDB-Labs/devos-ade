@@ -6,6 +6,29 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.2] - 2026-11-29
+
+### Changed
+
+- **The last names stored as bedrock-now move to DevOS ADE.** During the update, LiteLLM's admin user is renamed from
+  bedrock-now-admin to devos-ade-admin in LiteLLM's own database, in one step; spend logs and the audit log keep the
+  old name as written. Open WebUI's marks on hidden models and OpenRouter entries, and the budget banners, take the new
+  names at the next sync; your own models and banners are never touched. If LiteLLM does not answer clearly, nothing is
+  renamed: the old name keeps working, and the update says to run `./stack setup` again. (JON-848)
+
+### Fixed
+
+- **Backups include the Code page's own records.** Its Git host sign-ins and keys, its project list and its list of
+  copied sessions were left out of `./stack backup`, the backup each update makes, `./stack restore` and
+  `./stack rollback`. Now they are copied, readable only by you like the copy of your settings, without pausing the Code
+  page. A restore checks the copy before it changes anything. Backups made before this release restore as they did and
+  leave the Code page's records as they are; the backup made when you update from this release is the first to hold
+  them. (JON-1559)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.1] - 2026-11-29
 
 ### Fixed
