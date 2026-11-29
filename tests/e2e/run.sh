@@ -1574,8 +1574,16 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
   out="$(docker exec -e TERM=xterm-256color "$tc" sh -c 'R=/workspace/e2e-jon518-repo; rm -rf "$R"; mkdir -p "$R/.claude" || exit 1
     git -C "$R" init -q; printf "{\"permissions\":{\"allow\":[\"Bash(echo e2e-jon518)\"]}}\n" > "$R/.claude/settings.json"
     for d in /workspace "$R"; do
-      tmux -L e2e-trust -f /dev/null new-session -d -s t -x 200 -y 50 -c "$d" claude; sleep 14
-      { echo "== $d"; tmux -L e2e-trust capture-pane -p -J -t t; } | sed "s/^/shot: /"; tmux -L e2e-trust kill-server
+      # (a tmux server of its own for each folder: the one ended just before may still be going away. Its screen is read
+      # once it settled — its prompt line, its trust question, or its sign-in — at most 40 s: a fixed wait read a busy
+      # host's Claude Code with only its banner drawn)
+      s="e2e-trust-$(basename "$d")"; i=0
+      tmux -L "$s" -f /dev/null new-session -d -s t -x 200 -y 50 -c "$d" claude
+      while [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1))
+        tmux -L "$s" capture-pane -p -J -t t 2>/dev/null | grep -qE "for shortcuts|trust this folder|Run /login|Not logged in" && break
+      done
+      sleep 2
+      { echo "== $d"; tmux -L "$s" capture-pane -p -J -t t; } | sed "s/^/shot: /"; tmux -L "$s" kill-server
     done
     rm -rf "$R"' 2>/dev/null)"
   w_shot="$(printf '%s\n' "$out" | awk '/^shot: == \/workspace$/{f=1;next} /^shot: == /{f=0} f')"
