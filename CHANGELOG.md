@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Added
+
+- **The Code page keeps your uncommitted work on your local git server.** For a project kept there, with "Push by itself after a commit and after Claude's turns" on, what you changed since your last commit is saved every 10 minutes, at the end of each agent turn, and when you click Push now. It is saved as a commit of its own, on no branch, and each save replaces the last: your branches, your history and your working folder stay as they are. A file whose name says it holds a credential, or that looks like it holds a secret, is left out, and the Git panel names it. **Restore uncommitted work** puts the work back when the folder has no changes, or opens it as a new branch when it has. A repository with a push mirror to another host gets no saves, since a mirror copies everything on the server: saves already there are removed before a mirror is made, and a mirror made in the git server's own settings page is noticed at the next save. (JON-1014)
+
 ## [0.83.0] - 2026-11-29
 
 ### Changed
