@@ -556,6 +556,18 @@ test_litellm_admin_id_is_the_one_that_exists() {
   rc=0; id="$(ADMIN_NEW=503 ADMIN_OLD=200 litellm_admin_id)" || rc=$?; assert_eq "$id|$rc" "bedrock-now-admin|0"
 }
 
+test_litellm_admin_update_names_the_admin_or_makes_no_call() {
+  _stub_litellm; _stub_admin_users
+  local code
+  code="$(ADMIN_OLD=200 litellm_admin_update '"user_email":"a@b.c"' "$TMP/out")"
+  assert_contains "$(cat "$TMP/calls")" '"user_id":"bedrock-now-admin","user_email":"a@b.c"'
+  # LiteLLM did not say which id the admin has: no /user/update at all (an empty id could be matched by e-mail), and 000
+  : > "$TMP/calls"
+  code="$(ADMIN_OLD=500 litellm_admin_update '"user_email":"a@b.c"' "$TMP/out")"
+  assert_eq "$code" 000
+  assert_not_contains "$(cat "$TMP/calls")" '/user/update'
+}
+
 test_db_admin_creates_the_new_id_and_follows_the_old_one_when_that_is_all_there_is() {
   _stub_litellm; _stub_admin_users; LITELLM_ADMIN_ERR=''
   ensure_litellm_db_admin 2>/dev/null

@@ -815,6 +815,15 @@ litellm_admin_id() {
   return 2
 }
 
+# litellm_admin_update JSON_FIELDS OUT -> the HTTP code of LiteLLM's /user/update for its admin user (JSON_FIELDS: the
+# fields after user_id, e.g. "user_email":"…"); 000 and no call at all when LiteLLM did not say which id the admin has
+# (an update with an empty user_id could be matched by e-mail instead)
+litellm_admin_update() {
+  local id; id="$(litellm_admin_id)"
+  [ -n "$id" ] || { echo 000; return 0; }
+  litellm_api POST /user/update "{\"user_id\":\"$id\",$1}" "$2"
+}
+
 # litellm_admin_rename_sql OLD NEW -> the SQL that renames the admin's user id in LiteLLM's database (LiteLLM has no API
 # for it): one transaction, and only when OLD exists and NEW does not. LiteLLM 1.111.0's schema: every foreign key to
 # LiteLLM_UserTable.user_id (invitation links, organization memberships, verified subjects) is ON UPDATE CASCADE, so the
