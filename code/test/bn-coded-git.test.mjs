@@ -625,5 +625,25 @@ test('git.file {text: true}: a staged, an unstaged and an untracked binary come 
   write('huge.cfg', Buffer.concat([Buffer.from([0]), Buffer.alloc(300 << 10, 97)]));
   const h = await ask({ scope: 'untracked', path: 'huge.cfg', text: true });
   assert.equal(h.r.truncated, true);
-  assert.equal(h.out, '');
+  assert.ok(h.out.includes('aaaa'), 'text: the first bytes of it (the cap is the read, not the answer)');
+});
+
+test('git.file {text: true}: an untracked file over the cap gives its first GIT_UNTRACKED_TEXT bytes and says truncated; without text nothing', async () => {
+  baseRepo();
+  const cap = 256 << 10;
+  const big = Buffer.alloc(cap + 5000, 0x61);
+  big[10] = 0;
+  const tail = ['ghp', '_', 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2'].join('');
+  Buffer.from(tail).copy(big, cap + 100);   // past the cap: not read
+  write('big.bin', big);
+  const c = [];
+  const r = await coded.gitFile((t, b) => c.push(b), { scope: 'untracked', path: 'big.bin', text: true }, O);
+  const out = Buffer.concat(c).toString('utf8');
+  assert.equal(r.truncated, true);
+  assert.ok(out.includes('+aaaa'), 'the head as added lines');
+  assert.ok(out.length <= cap + 2000 && !out.includes(tail), 'never more than the cap');
+  assert.doesNotMatch(out, /Binary files/);
+  const c2 = [];
+  const r2 = await coded.gitFile((t, b) => c2.push(b), { scope: 'untracked', path: 'big.bin' }, O);
+  assert.deepEqual([r2.truncated, Buffer.concat(c2).length], [true, 0], 'without text: unchanged');
 });

@@ -2419,11 +2419,14 @@ function statRel(rel) {
 // asText: a file with a NUL in it is given as its lines too (bytes read as latin1, so ASCII runs stay whole), never the "Binary files" line
 function untrackedDiff(rel, st, budget, wsRel = rel, asText = false) {
   const head = `diff --git ${cquote(`a/${rel}`)} ${cquote(`b/${rel}`)}\nnew file mode ${st.mode & 0o111 ? '100755' : '100644'}\n`;
-  if (st.type !== 'file' || st.size > GIT_UNTRACKED_TEXT || st.size > budget.left) return null;
+  // asText: a file over the cap (or the budget) gives its first bytes, and budget.cut says it was cut (never more than the cap is read)
+  const room = asText ? Math.min(GIT_UNTRACKED_TEXT, budget.left) : GIT_UNTRACKED_TEXT;
+  if (st.type !== 'file' || room <= 0 || (!asText && (st.size > GIT_UNTRACKED_TEXT || st.size > budget.left))) return null;
   // (statRel found no link on the way; the file itself is opened O_NOFOLLOW)
   const abs = pageJoin(wsRel);
-  const b = abs ? readRegular(abs, GIT_UNTRACKED_TEXT) : null;
+  const b = abs ? readRegular(abs, room, asText) : null;
   if (!b) return null;
+  if (asText && st.size > room) budget.cut = true;
   budget.left -= b.length;
   const nul = b.subarray(0, 8000).includes(0);
   if (nul && !asText) return `${head}Binary files /dev/null and ${cquote(`b/${rel}`)} differ\n`;
@@ -2858,9 +2861,10 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
   if (g.no) return { repo: false, reason: g.no };
   const st = p ? statRel(g.ws(p)) : null;
   if (scope === 'untracked') {
-    const d = st ? untrackedDiff(p, st, { left: GIT_UNTRACKED_TOTAL }, g.ws(p), asText) : null;
+    const budget = { left: GIT_UNTRACKED_TOTAL, cut: false };
+    const d = st ? untrackedDiff(p, st, budget, g.ws(p), asText) : null;
     if (d !== null) send(T.STDOUT, Buffer.from(d));
-    return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: !!st && d === null };
+    return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: (!!st && d === null) || budget.cut };
   }
   let sent = 0;
   let args;
@@ -6373,16 +6377,18 @@ function watchPath(rel, create = false, root = WS_ROOT) {
 }
 // readRegular(abs, max) -> the bytes of a regular file of at most `max` bytes, never through a link at its last part
 // and never blocking on a FIFO or device put there meanwhile (O_NONBLOCK, then fstat: a regular file or nothing)
-function readRegular(abs, max) {
+// head: a file larger than max gives its first max bytes (not null)
+function readRegular(abs, max, head = false) {
   let fd;
   try { fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return null; }
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.size > max) return null;
+    if (!st.isFile() || (st.size > max && !head)) return null;
+    const size = Math.min(st.size, max);
     const parts = [];
     let pos = 0;
-    while (pos < st.size) {
-      const b = readSlice(fd, pos, Math.min(1 << 20, st.size - pos));
+    while (pos < size) {
+      const b = readSlice(fd, pos, Math.min(1 << 20, size - pos));
       if (!b.length) break;
       parts.push(b); pos += b.length;
     }
