@@ -5297,7 +5297,14 @@ def cli_sessions_from_terminal(ctx):
             see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK, timeout=60000)
             see(page2.locator(".tool[data-tool='Read']").first).to_be_visible(timeout=30000)
             see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.", timeout=30000)
-            page2.wait_for_timeout(600)
+            # (clicking a row also takes the session up and starts its tool, as for any session: this stack has no sign-in, so it ends,
+            # Gemini CLI only at the two-minute start limit; the picture is taken when it has settled, and the conversation must still be there)
+            t1 = time.time()
+            while time.time() - t1 < 135 and page2.get_by_test_id("session-state").get_attribute("data-state") in ("starting", "busy"):
+                page2.wait_for_timeout(500)
+            page2.wait_for_timeout(800)
+            see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK)
+            see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.")
             shot(page2, f"119-{t}-code-ui-cli-terminal-opened")
         csp_clean(page2, rec2, allow=[r"console.error Failed to load resource"])
         probs = rec.problems(allow=LOCKED_OK)
