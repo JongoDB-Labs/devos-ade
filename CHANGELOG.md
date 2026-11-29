@@ -6,6 +6,24 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.4] - 2026-11-29
+
+### Fixed
+
+- **An update's runtime check keeps to its time limit on a busy Mac.** When an update moves a model runtime, it checks
+  that the runtime still starts, with a 20-second limit. The limit counted short pauses instead of the clock, so on a
+  heavily loaded Mac a hung runtime could hold the update many times longer. It is now measured in real seconds. (JON-1377)
+- **The Terminal page's "Run it" checkbox is easier to tap.** In the quick-command form it was about 23 pixels on a
+  phone, under the 24-pixel minimum for touch targets; it is now 24. (JON-1220)
+- **Each part's tests run on the packages it ships.** The web app, the shared tools server and speech-to-text were
+  tested with older copies of a few Python packages (certifi, anyio, and boto3 for the tools server) than they ship.
+  Their test locks now match, the version bump keeps them matched, and a check fails if they drift apart. What you run
+  is unchanged. (JON-1054)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.3] - 2026-11-29
 
 ### Fixed
