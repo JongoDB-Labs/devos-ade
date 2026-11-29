@@ -1148,7 +1148,8 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ]; then
   while kill -0 "$rp" 2>/dev/null && [ "$rw" -lt 180 ]; do sleep 5; rw=$((rw + 1)); done
   if kill -0 "$rp" 2>/dev/null; then kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; n=124; else wait "$rp"; n=$?; fi
   redact "$LOGS/code-state-restore.log"
-  check code-state-restore-ran "$n" "./stack restore of that backup: exit $n"
+  # (a failure says the restore's own last lines, already redacted: 0.84.2a's said only "exit 1")
+  check code-state-restore-ran "$n" "./stack restore of that backup: exit $n$( [ "$n" = 0 ] || printf '; it said: %s' "$(grep -v '^[[:space:]]*$' "$LOGS/code-state-restore.log" | tail -n 3 | tr '\n' ' ' | cut -c1-300)")"
   cgot=''; cn=0
   while [ "$cn" -lt 12 ] && [ -z "$cgot" ]; do cgot="$(csx 'cat /var/lib/bn-code/e2e-marker-1559' || true)"; [ -n "$cgot" ] || { sleep 5; cn=$((cn + 1)); }; done
   check code-state-restored "$([ "$cgot" = before ] && echo 0 || echo 1)" "the marker in code-state after the restore: ${cgot:-gone} (want: before)"
