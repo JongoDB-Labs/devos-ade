@@ -2573,6 +2573,9 @@ export const GIT_PANEL_ARGS = {
   commitTree: (tree, head) => ['commit-tree', tree, ...(head ? ['-p', head] : []), '-F', '-'],
   applyTree: (head, snap) => ['read-tree', '-m', '-u', head, snap],
   unstageAll: ['reset', '-q'],
+  // what a snapshot commit changes (its content is what the code container scans — the very blobs that are pushed — and then trusts)
+  snapPatch: (base, commit, paths) => ['diff', base, commit, ...DIFF_OPTS, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--', ...paths],
+  changedBlobs: (base, tree) => ['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-ext-diff', base, tree],
   newBranch: (name, sha) => ['branch', '--no-track', name, sha],
 };
 const GIT_PANEL_DEADLINE = 30000;
@@ -2833,12 +2836,14 @@ export async function gitLog({ git = GIT, deadlineMs = GIT_PANEL_DEADLINE, root 
   return { repo: true, commits };
 }
 
-// git.file {scope: staged|unstaged|untracked, path?} -> STDOUT: the patch (one file's; or every staged change, for a
-// commit message), RESULT {repo, scope, path, mtimeMs, truncated}
+// git.file {scope: staged|unstaged|untracked|snapshot, path?, commit?} -> STDOUT: the patch (one file's; or every staged change, for a
+// commit message), RESULT {repo, scope, path, mtimeMs, truncated}. scope snapshot (JON-1014): what the snapshot commit `commit` changes
+// in `path` against the commit it was made on — the content that is pushed, read from the git objects, which nothing can change.
 export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEADLINE, max = GIT_FILE_PATCH_MAX, root } = {}) {
   const scope = req?.scope;
-  if (!['staged', 'unstaged', 'untracked'].includes(scope)) throw new Error('scope: staged, unstaged or untracked');
+  if (!['staged', 'unstaged', 'untracked', 'snapshot'].includes(scope)) throw new Error('scope: staged, unstaged, untracked or snapshot');
   const p = req.path === undefined || req.path === null ? null : req.path;
+  if (scope === 'snapshot' && (typeof req.commit !== 'string' || !SHA.test(req.commit))) throw new Error('commit: a commit id');
   if (p !== null && !gitPathOk(p)) throw new Error('not a path in the workspace');
   if (p === null && scope !== 'staged') throw new Error('a path, please');
   const g = await gitPrep({ git, deadlineMs, root });
@@ -2850,7 +2855,12 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
     return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: !!st && d === null };
   }
   let sent = 0;
-  const r = await g.run(GIT_PANEL_ARGS.patch(scope === 'staged' ? g.base : null, p ? [p] : []), { onData: (d) => {
+  let args;
+  if (scope === 'snapshot') {
+    if ((await revParse(g, req.commit)) !== req.commit) throw new Error('no such snapshot commit');
+    args = GIT_PANEL_ARGS.snapPatch((await revParse(g, `${req.commit}^`)) ?? EMPTY_TREE[g.format === 'sha256' ? 'sha256' : 'sha1'], req.commit, [p]);
+  } else args = GIT_PANEL_ARGS.patch(scope === 'staged' ? g.base : null, p ? [p] : []);
+  const r = await g.run(args, { onData: (d) => {
     const room = max - sent;
     if (d.length > room) { if (room > 0) send(T.STDOUT, d.subarray(0, room)); sent = max; return false; }
     send(T.STDOUT, d); sent += d.length;
@@ -2961,14 +2971,15 @@ export async function gitCommit(req, { git = GIT, deadlineMs = GIT_PANEL_DEADLIN
     author: { name: who.name, email: who.email, from: who.from } };
 }
 // --- the snapshot of uncommitted work (JON-1014) ---
-// git.snapshot {branch, paths, since} -> {ok, commit, tree, head, files, bytes, left: [{path, why}]} | {empty: true, left} | {skipped, left}
+// git.snapshot {branch, paths, since} -> {ok, commit, tree, head, files, bytes, left: [{path, why}], blobs: {path: blob id}} | {empty: true, left} | {skipped, left}
 //   A commit that holds HEAD's tree with the changes of `paths` (the files the code container vetted: no credential by name, nothing
 //   secret-shaped by content) put on it: a modified or new file as it is on disk, a deleted one gone. It is built in a temporary index
 //   (GIT_INDEX_FILE, a private folder) that starts at HEAD, so HEAD, the real index, the stash and every branch are never touched; the
 //   only things written are git objects nothing points to yet (the push, git.net's snapshot, gives them their ref). The caps are
 //   enforced here whatever was asked for: at most SNAP_FILES_MAX files, SNAP_FILE_MAX bytes each and SNAP_TOTAL_MAX bytes in all, a
-//   regular file or a link only, and nothing in a repository of its own. since: the time (ms) the code container began to check the
-//   files: a file written after it was not what was checked, so it is left out (the next snapshot has it). An empty `left`'s files
+//   regular file or a link only, and nothing in a repository of its own. since: the time (ms) the code container began to look at the
+//   files: a file written after it is left for the next snapshot — an early-out only. What makes the commit safe is `blobs`: the blob id each
+//   changed file has in it, which the code container reads back from the commit (git.file, scope snapshot) and scans before anything is pushed. An empty `left`'s files
 //   are all in. `branch` must be the one checked out; during a merge, rebase … nothing is made.
 const SNAP_REF = (b) => `refs/devos/snapshots/${b}`;
 export const SNAP_FILES_MAX = 500, SNAP_FILE_MAX = 1 << 20, SNAP_TOTAL_MAX = 8 << 20;
@@ -3016,8 +3027,6 @@ export async function gitSnapshot(req, { git = GIT, deadlineMs = GIT_PANEL_DEADL
     }
     const u = await g.run(GIT_PANEL_ARGS.updateIndex, { maxOut: 64 << 10, add, input: Buffer.from(`${take.join('\0')}\0`, 'utf8') });
     if (u.code !== 0) gitFailed(u, 'git update-index', g);
-    // (read again after it: one written meanwhile is not what was checked — nothing is made, the next snapshot has it)
-    for (const p of take) { const st = statRel(g.ws(p)); if (st && st.mtimeMs > since) return { empty: true, left: [...left, { path: p, why: 'it changed while it was being checked: the next snapshot has it' }] }; }
     const w = await g.run(GIT_PANEL_ARGS.writeTree, { maxOut: 4096, add });
     const tree = w.out.toString('utf8').trim();
     if (w.code !== 0 || !SHA.test(tree)) gitFailed(w, 'git write-tree', g);
@@ -3029,7 +3038,15 @@ export async function gitSnapshot(req, { git = GIT, deadlineMs = GIT_PANEL_DEADL
     const c = await g.run(GIT_PANEL_ARGS.commitTree(tree, g.head), { maxOut: 4096, add, env, input: Buffer.from(msg, 'utf8') });
     const commit = c.out.toString('utf8').trim();
     if (c.code !== 0 || !SHA.test(commit)) gitFailed(c, 'git commit-tree', g);
-    return { ok: true, commit, tree, head: g.head, files: take.length, bytes: total, left };
+    // the blob each changed file has in the commit (what the code container scans, by way of git.file's snapshot scope, and what is pushed)
+    const d = await g.run(GIT_PANEL_ARGS.changedBlobs(g.head ?? EMPTY_TREE[g.format === 'sha256' ? 'sha256' : 'sha1'], tree), { maxOut: 4 << 20 });
+    if (d.code !== 0 || d.cut) gitFailed(d, 'git diff-tree', g);
+    const blobs = {}, rec = d.out.toString('utf8').split('\0');
+    for (let i = 0; i + 1 < rec.length; i += 2) {
+      const m = rec[i].match(/^:[0-7]+ [0-7]+ [0-9a-f]+ ([0-9a-f]+) ([A-Z])$/);
+      if (m && m[2] !== 'D' && SHA.test(m[1])) blobs[rec[i + 1]] = m[1];
+    }
+    return { ok: true, commit, tree, head: g.head, files: take.length, bytes: total, left, blobs };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 // git.snapshot.restore {branch} -> {ok, how: 'applied'} | {ok, how: 'branch', branch}: the snapshot kept of that branch (the ref git.net's

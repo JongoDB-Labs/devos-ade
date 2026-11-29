@@ -715,7 +715,15 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (result?.ok !== true) return { ok: false, left };
     const hex = (v) => (typeof v === 'string' && GIT_HEX.test(v) ? v : null);
     if (!hex(result.commit) || !hex(result.tree)) throw new HttpError(502, 'the sandbox did not name the snapshot');
-    return { ok: true, commit: result.commit, tree: result.tree, head: hex(result.head), files: int(result.files, 0, 1e6) ?? 0, bytes: int(result.bytes, 0, 1e12) ?? 0, left };
+    const blobs = {};
+    for (const [k, v] of Object.entries(result.blobs && typeof result.blobs === 'object' ? result.blobs : {}).slice(0, 600)) if (relOk(k) && hex(v)) blobs[k] = v;
+    return { ok: true, commit: result.commit, tree: result.tree, head: hex(result.head), files: int(result.files, 0, 1e6) ?? 0, bytes: int(result.bytes, 0, 1e12) ?? 0, left, blobs };
+  }
+  // one file of the snapshot commit as a diff against the commit it was made on (parsed as gitFile's are): the content that is pushed, to be scanned
+  async function gitSnapshotFile(repo, commit, p) {
+    if (!gitPathOk(p) || typeof commit !== 'string' || !GIT_HEX.test(commit)) throw new HttpError(400, 'bad path or commit');
+    const { result, stdout } = await gitCall({ op: 'git.file', repo: repoOf(repo), scope: 'snapshot', commit, path: p }, { maxBytes: 3 << 20 });
+    return gitFileOf(result, stdout.toString('utf8'), p, 'snapshot');
   }
   async function gitSnapshotRestore(repo, branch) {
     const { result } = await gitCall({ op: 'git.snapshot.restore', repo: repoOf(repo), branch }, { timeoutMs: 120000 });
@@ -1241,7 +1249,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     return was;
   }
   return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminal, terminalNotRunning, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
-    gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitSnapshot, gitSnapshotRestore, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
+    gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitSnapshot, gitSnapshotFile, gitSnapshotRestore, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
     marketplaces: async () => ({ marketplaces: (await plugins()).marketplaces }), marketplaceAdd, marketplaceRemove, marketplaceUpdate, mcpAdd, mcpRemove,
     ports, stopPort, launch, launchStart, runTasks, runStart, runResults, runShow, terminalCapture,
     listProjects, addProject, removeProject, renameProject, fileSessions, projectTerminal, projectGitInit, folderThere, dismissAdded };

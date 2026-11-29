@@ -337,7 +337,7 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
     if (!keepApi) { keepApi = makeKeep({ store: proj, remote: () => gitRemote(), mirrors: mirrorsApi, log: logger,
       heads: async (repos) => (await call({ op: 'git.heads', repos }, { timeoutMs: 15000 })).result,
       git: { status: (r) => api.gitStatus(r), file: (r, o) => api.gitFile({ repo: r, ...o }), stage: (r, paths) => api.gitStage({ repo: r, paths }), unstage: (r, paths) => api.gitUnstage({ repo: r, paths }), commit: (r, message) => api.gitCommit({ repo: r, message }) },
-      snap: { build: (r, o) => api.gitSnapshot(r, o), restore: (r, branch) => api.gitSnapshotRestore(r, branch) } }); if (keepSweepMs > 0) keepApi.start(keepSweepMs); }
+      snap: { build: (r, o) => api.gitSnapshot(r, o), file: (r, commit, p) => api.gitSnapshotFile(r, commit, p), restore: (r, branch) => api.gitSnapshotRestore(r, branch) } }); if (keepSweepMs > 0) keepApi.start(keepSweepMs); }
     return keepApi;
   };
   // New project with keep: true — the folder is a git repository first (git init when it is not), then kept; a failure of the

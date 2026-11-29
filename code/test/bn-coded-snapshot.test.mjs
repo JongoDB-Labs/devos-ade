@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { tmp, talk, open, result, TERMINAL_DIR } from './helpers.mjs';
+import { tmp, talk, open, result, stdout, TERMINAL_DIR } from './helpers.mjs';
 
 const ROOT = tmp('bnsnap');
 const WS = path.join(ROOT, 'ws'), SOCKDIR = path.join(ROOT, 'sock'), HOME = path.join(ROOT, 'home');
@@ -177,4 +177,25 @@ test('Restore when the tree has changes, another branch is checked out, or the b
   assert.equal(git('status', '--porcelain').trim(), '');
   // 4. no snapshot kept: said
   assert.match((await op({ op: 'git.snapshot.restore', branch: 'feature' })).error, /no snapshot/);
+});
+
+// git.snapshot answers the blob each changed file has in the commit, and git.file's snapshot scope reads that very content back from the
+// commit: what the code container scans is what is pushed, even when the file is rewritten (with a secret, say) right after the build
+test('blobs, and the snapshot scope of git.file: the content scanned is the commit\'s, not whatever the file holds a moment later', async () => {
+  base();
+  write('a.txt', 'one\nclean line\n'); write('new.txt', 'brand new\n');
+  const r = await op({ op: 'git.snapshot', branch: 'main', paths: ['a.txt', 'new.txt', 'keep.txt'], since: NOW() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(Object.keys(r.blobs).sort(), ['a.txt', 'new.txt'], 'only what changed (keep.txt is HEAD\'s own)');
+  for (const [p, oid] of Object.entries(r.blobs)) assert.equal(git('rev-parse', `${r.commit}:${p}`).trim(), oid, p);
+  // the race: the file is rewritten after the build and before the scan
+  write('a.txt', `one\ntoken = ${['gh', 'p_'].join('')}SECRETSECRETSECRET\n`);
+  const f = await talk(SOCK, [open({ op: 'git.file', scope: 'snapshot', commit: r.commit, path: 'a.txt' })], { timeoutMs: 30000 });
+  const text = stdout(f).toString('utf8');
+  assert.match(text, /\+clean line/);
+  assert.ok(!text.includes('SECRETSECRET'), 'the later write is not in what is scanned');
+  // refusals: no commit, a commit that is not here, a path outside
+  assert.match((await op({ op: 'git.file', scope: 'snapshot', path: 'a.txt' })).error, /commit/);
+  assert.match((await op({ op: 'git.file', scope: 'snapshot', commit: 'f'.repeat(40), path: 'a.txt' })).error, /no such snapshot commit/);
+  assert.match((await op({ op: 'git.file', scope: 'snapshot', commit: r.commit, path: '../x' })).error, /not a path/);
 });

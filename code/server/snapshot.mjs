@@ -5,10 +5,14 @@
 // This file decides WHAT goes in. The same fail-closed check the end-of-turn auto-commit makes (autocommit.mjs: credentialPath for
 // the name, secrets.mjs by way of vetted() for what the file holds) is made of every file, but where the auto-commit pauses for
 // all of them, a snapshot leaves out the file that fails and names it, with why — the rest is kept. A file that cannot be seen whole
-// (a diff or a file cut for size, too many files, a status cut short) counts as failed: nothing is ever kept unchecked. The sandbox
-// (bn-coded's git.snapshot) builds the commit in a temporary index from the paths allowed here, and applies its own caps (500 files,
-// 1 MiB a file, 8 MiB in all; a file that was written after the check began is left for the next one), so the HEAD, the index, the
-// stash and the branches of the project are never touched. A clean tree is {clean: true}: nothing to keep, nothing to say.
+// (a diff cut for size, too many files, a status cut short) counts as failed: nothing is ever kept unchecked.
+// What is checked is what is kept, by construction: the sandbox (bn-coded's git.snapshot) builds the commit first, in a temporary index
+// (so the HEAD, the index, the stash and the branches of the project are never touched; it applies its own caps: 500 files, 1 MiB a
+// file, 8 MiB in all), and answers the blob id each changed file has in it; the files are then read from that commit (git.file's
+// snapshot scope: the git objects, which cannot change under the check) and scanned, and only a commit all of whose blobs were scanned
+// is returned. A file that fails is left out and the commit built again without it; a blob that is not one already scanned (the file
+// was written between the two builds) is scanned too — a few rounds at most, then nothing is kept this time. Nothing the scan did not
+// see is ever pushed, whatever the clock or the file times say. A clean tree is {clean: true}: nothing to keep, nothing to say.
 import { credentialPath, vetted } from './autocommit.mjs';
 
 export const MAX_CHECKED = 200;   // files looked at in one snapshot (as the auto-commit's MAX_SCANNED); the rest are named as left out
@@ -19,11 +23,12 @@ export const leftText = (l) => `${l.path}: ${l.why}`;
 
 /** makeSnapshot({git, snap, repo, now}) -> one of
  *    {clean: true}                                  nothing is changed (or not a repository)
- *    {skipped: text}                                not now: a merge, rebase or conflict, a detached HEAD, a status that was cut short
+ *    {skipped: text}                                not now: a merge, rebase or conflict, a detached HEAD, a status that was cut short, files that kept changing
  *    {branch, empty: true, left}                    changes there are, but none could be kept (all left out, or only what HEAD has)
- *    {branch, commit, tree, files, bytes, left}     the snapshot commit made (git objects only; nothing points to it yet)
- *  git: {status(repo), file(repo, {scope, path})} (api.mjs); snap: {build(repo, {branch, paths, since})} (api.mjs gitSnapshot). left:
+ *    {branch, commit, tree, files, bytes, left}     the snapshot commit made (git objects only; nothing points to it yet), every blob in it scanned
+ *  git: {status(repo)}; snap: {build(repo, {branch, paths, since}), file(repo, commit, path)} (api.mjs gitSnapshot, gitSnapshotFile). left:
  *  [{path, why}] — every file left out, and why. */
+export const ROUNDS = 4;
 export async function makeSnapshot({ git, snap, repo, now = () => Date.now() }) {
   const since = now();
   const st = await git.status(repo);
@@ -34,34 +39,37 @@ export async function makeSnapshot({ git, snap, repo, now = () => Date.now() }) 
   if (!pending.length) return { clean: true, branch: st.branch };
   // (a list cut short cannot be checked whole: fail closed, nothing is kept this time)
   if (st.truncated) return { skipped: 'too many changed files to check' };
-  const removed = new Set([...st.staged, ...st.unstaged].filter((x) => x.code === 'D').map((x) => x.path));
-  const scopes = new Map();
-  for (const [scope, list] of [['staged', st.staged], ['unstaged', st.unstaged], ['untracked', st.untracked]]) {
-    for (const x of list) {
-      if (removed.has(x.path) && scope !== 'untracked') continue;   // (a deleted file written again is a new file: checked)
-      if (!scopes.has(x.path)) scopes.set(x.path, []);
-      scopes.get(x.path).push(scope);
-    }
-  }
   const left = [];
-  const allowed = pending.filter((p) => removed.has(p) && !scopes.has(p));   // (a deletion carries no content: kept as it is)
-  let looked = 0;
-  for (const [p, sc] of scopes) {
-    if (credentialPath(p)) { left.push({ path: ascii(p), why: 'its name says it holds a credential' }); continue; }
-    if (++looked > MAX_CHECKED) { left.push({ path: ascii(p), why: 'too many changed files to check' }); continue; }
-    let why = null;
-    for (const scope of sc) {
-      let v;
-      try { v = vetted(await git.file(repo, { scope, path: p }), [p]); } catch { v = { unchecked: p }; }
-      if (v?.secret !== undefined) { why = `it looks like it holds a secret (${v.kind})`; break; }
-      if (v) { why = 'it is too large or odd to check for secrets'; break; }
-    }
-    if (why) left.push({ path: ascii(p), why }); else allowed.push(p);
+  let paths = [];
+  for (const p of pending) {
+    if (credentialPath(p) && !isGone(st, p)) left.push({ path: ascii(p), why: 'its name says it holds a credential' });
+    else if (paths.length >= MAX_CHECKED) left.push({ path: ascii(p), why: 'too many changed files to check' });
+    else paths.push(p);
   }
-  if (!allowed.length) return { branch: st.branch, empty: true, left };
-  const made = await snap.build(repo, { branch: st.branch, paths: allowed, since });
-  const sandboxLeft = Array.isArray(made.left) ? made.left : [];
-  if (made.skipped) return { skipped: made.skipped };
-  if (!made.ok) return { branch: st.branch, empty: true, left: [...left, ...sandboxLeft] };
-  return { branch: st.branch, commit: made.commit, tree: made.tree, files: made.files, bytes: made.bytes, left: [...left, ...sandboxLeft] };
+  const vettedBlob = new Map();   // path -> the blob id that was scanned and found clean
+  for (let round = 0; round < ROUNDS; round++) {
+    if (!paths.length) return { branch: st.branch, empty: true, left };
+    const made = await snap.build(repo, { branch: st.branch, paths, since });
+    if (made.skipped) return { skipped: made.skipped };
+    const sandboxLeft = Array.isArray(made.left) ? made.left : [];
+    if (!made.ok) return { branch: st.branch, empty: true, left: [...left, ...sandboxLeft] };
+    // every blob of the commit that is not one scanned already is read back from the commit itself and scanned
+    const failed = [];
+    for (const [p, oid] of Object.entries(made.blobs || {})) {
+      if (vettedBlob.get(p) === oid) continue;
+      let v;
+      try { v = vetted(await snap.file(repo, made.commit, p), [p]); } catch { v = { unchecked: p }; }
+      if (!v) vettedBlob.set(p, oid);
+      else failed.push({ path: ascii(p), why: v.secret !== undefined ? `it looks like it holds a secret (${v.kind})` : 'it is too large or odd to check for secrets' });
+    }
+    if (!failed.length) {   // (every blob of the commit is in vettedBlob now: it was scanned, here or in an earlier round)
+      return { branch: st.branch, commit: made.commit, tree: made.tree, files: made.files, bytes: made.bytes, left: [...left, ...sandboxLeft] };
+    }
+    left.push(...failed);
+    const out = new Set(failed.map((f) => f.path));
+    paths = paths.filter((p) => !out.has(ascii(p)));
+  }
+  return { skipped: 'the files kept changing while they were checked' };
 }
+// a path git reports as deleted needs no look at its name: it carries no content
+const isGone = (st, p) => [...st.staged, ...st.unstaged].some((x) => x.path === p && x.code === 'D') && !st.untracked.some((x) => x.path === p);
