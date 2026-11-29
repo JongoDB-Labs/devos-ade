@@ -6,10 +6,16 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.82.4] - 2026-11-29
+
 ### Fixed
 
 - **In a Codex, Copilot, Gemini CLI, Cursor or Grok session, the Code page names that tool.** The message box asked "Ask Claude to build, fix or explain…" in every session, and the bottom bar showed Claude Code's model and version. Now the message box says "Ask Codex…" (and "Codex is working…", "Codex is waiting for your answer above…"), and the bottom bar shows the session's own model, or nothing when it is not known. Claude Code sessions are unchanged. (JON-1527)
 - **The Git panel no longer logs an error when git is briefly busy.** The Terminal runs at most two git reads at once and refused a third, and the Code page passed that on as an error (429 "another git change is on its way", though none was). It happened when two refreshes met, for example the Git panel and another tab. The Code page now asks again for up to about 3 seconds, which is enough for a read to finish; only then does it answer busy, in words that say so. (JON-1537)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.82.3] - 2026-11-29
 
