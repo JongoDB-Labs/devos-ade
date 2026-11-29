@@ -671,7 +671,7 @@ assert "BN_CODE" not in t["environment"]
 assert ("code-socket", "/run/bn-code", None) in [(v.get("source"), v["target"], v.get("read_only")) for v in t["volumes"]], t["volumes"]
 assert "fedcba9876543210fedcba9876543210" not in json.dumps(t) and "code-link" not in t["networks"]
 assert k["environment"]["CODE_MODE"] == "on" and k["environment"]["CODE_PROXY_SECRET"] == "fedcba9876543210fedcba9876543210"
-assert k["environment"]["CODE_ORIGIN"] == "http://code.devos-ade.localhost", k["environment"]["CODE_ORIGIN"]   # (no ":80", JON-1378)
+assert k["environment"]["CODE_ORIGIN"] == "http://code.invalid", k["environment"]["CODE_ORIGIN"]   # (./stack writes it, JON-1378: not written = refused, never a guessed host)
 assert "code-link" in k["networks"] and "terminal-link" in k["networks"] and "default" in k["networks"]
 on_link = sorted(n for n, v in s.items() if "code-link" in (v.get("networks") or {}))
 assert on_link == ["caddy", "code"], on_link

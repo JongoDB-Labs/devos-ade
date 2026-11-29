@@ -940,8 +940,11 @@ fi
 po="$(get_env PORTAL_ORIGIN)"; want="${po/:\/\//://code.}"; wsuf=''
 case "$po" in *://*:[0-9]*) wsuf=":${po##*:}" ;; esac
 got="$(get_env CODE_ORIGIN)|$(get_env PORT_SUFFIX)"
-cad="$(cd "$STACK" && timeout 30 docker compose -p "$PROJECT" exec -T caddy sh -c 'printf "%s|%s" "$CODE_ORIGIN" "$PORT_SUFFIX"' </dev/null 2>/dev/null || true)"
-check code-origin-written "$([ -n "$po" ] && [ -z "$(get_env CODE_HOST)" ] && [ "$got" = "$want|$wsuf" ] && [ "$cad" = "$got" ] && echo 0 || echo 1)" "CODE_ORIGIN|PORT_SUFFIX in .env: $got, in Caddy: ${cad:-unreadable} (want $want|$wsuf)"
+cad="$(cd "$STACK" && timeout 30 docker compose -p "$PROJECT" exec -T caddy sh -c 'printf "%s|%s|%s" "$CODE_MODE" "$CODE_ORIGIN" "$PORT_SUFFIX"' </dev/null 2>/dev/null || true)"
+if [ "${cad%%|*}" = on ]; then
+  cad="${cad#on|}"
+  check code-origin-written "$([ -n "$po" ] && [ -z "$(get_env CODE_HOST)" ] && [ "$got" = "$want|$wsuf" ] && [ "$cad" = "$got" ] && echo 0 || echo 1)" "CODE_ORIGIN|PORT_SUFFIX in .env: $got, in Caddy: ${cad:-unreadable} (want $want|$wsuf)"
+else say "code-origin-written: not checked, the Code page is not on in Caddy (${cad%%|*})"; fi
 for k in $KEYS; do
   f="keys-${k//:/-}"; n="$(wc -l < "$OUT/before/$f" | tr -d ' ')"
   gone="$(comm -23 "$OUT/before/$f" "$OUT/after/$f" | wc -l | tr -d ' ')"

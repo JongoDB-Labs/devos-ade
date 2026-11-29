@@ -183,7 +183,8 @@ services:
       # the origin that may frame the terminal, previews and the artifact viewer (the Code page's panels). ./stack writes
       # it (save_portal_origin), exactly like PORTAL_ORIGIN, so it carries no ":80" at the default port — which the
       # browser never sends there, and a mismatch fails the frame-ancestors check (JON-1127).
-      CODE_ORIGIN: ${CODE_ORIGIN:-http://code.devos-ade.localhost}
+      # (none written yet: an origin no browser has, so the frames are refused rather than allowed for a guessed host)
+      CODE_ORIGIN: ${CODE_ORIGIN:-http://code.invalid}
       PORTAL_PORT: ${PORTAL_PORT:-80}
       # the ":PORT" Caddy appends to the preview/artifact wildcard origins (empty on port 80; save_portal_origin writes it)
       PORT_SUFFIX: ${PORT_SUFFIX:-}
