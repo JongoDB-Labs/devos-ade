@@ -535,7 +535,7 @@ function ModeAction({ mode }: { mode: Mode }) {
 }
 
 function OtherModel({ name }: { name: string }) {
-  return <span class="sb-item" data-testid="sb-model-other" title={`Model: ${name}`}>{name}</span>;
+  return <span class="sb-item sb-model-other" data-testid="sb-model-other" title={`Model: ${name}`}>{name}</span>;
 }
 
 function ModelAction(p: { name: string; free: boolean; input: number | null; output: number | null; compat: Compat }) {

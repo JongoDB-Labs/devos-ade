@@ -218,7 +218,7 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .sb-act[aria-pressed="true"] .ic { color: var(--accent); }
 .sb-act .sb-label { overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
 .sb-act[data-testid="sb-model"] .sb-label { max-width: 220px; }
-.sb-cli { padding: 0 6px; }
+.sb-cli, .sb-model-other { padding: 0 6px; }   /* (the bar's last item, off its edge as the model button is) */
 .app.tablet .sb-opt .sb-label, .app.tablet .sb-cli { display: none; }
 .app.tablet .sb-act[data-testid="sb-model"] .sb-label { max-width: 130px; }
 @media (max-width: 1280px) { .app.desktop .sb-cli { display: none; } }
