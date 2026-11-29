@@ -1404,7 +1404,9 @@ export function cliRunning(tool, id, account, opts = {}) {
       let to;
       try { to = fs.readlinkSync(path.join(procDir, n, 'fd', f)); } catch { continue; }
       if (!to.startsWith('/')) continue;
-      if (dirs.some((d) => to.startsWith(`${d}/`))) return { running: true, pid: Number(n) };
+      let real = to;
+      try { real = fs.realpathSync(to); } catch { /* (deleted: "… (deleted)": not the file) */ }
+      if (dirs.some((d) => to.startsWith(`${d}/`) || real.startsWith(`${d}/`))) return { running: true, pid: Number(n) };
     }
   }
   return { running: false };
