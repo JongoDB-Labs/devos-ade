@@ -74,7 +74,7 @@ test_rollback_hands_the_restore_a_backup_with_the_code_pages_records_untouched()
   # backup whole: the archive neither opened, changed nor re-dated by the bucket files' touch, and named by an absolute path
   _fixture; _record; update_record_done
   b="$STACK_DIR/backups/20261012-000000-auto"; ( umask 077; printf 'records' > "$b/codestate.tar.gz" )
-  touch -t 202001010000 "$b/codestate.tar.gz"; mkdir -p "$b/s3/openwebui" "$b/s3/shared"
+  touch -t 2001010000 "$b/codestate.tar.gz"; mkdir -p "$b/s3/openwebui" "$b/s3/shared"
   ASSUME_YES=1 cmd_rollback > "$TMP/out" 2> "$TMP/err"
   assert_eq "$(cat "$b/codestate.tar.gz")" "records"
   assert_eq "$(ls -l "$b/codestate.tar.gz" | cut -c1-10)" "-rw-------"
