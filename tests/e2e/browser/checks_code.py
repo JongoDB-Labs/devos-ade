@@ -2987,12 +2987,14 @@ def ui_keep_auto_commit(ctx):
         # an ordinary binary (an image) holds nothing secret-shaped: scanned, then committed with the rest, and the notice goes
         c.api("DELETE", f"/api/fs?path={KEEP_AC}/settings.cfg")
         upload("logo.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes((i * 37) % 256 for i in range(2048)))
+        # (and one over the 256 KiB an untracked file is read to: its first part is scanned, and its own first bytes say image)
+        upload("photo.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes((i * 37) % 256 for i in range(400 * 1024)))
         c.turn(sid, f"Use the Write tool to create the file /workspace/{KEEP_AC}/last.txt containing the word done. Do not run git.")
         end = time.time() + 60
         while time.time() < end and len(commits()) == before:
             time.sleep(2)
         expect(len(commits()) == before + 1, f"no commit after the image turn: {len(commits())} vs {before}")
-        for f in ("logo.png", "small.txt", "other.txt", "last.txt"):
+        for f in ("logo.png", "photo.png", "small.txt", "other.txt", "last.txt"):
             st, _ = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{KEEP_AC}/contents/{f}")
             expect(st == 200, f"{f} is not on the server: HTTP {st}")
         end = time.time() + 30
