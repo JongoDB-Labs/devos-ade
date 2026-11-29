@@ -34,7 +34,8 @@ _stub_gitdata_docker() {
     case "$*" in *"du -sk /v"*) echo 2048; return 0 ;; esac
     echo "docker $*" >> "$TMP/calls"
     case "$1 $2" in
-      "volume inspect") [ "${LG_VOL:-0}" = 1 ] ;;
+      "volume inspect") case "$3" in *code-state) [ "${CS_VOL:-0}" = 1 ] ;; *) [ "${LG_VOL:-0}" = 1 ] ;; esac ;;
+      "image inspect") [ "${CODE_IMG:-1}" = 1 ] ;;
       # (the git server's own container, stopped and started by Docker around the copy; DK_STOP_FAIL / DK_START_FAIL=1 refuse)
       "stop "*) [ "${DK_STOP_FAIL:-0}" != 1 ] ;;
       "start "*) [ "${DK_START_FAIL:-0}" != 1 ] ;;
@@ -42,6 +43,12 @@ _stub_gitdata_docker() {
         local a host='' script=''
         for a in "$@"; do case "$a" in *:/backup*) host="${a%%:/backup*}" ;; esac; script="$a"; done
         case "$script" in
+          # the Code page's records (JON-1559): its backup script runs for real on $TMP/codesrc (its /v and /backup swapped for
+          # folders here); its restore unpacks the archive it finds into $TMP/codevol
+          */backup/codestate.tar.gz*)
+            [ "${CS_TAR_FAIL:-0}" != 1 ] || { echo "tar: boom" >&2; return 1; }
+            ( umask 022; sh -c "$(printf '%s' "$script" | sed -e "s#-A /v)#-A $TMP/codesrc)#" -e "s#-C /v #-C $TMP/codesrc #" -e "s#/backup/#$host/#g")" ) ;;
+          *ARCH=codestate.tar.gz*) rm -rf "$TMP/codevol"; mkdir -p "$TMP/codevol"; tar -C "$TMP/codevol" -xzf "$host/codestate.tar.gz" ;;
           *czf*) [ "${TAR_FAIL:-0}" != 1 ] || { echo "tar: boom" >&2; return 1; }
                  tar -C "$TMP/gitsrc" -czf "$host/gitdata.tar.gz" . ;;
           *xzf*) rm -rf "$TMP/gitvol"; mkdir -p "$TMP/gitvol"; tar -C "$TMP/gitvol" -xzf "$host/gitdata.tar.gz" ;;
@@ -90,6 +97,54 @@ test_backup_includes_the_git_servers_volume_when_it_is_on() {
   assert_contains "$(cat "$TMP/err")" "git server"
   assert_contains "$(cat "$TMP/calls")" "docker volume inspect"
   assert_contains "$(cat "$TMP/calls")" ":/v:ro"      # the volume is only read
+}
+
+_mk_codesrc() { mkdir -p "$TMP/codesrc/git" "$TMP/codesrc/imports"; echo '{"hosts":[]}' > "$TMP/codesrc/git/hosts.json"; echo '{"rows":[]}' > "$TMP/codesrc/imports/index-p1.json"; }
+
+test_backup_includes_the_code_pages_records_with_mode_600_and_no_stop() {
+  STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR"; _mk_codesrc
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\n' > "$ENV_FILE"; _stub_dc; CS_VOL=1
+  cmd_backup 2> "$TMP/err"
+  d="$(ls -d "$STACK_DIR"/backups/*)"
+  assert_eq "$(tar -xzOf "$d/codestate.tar.gz" ./git/hosts.json)" '{"hosts":[]}'
+  assert_eq "$(ls -l "$d/codestate.tar.gz" | cut -c1-10)" "-rw-------"
+  assert_contains "$(cat "$TMP/err")" "the Code page's records"
+  assert_contains "$(grep 'docker run' "$TMP/calls")" "_code-state:/v:ro"      # only read
+  # the page keeps running: every writer renames a whole file over the record
+  assert_not_contains "$(cat "$TMP/calls")" "docker stop"
+  assert_not_contains "$(cat "$TMP/calls")" "dc stop"
+  # nothing from the volume in the messages
+  assert_not_contains "$(cat "$TMP/err")" "hosts.json"
+  assert_not_contains "$(cat "$TMP/err")" "index-p1"
+}
+
+test_backup_skips_the_code_pages_records_when_the_page_is_off_or_there_is_nothing_to_copy() {
+  STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR"; _mk_codesrc
+  printf 'CODE_ENABLED=false\nLOCALGIT=off\n' > "$ENV_FILE"; _stub_dc; CS_VOL=1
+  cmd_backup 2> "$TMP/err"
+  assert_eq "$(ls "$STACK_DIR"/backups/*/codestate.tar.gz 2>/dev/null | wc -l | tr -d ' ')" 0
+  assert_not_contains "$(cat "$TMP/calls")" "docker run"
+  assert_not_contains "$(cat "$TMP/err")" "Code page"
+  # on, but no volume yet / no image built yet
+  rm -rf "$STACK_DIR/backups"; : > "$TMP/calls"; printf 'CODE_ENABLED=true\nLOCALGIT=off\n' > "$ENV_FILE"; CS_VOL=0
+  cmd_backup 2> "$TMP/err"
+  assert_eq "$(ls "$STACK_DIR"/backups/*/codestate.tar.gz 2>/dev/null | wc -l | tr -d ' ')" 0
+  rm -rf "$STACK_DIR/backups"; CS_VOL=1; CODE_IMG=0
+  cmd_backup 2> "$TMP/err"
+  assert_eq "$(ls "$STACK_DIR"/backups/*/codestate.tar.gz 2>/dev/null | wc -l | tr -d ' ')" 0
+  # on, a volume with nothing in it: no archive (an empty one would fail its own check at restore)
+  rm -rf "$STACK_DIR/backups" "$TMP/codesrc"; CODE_IMG=1; mkdir -p "$TMP/codesrc"
+  cmd_backup 2> "$TMP/err"
+  assert_eq "$(ls "$STACK_DIR"/backups/*/codestate.tar.gz 2>/dev/null | wc -l | tr -d ' ')" 0
+  assert_contains "$(cat "$TMP/err")" "backup written to"
+}
+
+test_a_failed_copy_of_the_code_pages_records_removes_the_incomplete_backup() {
+  STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR"; _mk_codesrc
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\n' > "$ENV_FILE"; _stub_dc; CS_VOL=1; CS_TAR_FAIL=1
+  if out="$( (cmd_backup) 2>&1)"; then echo "should fail" >&2; return 1; fi
+  assert_contains "$out" "could not copy the Code page's records"
+  assert_eq "$(ls -A "$STACK_DIR/backups" 2>/dev/null)" ""
 }
 
 test_backup_skips_the_git_server_when_it_is_off_or_has_no_volume() {
@@ -433,6 +488,69 @@ test_a_git_archive_that_will_not_unpack_stops_the_restore_before_anything_change
   assert_not_contains "$c" "dc rm -sf forgejo"
   assert_not_contains "$c" "restored."
   assert_not_contains "$c" "s3 "
+}
+
+test_validate_backup_refuses_a_bad_code_archive_before_anything_changes() {
+  printf 'CODE_ENABLED=true\n' > "$ENV_FILE"; _mk_backup 'X=1\n'; _stub_dc; ASSUME_YES=1
+  confirm() { return 0; }
+  printf 'not a tar' > "$B/codestate.tar.gz"
+  if out="$( (cmd_restore "$B") 2>&1)"; then return 1; fi
+  assert_contains "$out" "codestate.tar.gz is not a readable archive of the Code page's records"
+  assert_contains "$out" "nothing was changed"
+  assert_not_contains "$(cat "$TMP/calls")" "dc stop"
+  # a name outside the archive's root, a link out, an absolute name
+  for k in dots symlink abs; do
+    python3 -c 'import sys,tarfile,io
+k=sys.argv[1]; t=tarfile.open(sys.argv[2],"w:gz")
+if k=="dots": i=tarfile.TarInfo("../escape"); i.size=1; t.addfile(i,io.BytesIO(b"x"))
+if k=="symlink": i=tarfile.TarInfo("l"); i.type=tarfile.SYMTYPE; i.linkname="/etc"; t.addfile(i)
+if k=="abs": i=tarfile.TarInfo("/abs"); i.size=1; t.addfile(i,io.BytesIO(b"x"))
+t.close()' "$k" "$B/codestate.tar.gz"
+    : > "$TMP/calls"
+    if out="$( (cmd_restore "$B") 2>&1)"; then echo "$k archive accepted" >&2; return 1; fi
+    assert_contains "$out" "codestate.tar.gz is not a readable archive"
+    assert_not_contains "$(cat "$TMP/calls")" "dc stop"
+    assert_not_contains "$(cat "$TMP/calls")" "docker run"
+    assert_not_contains "$(cat "$TMP/calls")" "restored."
+  done
+}
+
+test_restore_replaces_the_code_pages_volume_with_its_container_stopped() {
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\nSHARED_MCP_PORT=8765\nSHARED_MCP_TOKEN=t0k\n' > "$ENV_FILE"; _mk_backup 'CODE_ENABLED=true\n'; _stub_dc; CS_VOL=1; _mk_codesrc
+  tar -C "$TMP/codesrc" -czf "$B/codestate.tar.gz" .
+  confirm() { case "$1" in *"backup of the current state"*) return 1 ;; *) return 0 ;; esac; }
+  cmd_test() { :; }; ASSUME_YES=1
+  cmd_restore "$B" 2> "$TMP/err"
+  assert_eq "$(cat "$TMP/codevol/git/hosts.json")" '{"hosts":[]}'
+  assert_contains "$(cat "$TMP/err")" "restoring the Code page's records"
+  c="$(cat "$TMP/calls")"
+  assert_contains "$c" ".restore-new"                       # unpacked beside the records and swapped: never emptied first
+  assert_not_contains "$(grep 'docker run' "$TMP/calls")" "_code-state:/v:ro"
+  assert_contains "$(grep 'docker run' "$TMP/calls")" "--name"
+  # the container is stopped before the job and started again by the up that follows
+  assert_eq "$(grep 'dc stop code\|docker run\|dc up -d --wait --force' "$TMP/calls" | cut -c1-14 | tr '\n' '|')" "dc stop code|docker run --r|dc up -d --wai|"
+  assert_eq "$(grep -c 'dc up -d --wait' "$TMP/calls")" 4
+}
+
+test_restore_of_a_backup_made_before_the_records_were_included_leaves_them_alone() {
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\nSHARED_MCP_PORT=8765\nSHARED_MCP_TOKEN=t0k\n' > "$ENV_FILE"; _mk_backup 'CODE_ENABLED=true\n'; _stub_dc; CS_VOL=1
+  confirm() { case "$1" in *"backup of the current state"*) return 1 ;; *) return 0 ;; esac; }
+  cmd_test() { :; }; ASSUME_YES=1
+  cmd_restore "$B" 2> "$TMP/err"
+  assert_not_contains "$(cat "$TMP/calls")" "dc stop code"
+  assert_not_contains "$(cat "$TMP/calls")" "docker run"
+  assert_eq "$(grep -c "the backup has no Code page records" "$TMP/err")" 1
+  assert_contains "$(cat "$TMP/err")" "left as they are"
+}
+
+test_restore_skips_the_code_pages_records_when_the_page_is_off_now() {
+  printf 'CODE_ENABLED=false\nLOCALGIT=off\nSHARED_MCP_PORT=8765\nSHARED_MCP_TOKEN=t0k\n' > "$ENV_FILE"; _mk_backup 'CODE_ENABLED=true\n'; _stub_dc; CS_VOL=1; _mk_codesrc
+  tar -C "$TMP/codesrc" -czf "$B/codestate.tar.gz" .
+  confirm() { case "$1" in *"backup of the current state"*) return 1 ;; *) return 0 ;; esac; }
+  cmd_test() { :; }; ASSUME_YES=1
+  cmd_restore "$B" 2> "$TMP/err"
+  assert_not_contains "$(cat "$TMP/calls")" "docker run"
+  assert_contains "$(cat "$TMP/err")" "the Code page is off now"
 }
 
 test_restore_leaves_the_git_server_alone_when_the_backup_has_no_archive() {

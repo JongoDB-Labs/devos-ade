@@ -255,11 +255,12 @@ _lg_image() { awk '/^  forgejo:/ { f = 1; next } f && /^  [a-z]/ { f = 0 } f && 
 # LG_UID / LG_GID in its environment: who owns the file the job makes in HOST_DIR (not on rootless Docker, where root is you).
 _lg_volume_job() {
   local vmode="$1" host="$2" hmode="$3" script="$4" img own=()
-  img="$(_lg_image)"; [ -n "$img" ] || return 1
+  # (_LG_IMAGE and _LG_VOLUME: the Code page's records use the same job on their own volume and image, lib/code.sh)
+  img="${_LG_IMAGE:-$(_lg_image)}"; [ -n "$img" ] || return 1
   _docker_rootless || own=(-e "LG_UID=$(id -u)" -e "LG_GID=$(id -g)")
   # (no network, no new privileges, and only the capabilities tar and chown need to read and write the server user's files)
   docker run --rm ${_LG_JOB_NAME:+--name "$_LG_JOB_NAME"} --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-    --security-opt no-new-privileges --user 0 ${own[@]+"${own[@]}"} -v "$(localgit_volume):/v${vmode:+:$vmode}" \
+    --security-opt no-new-privileges --user 0 ${own[@]+"${own[@]}"} -v "${_LG_VOLUME:-$(localgit_volume)}:/v${vmode:+:$vmode}" \
     -v "$host:/backup:${hmode:+$hmode,}z" --entrypoint sh "$img" -c "$script"
 }
 
@@ -323,13 +324,18 @@ localgit_validate_archive() {
 #   all    stage, then swap (the default; what localgit_restore_from does when nothing was staged first).
 # The folder's owners and modes are those tar unpacked (as root, as before); the volume's own top folder takes the archive's
 # "." owner and mode, which tar used to set when it unpacked straight into it.
+# Further arguments: another archive, what it holds and what its archive is called (the Code page's records, lib/code.sh);
+# the messages say it, and the script is the same.
 _lg_restore_script() {
   printf 'M=%s\n' "${1:-all}"
+  [ -z "${2:-}" ] || printf 'ARCH=%s\nWHAT=%q\nAWHAT=%q\n' "$2" "${3:-its data}" "${4:-its archive}"
   cat <<'LGEOF'
-V="${V:-/v}"; B="${B:-/backup}"; A="$B/gitdata.tar.gz"; N="$V/.restore-new"; O="$V/.restore-old"; K="$V/.restore-swapping"
-bail() { rm -rf "$N"; echo "!! the git server's repositories were NOT changed: $1" >&2; exit 1; }
+V="${V:-/v}"; B="${B:-/backup}"; A="$B/${ARCH:-gitdata.tar.gz}"; N="$V/.restore-new"; O="$V/.restore-old"; K="$V/.restore-swapping"
+[ -n "${WHAT:-}" ] || WHAT="the git server's repositories"
+[ -n "${AWHAT:-}" ] || AWHAT="the git server's archive"
+bail() { rm -rf "$N"; echo "!! $WHAT were NOT changed: $1" >&2; exit 1; }
 # (nothing is deleted: an earlier cut-off restore could not be finished, so the old data may be only in .restore-old)
-stuck() { echo "!! an earlier restore was cut off and could not be finished ($1): NOTHING was deleted — the repositories' files are in $V, $O and $N; run ./stack restore again, or ask for help before removing them" >&2; exit 1; }
+stuck() { echo "!! an earlier restore was cut off and could not be finished ($1): NOTHING was deleted — the files are in $V, $O and $N; run ./stack restore again, or ask for help before removing them" >&2; exit 1; }
 # recover — finish a swap that a kill or power loss cut off, before anything is removed (.restore-old may hold the only copy).
 #  marker present: every old entry was set aside and the new ones were checked whole before the swap began -> move what is
 #                  left of .restore-new in (no .restore-new: the swap had moved everything in and was removing what was
@@ -377,7 +383,7 @@ enough_space() {
   # (size unreadable: twice the compressed archive's size, a rough upper bound for repositories)
   [ -n "$kb" ] || kb=$(( $(wc -c < "$A") * 2 / 1024 ))
   need=$(( kb + kb / 10 + 262144 ))   # a margin of 10% and 256 MB: the databases keep running on this disk
-  [ "$free" -ge "$need" ] || bail "not enough free space to unpack the git server's archive: $(( need / 1024 )) MB needed, $(( free / 1024 )) MB free — nothing was changed"
+  [ "$free" -ge "$need" ] || bail "not enough free space to unpack $AWHAT: $(( need / 1024 )) MB needed, $(( free / 1024 )) MB free — nothing was changed"
 }
 stage() {
   recover

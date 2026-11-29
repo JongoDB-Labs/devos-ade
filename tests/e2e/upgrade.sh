@@ -1100,6 +1100,12 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ]; then
       say "profiled apply: no profile written (a bash without EPOCHREALTIME?)"
     fi
   fi
+  # the Code page's records (JON-1559): a marker in code-state before the backup, another over it after, then a restore of that
+  # backup (this release's own: the update's backup was made by the release updated from, which has no copy of them) — the
+  # first marker must be back. Every wait is bounded by docker exec and by the restore's own bounds.
+  csx() { ( cd "$STACK" && docker compose -p "$PROJECT" exec -T code sh -c "$1" ) </dev/null 2>/dev/null; }
+  csx 'echo before > /var/lib/bn-code/e2e-marker-1559'; csn=$?
+  check code-state-marker-written "$csn" "a marker written into the code-state volume before the backup"
   # the backup through docker exec: seconds, the same files
   fid="$(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.oneoff=False --filter label=com.docker.compose.service=forgejo --filter status=running 2>/dev/null | head -n 1)"
   T0="$(now)"; st backup > "$LOGS/fast-backup.log" 2>&1; n=$?; T1="$(now)"
@@ -1112,6 +1118,10 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ]; then
   gl="$(tar -tzf "$bdir/gitdata.tar.gz" 2>/dev/null || true)"; gok=1
   case "$gl" in *app.ini*) gok=0 ;; esac
   check fast-backup-git "$gok" "the git server's repositories and app.ini (gitdata.tar.gz, $(printf '%s\n' "$gl" | grep -c .) entries) in ${bdir#"$STACK"/}"
+  cl="$(tar -tzf "$bdir/codestate.tar.gz" 2>/dev/null || true)"; cok=1
+  case "$cl" in *e2e-marker-1559*) cok=0 ;; esac
+  check fast-backup-code-state "$cok" "the Code page's records (codestate.tar.gz, $(printf '%s\n' "$cl" | grep -c .) entries) in ${bdir#"$STACK"/}"
+  check fast-backup-code-state-mode "$([ "$(ls -l "$bdir/codestate.tar.gz" 2>/dev/null | cut -c1-10)" = "-rw-------" ] && echo 0 || echo 1)" "codestate.tar.gz has mode 600"
   # (JON-972) the git server runs again after the backup: the container that ran before it, stopped and started, not a new one
   fst="$(docker inspect --format '{{.State.Status}}' "${fid:-none}" 2>/dev/null || true)"
   check fast-backup-git-running "$([ -n "$fid" ] && [ "$fst" = running ] && echo 0 || echo 1)" "the git server's container ${fid:0:12} is ${fst:-gone} after the backup"
@@ -1128,6 +1138,13 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ]; then
   else
     check fast-backup-traced 1 "the backup wrote no trace: $bt"
   fi
+  csx 'echo after > /var/lib/bn-code/e2e-marker-1559'
+  st restore "$bdir" --yes > "$LOGS/code-state-restore.log" 2>&1; n=$?; redact "$LOGS/code-state-restore.log"
+  check code-state-restore-ran "$n" "./stack restore of that backup: exit $n"
+  cgot=''; cn=0
+  while [ "$cn" -lt 12 ] && [ -z "$cgot" ]; do cgot="$(csx 'cat /var/lib/bn-code/e2e-marker-1559' || true)"; [ -n "$cgot" ] || { sleep 5; cn=$((cn + 1)); }; done
+  check code-state-restored "$([ "$cgot" = before ] && echo 0 || echo 1)" "the marker in code-state after the restore: ${cgot:-gone} (want: before)"
+  csx 'rm -f /var/lib/bn-code/e2e-marker-1559' || true
   # a chat written after the update, then the rollback: code, data and images as they were before the update
   owui "print(api('POST', '/api/v1/chats/new', {'chat': {'title': 'e2e-after-fast', 'messages': []}}, TOKEN)['id'])" > /dev/null 2>&1
   st rollback --yes > "$LOGS/fast-rollback.log" 2>&1; n=$?; redact "$LOGS/fast-rollback.log"

@@ -947,6 +947,23 @@ test_the_backup_space_check_counts_the_git_volume() {
   assert_contains "$out" "9 MB free, and one needs about 11 MB (twice that is kept free)"
 }
 
+test_the_backup_space_check_counts_the_code_pages_records() {
+  STACK_DIR="$TMP/stack"
+  _space_stubs 10240 30000 ""; code_state_kb() { echo 5120; }       # 20 MB + 5 MB fits in 30 MB
+  ( _backup_space_check ) 2>/dev/null || { echo "a backup that fits was refused" >&2; return 1; }
+  _space_stubs 10240 30000 ""; code_state_kb() { echo 20480; }      # + 20 MB = 40 MB: only the Code page's volume tips it over
+  out="$( (_backup_space_check) 2>&1)" && { echo "should refuse" >&2; return 1; }
+  assert_contains "$out" "the Code page's records"
+  assert_not_contains "$out" "git server"
+  _space_stubs 10240 30000 20480; code_state_kb() { echo 20480; }   # both: named together
+  out="$( (_backup_space_check) 2>&1)" && { echo "should refuse" >&2; return 1; }
+  assert_contains "$out" "the git server's repositories and the Code page's records"
+  # the newest backup's own Code page archive is left out of the twice, as the git server's is (the volume counts once)
+  _space_stubs 10240 30000 ""; code_state_kb() { echo 5120; }; : > "$STACK_DIR/backups/20260101-000000/codestate.tar.gz"
+  du() { case "$2" in *codestate*) printf '5120\t%s\n' "$2" ;; *) printf '10240\t%s\n' "$2" ;; esac; }
+  ( _backup_space_check ) 2>/dev/null || { echo "the archive was counted twice" >&2; return 1; }
+}
+
 test_the_git_volume_alone_is_checked_before_a_first_backup() {
   STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR/backups"
   df() { printf 'h\nx 1 1 1000 1%% /\n'; }; localgit_volume_kb() { echo 5000; }

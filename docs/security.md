@@ -2368,8 +2368,8 @@ operation you started, sent only where you saw it go.
 
 - [x] **The credentials live in the code container, never in the sandbox.** Git hosts are one JSON file of mode 600 in
   a folder of mode 700 in the code container's own volume (`code-state`, `/var/lib/bn-code/git`; compose.code.yaml):
-  not in `.env`, not in the web app or the update helper's requests (the secrets never pass them), not in backups or
-  diagnostic reports, and no other container mounts it — the sandbox has no path to it. A token is entered once and
+  not in `.env`, not in the web app or the update helper's requests (the secrets never pass them), not in diagnostic
+  reports, and no other container mounts it — the sandbox has no path to it. A token is entered once and
   never shown again (*Replace it* takes a new one; replace-only); an SSH key is an ed25519 key made there, whose
   private half never leaves it — the page sees the public half and the fingerprint. Adding a host, a sign-in, a token
   or a key, trusting a host key and turning on Claude's use of a host work only from the computer running
@@ -2377,7 +2377,9 @@ operation you started, sent only where you saw it go.
   is stripped before it gets there). Removing a host and turning Claude's use off work everywhere. `./stack uninstall`
   removes the volume.
   **The tokens and SSH private keys are stored unencrypted** (the file's mode 600 is the protection): whoever can read
-  the `code-state` volume — Docker on this computer, its disk, a backup of Docker's own data, root — can read them. If
+  the `code-state` volume — Docker on this computer, its disk, a backup of Docker's own data, root — or a copy of it in
+  `backups/` (`./stack backup` keeps it as `codestate.tar.gz`, mode 600 in a folder of mode 700, like the backup's `.env`) can
+  read them. If
   that may have been exposed, revoke the tokens and remove the keys on the hosts, then connect them again.
 - [x] **A gh or glab login, imported.** `./stack git-host import gh` reads gh's token with `gh auth token`, `import
   glab` glab's with `glab config get token` (with `GH_TOKEN`, `GITLAB_TOKEN` and their kin taken out of the
@@ -2653,6 +2655,10 @@ one command that sets it, never on a command line).
   (Tailscale / your domain) has no git site. `./stack backup` and `./stack restore` do cover it: while it is on, the repositories,
   its database and `app.ini` (one volume) are copied as `gitdata.tar.gz` with the server stopped while it is copied (longer for large repositories; not
   `forgejo dump`, which depends on the version); backups made before this, or with it off, restore without it.
+  The Code page's own volume (`code-state`: its Git hosts' tokens and keys, project list, imports index) is copied the same
+  way as `codestate.tar.gz` (mode 600, with the page running: its records are always replaced whole, never written in
+  place) and restored whole with the code container stopped; the archive is checked (no name outside it, no link) before
+  anything is changed. A backup made before this restores without it and leaves the Code page's records as they are.
 
 ### Signing in to a Git host (OAuth)
 

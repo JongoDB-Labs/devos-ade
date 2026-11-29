@@ -2105,7 +2105,7 @@ PORTAL_BACKUPS_KEEP=5   # backups made from the portal (Back up now): the newest
 # newest backup's own git archive is left out of the twice, or the volume would count three times). Every ./stack update
 # runs this (its backup): with plenty free (4 times the newest backup plus 1 GiB) it answers without the volume job.
 _backup_space_check() {
-  local last='' d kb=0 free git=0 need own=0
+  local last='' d kb=0 free git=0 need own=0 cs=0 o2 what
   for d in "$STACK_DIR"/backups/*/; do [ -d "$d" ] || continue; case "$d" in *.partial/) ;; *) last="$d" ;; esac; done   # newest last
   if [ -n "$last" ]; then
     kb="$(du -sk "$last" 2>/dev/null | cut -f1 || true)"; case "$kb" in '' | *[!0-9]*) kb=0 ;; esac
@@ -2113,29 +2113,41 @@ _backup_space_check() {
   free="$(df -Pk "$STACK_DIR/backups" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"; case "$free" in '' | *[!0-9]*) return 0 ;; esac
   # (plenty: no volume job — unless the git server is on and the newest backup holds no copy of its repositories, whose size
   # then says nothing about theirs)
-  if [ -n "$last" ] && [ "$free" -ge $((kb * 4 + 1048576)) ] && { [ -f "${last}gitdata.tar.gz" ] || ! localgit_on; }; then
+  if [ -n "$last" ] && [ "$free" -ge $((kb * 4 + 1048576)) ] && { [ -f "${last}gitdata.tar.gz" ] || ! localgit_on; } &&
+    { [ -f "${last}codestate.tar.gz" ] || ! code_on; }; then
     return 0
   fi
   if [ -n "$last" ] && [ -f "${last}gitdata.tar.gz" ]; then
     own="$(du -sk "${last}gitdata.tar.gz" 2>/dev/null | cut -f1 || true)"; case "$own" in '' | *[!0-9]*) own=0 ;; esac
     [ "$own" -le "$kb" ] || own=0
   fi
+  # (the Code page's records, JON-1559: their archive counts like the git server's, and so does their volume below)
+  if [ -n "$last" ] && [ -f "${last}codestate.tar.gz" ]; then
+    o2="$(du -sk "${last}codestate.tar.gz" 2>/dev/null | cut -f1 || true)"; case "$o2" in '' | *[!0-9]*) o2=0 ;; esac
+    [ $((own + o2)) -le "$kb" ] && own=$((own + o2))
+  fi
   # (too little even without the repositories: refused without the volume job, which could not change the answer)
   [ "$free" -ge $(((kb - own) * 2)) ] ||
     die "not enough free disk space for a backup: $((free / 1024)) MB free, and one needs about $((kb / 1024 + 1)) MB (twice that is kept free) — delete old backups in backups/ first"
   git="$(localgit_volume_kb 2>/dev/null || true)"; case "$git" in '' | *[!0-9]*) git=0 ;; esac
+  cs="$(code_state_kb 2>/dev/null || true)"; case "$cs" in '' | *[!0-9]*) cs=0 ;; esac
+  what="the git server's repositories"
+  if [ "$cs" -gt 0 ]; then
+    if [ "$git" -gt 0 ]; then what="$what and the Code page's records"; else what="the Code page's records"; fi
+    git=$((git + cs))
+  fi
   [ "$git" -eq 0 ] || kb=$((kb - own))
   [ $((kb + git)) -gt 0 ] || return 0
   need=$((kb * 2 + git))
   [ "$free" -ge "$need" ] && return 0
   if [ "$git" -gt 0 ] && [ "$kb" -eq 0 ]; then
-    die "not enough free disk space for a backup: $((free / 1024)) MB free, and the git server's repositories alone take about $((git / 1024 + 1)) MB — delete old backups in backups/ first"
+    die "not enough free disk space for a backup: $((free / 1024)) MB free, and $what alone take about $((git / 1024 + 1)) MB — delete old backups in backups/ first"
   fi
   if [ "$git" -gt 0 ] && [ "$free" -ge $((kb * 2)) ]; then
-    die "not enough free disk space for a backup: $((free / 1024)) MB free, and the git server's repositories alone take about $((git / 1024 + 1)) MB on top of twice the newest backup ($((kb / 1024 + 1)) MB each) — delete old backups in backups/ first"
+    die "not enough free disk space for a backup: $((free / 1024)) MB free, and $what alone take about $((git / 1024 + 1)) MB on top of twice the newest backup ($((kb / 1024 + 1)) MB each) — delete old backups in backups/ first"
   fi
   if [ "$git" -gt 0 ]; then
-    die "not enough free disk space for a backup: $((free / 1024)) MB free, and one needs about $((need / 1024 + 1)) MB (twice the newest backup, plus the git server's repositories, about $((git / 1024 + 1)) MB) — delete old backups in backups/ first"
+    die "not enough free disk space for a backup: $((free / 1024)) MB free, and one needs about $((need / 1024 + 1)) MB (twice the newest backup, plus $what, about $((git / 1024 + 1)) MB) — delete old backups in backups/ first"
   fi
   die "not enough free disk space for a backup: $((free / 1024)) MB free, and one needs about $((kb / 1024 + 1)) MB (twice that is kept free) — delete old backups in backups/ first"
 }
@@ -2262,13 +2274,18 @@ _backup_named() {
       { _backup_git_join; die "could not copy the object-store buckets — the incomplete backup was removed; see ./stack logs rustfs"; }
   fi
   cp "$ENV_FILE" "$tmp/.env"   # encrypted DB fields need the same secrets
+  # the Code page's records (lib/code.sh): copied with the page running (its writes are whole-file renames); beside the git copy
+  code_backup_into "$tmp" || { _backup_git_join; die "could not copy the Code page's records — the incomplete backup was removed; ./stack logs code"; }
   # the project folders of this computer (lib/projects.sh: the list, not the folders themselves)
   [ ! -f "$(projects_file)" ] || cp "$(projects_file)" "$tmp/project-folders.tsv"
   # the local git server's repositories, database and config (lib/localgit.sh): started above, joined here
   _backup_git_join; off_exit _backup_git_join
   [ "$_BACKUP_GIT_RC" = 0 ] ||
     die "could not copy the git server's repositories — the incomplete backup was removed; the git server was started again (./stack logs forgejo)"
-  [ ! -f "$tmp/gitdata.tar.gz" ] || gitnote=", the git server's repositories "
+  local extra=''
+  [ ! -f "$tmp/gitdata.tar.gz" ] || extra=", the git server's repositories"
+  [ ! -f "$tmp/codestate.tar.gz" ] || extra="$extra, the Code page's records"
+  [ -z "$extra" ] || gitnote="$extra "
   chmod -R go-rwx "$tmp"       # dumps hold chats, hashed keys and encrypted credentials
   mv "$tmp" "$dir"
   _BACKUP_PARTIAL=''; off_exit _cleanup_partial_backup
@@ -2326,6 +2343,9 @@ _validate_backup() {
   # the git server's copy (optional: older backups, and those made with the server off, have none)
   [ ! -f "$dir/gitdata.tar.gz" ] || localgit_validate_archive "$dir/gitdata.tar.gz" ||
     die "$dir/gitdata.tar.gz is not a readable archive of the git server's data (empty, damaged or with names outside it) — nothing was changed"
+  # the Code page's records (optional: older backups, and those made with the Code page off, have none)
+  [ ! -f "$dir/codestate.tar.gz" ] || localgit_validate_archive "$dir/codestate.tar.gz" ||
+    die "$dir/codestate.tar.gz is not a readable archive of the Code page's records (empty, damaged or with names outside it) — nothing was changed"
   for db in litellm openwebui; do
     n="$(dc exec -T postgres pg_restore --list < "$dir/$db.dump" 2>/dev/null | grep -c '^[0-9]' || true)"
     [ "${n:-0}" -gt 0 ] ||
@@ -2415,6 +2435,15 @@ cmd_restore() {
     log "restoring the git server's repositories, database and config"
     localgit_restore_from "$dir" ${gitstaged:+staged} || die "restoring the git server's volume failed; its repositories were not changed (databases and buckets are restored, the git server is stopped); $hint"
     gitback=1
+  fi
+  # the Code page's records (lib/code.sh): its container stopped, the volume's contents replaced whole; the up below starts it
+  if [ ! -f "$dir/codestate.tar.gz" ]; then
+    ! code_on || log "the backup has no Code page records (made before they were included) — the Code page's records are left as they are"
+  elif ! code_on; then
+    warn "the backup holds the Code page's records, but the Code page is off now — skipped (./stack code enable, then restore again to bring them back)"
+  else
+    log "restoring the Code page's records"
+    code_restore_from "$dir" || die "restoring the Code page's records failed; they were not changed (databases and buckets are restored); $hint"
   fi
   ensure_portal_password_hash   # lib/settings.sh: a .env copied from an older backup has no PORTAL_PASSWORD_HASH yet
   write_mcp_config

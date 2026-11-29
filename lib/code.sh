@@ -640,6 +640,69 @@ code_preview_checks() {
 # code_image_refs -> its local build while it is on (lib/images.sh keeps it as :previous for rollback)
 code_image_refs() { ! code_on || printf '%s/code:local\n' "$(project_name)"; }
 
+# --- backup / restore of the Code page's records (JON-1559) ---
+# The code-state volume (compose.code.yaml: /var/lib/bn-code in the code container) holds the Code page's own records: the Git
+# hosts' tokens and keys, the project list, the index of copied sessions, preferences, Chat's session map. ./stack backup
+# copies it as codestate.tar.gz (mode 600, like .env: it holds secrets) and ./stack restore puts it back whole, with the
+# code container stopped. The copy is made with the container RUNNING: every writer in code/server writes a temporary file
+# and renames it over the record (githosts.mjs write, projects.mjs write, userprefs.mjs write, chat.mjs move,
+# import-sessions.mjs and import-setup.mjs writeJson), so a record read by tar is always a whole one. A temporary file that
+# tar saw come and go makes it exit 1 (a warning): that is accepted. The job is a throwaway container of the code image (a
+# build on this computer: nothing is pulled), run beside the git server's copy, and takes about a second. File names and
+# contents are never printed.
+
+# code_state_volume -> the Code page's volume
+code_state_volume() { printf '%s_code-state\n' "$(project_name)"; }
+# _code_job VOLMODE HOST_DIR HOSTMODE SCRIPT — lib/localgit.sh's volume job, on the Code page's volume and image
+_code_job() { _LG_VOLUME="$(code_state_volume)" _LG_IMAGE="$(project_name)/code:local" _lg_volume_job "$@"; }
+# code_state_present -> 0 when the Code page is on, its volume exists and its image is built (else there is nothing to copy)
+code_state_present() {
+  code_on || return 1
+  docker volume inspect "$(code_state_volume)" >/dev/null 2>&1 || return 1
+  docker image inspect "$(project_name)/code:local" >/dev/null 2>&1
+}
+
+# code_backup_into DIR — DIR/codestate.tar.gz (nothing when the Code page is off, has no volume yet, or the volume is empty).
+# Returns 1 when the copy failed.
+code_backup_into() {
+  code_state_present || return 0
+  # shellcheck disable=SC2016  # (expanded by the container's sh)
+  _code_job ro "$1" '' 'set -e; umask 077; [ -n "$(ls -A /v)" ] || exit 0; rc=0
+    tar -C /v -czf /backup/codestate.tar.gz . 2>/dev/null || rc=$?
+    [ "$rc" -le 1 ] || exit "$rc"
+    chmod 600 /backup/codestate.tar.gz
+    [ -z "${LG_UID:-}" ] || chown "$LG_UID:$LG_GID" /backup/codestate.tar.gz' >/dev/null
+}
+
+# code_state_kb -> the volume's size in KB (nothing when there is none to copy or it cannot be read)
+code_state_kb() {
+  local d="$STACK_DIR/.state/lg-size" kb
+  code_state_present || return 0
+  mkdir -p "$d" 2>/dev/null && chmod 700 "$STACK_DIR/.state" "$d" 2>/dev/null || return 0
+  kb="$(_code_job ro "$d" ro 'du -sk /v | cut -f1' 2>/dev/null | tail -n 1)" || return 0
+  case "$kb" in '' | *[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$kb"
+}
+
+# code_restore_from DIR — the code container stopped, then the volume's contents replaced by DIR/codestate.tar.gz (the
+# archive was checked by localgit_validate_archive before anything changed). The same unpack-beside-and-swap script as the git
+# server's: the old records are never removed before the new ones are known to be whole. Returns 1 on failure, with the
+# records as they were. The caller's up starts the container again.
+code_restore_from() {
+  local name; name="$(project_name)-code-restore"
+  if ! docker image inspect "$(project_name)/code:local" >/dev/null 2>&1; then
+    warn "the Code page's image is not built on this computer, so its records could not be restored — ./stack up builds it; then ./stack restore again"
+    return 1
+  fi
+  docker volume inspect "$(code_state_volume)" >/dev/null 2>&1 || dc up --no-start --no-deps code >/dev/null 2>&1 || true
+  dc stop code >/dev/null 2>&1 || true
+  if [ -n "$(docker ps -aq --filter "name=^${name}\$" 2>/dev/null)" ]; then
+    warn "an earlier restore's job ($name) is still on the Code page's volume: wait until docker ps no longer lists it (docker rm -f $name once it has stopped), then run ./stack restore again"
+    return 1
+  fi
+  _LG_JOB_NAME="$name" _code_job '' "$1" ro "$(_lg_restore_script all codestate.tar.gz "the Code page's records" "the Code page's archive")" >/dev/null
+}
+
 # code_rollback_cleanup — ./stack rollback to a version without the Code page: its container goes (by its Compose
 # labels; that version's compose files do not know it). .env keeps CODE_*: ./stack update brings it back.
 code_rollback_cleanup() {

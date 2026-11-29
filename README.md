@@ -1735,7 +1735,7 @@ neither — GitHub only asks a GitHub App for one key before it can be installed
 The settings change only from the computer running DevOS ADE (another app is another party you would authorize).
 
 The credentials are kept by the code container, in its own volume (`<project>_code-state`): not in `.env`, not in the
-web app, not in backups, never in the sandbox. They are stored there unencrypted (a file of mode 600): anyone who can
+web app, never in the sandbox. `./stack backup` keeps a copy in the backup folder (`codestate.tar.gz`, mode 600 like `.env`: keep backups private). They are stored there unencrypted (a file of mode 600): anyone who can
 read Docker's volumes on this computer can read them — revoke a token or key you think was exposed. A push, pull,
 fetch or clone you start gets its host's credential for that one operation, through a channel only that git process
 has, and only for the host of the URL you confirmed — the repository's configuration cannot send it elsewhere (URL
@@ -2706,7 +2706,7 @@ troubleshooting: [docs/voice.md](docs/voice.md).
 | `./stack costs` | Prices for your enabled models + spend per key | none |
 | `./stack prices [--accept]` | Check prices now; `--accept` applies a refused change | none |
 | `./stack models [--recheck]` | Which models your key can use; `--recheck` re-probes | `--recheck`: < $0.01 |
-| `./stack backup [--nightly \| --portal]` | Databases + buckets + the local git server's repositories (when on; it pauses while they are copied, longer for large repositories) + `.env` → `backups/<timestamp>/` (`--nightly`: the update helper's nightly backup, keeps `BACKUP_KEEP`; `--portal`: Settings' **Back up now**, keeps 5) | none |
+| `./stack backup [--nightly \| --portal]` | Databases + buckets + the local git server's repositories (when on; it pauses while they are copied, longer for large repositories) + the Code page's records (its `code-state` volume, when the page is on; no pause) + `.env` → `backups/<timestamp>/` (`--nightly`: the update helper's nightly backup, keeps `BACKUP_KEEP`; `--portal`: Settings' **Back up now**, keeps 5) | none |
 | `./stack restore DIR` | Replace all data with a backup, then test | ~$0.0001 |
 | `./stack update [--to <tag\|branch>] [--force]` | Backup, new code, pinned images, setup; with nothing new it says so and stops (`--force` runs setup anyway) | < $0.01 (nothing new: none) |
 | `./stack clean [--dry-run] [--yes]` | Remove this install's old images (lists them first; keeps one previous version); `--dry-run` only lists them | none |
