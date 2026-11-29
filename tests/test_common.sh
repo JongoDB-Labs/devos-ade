@@ -253,7 +253,7 @@ test_no_rm_takes_an_unquoted_expansion() {
   out="$(python3 -I "$T_ROOT/tests/rm_scan.py" "${files[@]}")" || { printf 'rm with an unquoted expansion:\n%s\n' "$out" >&2; return 1; }
 }
 
-# --- the old name's environment, for one release: BEDROCK_NOW_X becomes DEVOS_ADE_X when that is unset ---
+# --- the old name's environment, for an update from before v0.45.0: BEDROCK_NOW_X becomes DEVOS_ADE_X when that is unset ---
 
 test_env_fallback_takes_the_old_name_when_the_new_one_is_unset() {
   local out

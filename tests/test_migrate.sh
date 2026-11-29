@@ -439,7 +439,7 @@ test_the_end_checks_health_and_says_where_it_lives() {
   _mg_env; _mg_run 2>/dev/null; printf 'd1 %s\n' "$NEWP" >> "$DK/containers"
   migrate_update_finish 2> "$TMP/err"
   assert_eq "$(_st)" complete
-  assert_contains "$(cat "$TMP/err")" "DevOS ADE now lives at http://$NEWP.localhost (the old address forwards there). Sign in again once there"
+  assert_contains "$(cat "$TMP/err")" "DevOS ADE now lives at http://$NEWP.localhost (the old address no longer forwards there). Sign in again once there"
   assert_contains "$(cat "$TMP/err")" "./stack migrate --remove-old"
   assert_contains "$(migrate_status)" "moved to $NEWP"
   assert_contains "$(migrate_backup_line)" "${OLDP}_* volumes"
@@ -476,6 +476,25 @@ test_the_helper_is_not_relabelled_from_inside_its_own_job_but_by_its_next_idle_s
   assert_contains "$(cat "$TMP/lc.log")" "bootstrap gui/$(id -u) $la/io.$NEWP.helper.$NEWP.plist"
   assert_contains "$(cat "$TMP/lc.log")" "bootout gui/$(id -u)/io.$OLDP.helper.$OLDP"
   [ -f "$la/io.$OLDP.helper.$OLDP.plist.pre-devos-ade" ] && [ ! -f "$la/io.$OLDP.helper.$OLDP.plist" ]; assert_eq "$(_get helper)" done
+  unset DEVOS_ADE_JOB_ORIGIN
+}
+test_a_v044_install_without_a_tracked_old_helper_file_still_hands_the_helper_over() {   # JON-865: bin/<old helper> is no longer tracked
+  _mg_env; DEVOS_ADE_JOB_ORIGIN=helper; export DEVOS_ADE_JOB_ORIGIN
+  local la="$HOME/Library/LaunchAgents"
+  [ ! -e "$INST/bin/$OLDP-helper" ]                                                            # (the update's checkout removed the old tracked file)
+  _mg_run 2>/dev/null
+  [ -f "$NEW/bin/$OLDP-helper" ] && [ -x "$NEW/bin/$OLDP-helper" ]                             # written by the migration, when absent
+  grep -qx "/bin/$OLDP-helper" "$NEW/.git/info/exclude"                                        # and kept out of git
+  [ -f "$la/io.$OLDP.helper.$OLDP.plist" ] && [ -f "$la/io.$NEWP.helper.$NEWP.plist" ]
+  # the old unit's next start runs the shim at the old path: it hands over (stack migrate --finish-helper), then starts the new helper
+  printf '#!/bin/sh\necho "NEW-HELPER $*" > "%s/h"\n' "$TMP" > "$NEW/bin/$NEWP-helper"
+  printf '#!/bin/sh\necho "$*" >> "%s/fh"\n' "$TMP" > "$NEW/stack"; chmod +x "$NEW/stack"
+  rm -f "$TMP/fh" "$TMP/h"
+  /bin/bash "$NEW/bin/$OLDP-helper" "$NEW"
+  assert_eq "$(cat "$TMP/fh")" "migrate --finish-helper"; assert_eq "$(cat "$TMP/h")" "NEW-HELPER $NEW"
+  # a file already there (an install whose helper was handed over before) is left as it is
+  printf '#!/bin/sh\n# mine\n' > "$NEW/bin/$OLDP-helper"; mg_init; mg_helper_shim
+  assert_contains "$(cat "$NEW/bin/$OLDP-helper")" "# mine"
   unset DEVOS_ADE_JOB_ORIGIN
 }
 test_a_linux_helper_unit_is_switched_the_same_way() {
@@ -833,14 +852,13 @@ test_no_message_tells_the_person_to_delete_anything_or_that_disk_use_grows() {
 }
 
 # --- round 4 ---
-test_the_old_address_is_forwarded_only_while_the_stack_does_not_serve_it_itself() {
-  _mg_env; assert_eq "$(legacy_hosts_mode)" off                                    # the old host is the stack's own: Caddy must not define it twice
-  : > "$DK/corrupt"; _mg_try; [ "$MGRC" != 0 ]; assert_eq "$(legacy_hosts_mode)" off  # a failure before the env step: still the old host
-  rm -f "$DK/corrupt"; _mg_env; _mg_after_move; assert_eq "$(legacy_hosts_mode)" on
+test_the_move_writes_the_new_host_names_and_rollback_restores_the_old_ones() {
+  _mg_env; : > "$DK/corrupt"; _mg_try; [ "$MGRC" != 0 ]   # a failure before the env step: still the old host
+  rm -f "$DK/corrupt"; _mg_env; _mg_after_move
   assert_eq "$(get_env PORTAL_HOST)" "$NEWP.localhost"; assert_eq "$(get_env PREVIEW_DOMAIN)" "$NEWP-preview.localhost"
-  migrate_rollback 2>/dev/null; assert_eq "$(legacy_hosts_mode)" off; assert_eq "$(get_env PREVIEW_DOMAIN)" "$OLDP-preview.localhost"
+  migrate_rollback 2>/dev/null; assert_eq "$(get_env PREVIEW_DOMAIN)" "$OLDP-preview.localhost"
   _mg_env; set_env PORTAL_HOST ade.example.test; set_env PREVIEW_DOMAIN mine-preview.localhost; _mg_run 2>/dev/null
-  assert_eq "$(get_env PREVIEW_DOMAIN)" mine-preview.localhost; assert_eq "$(legacy_hosts_mode)" on
+  assert_eq "$(get_env PREVIEW_DOMAIN)" mine-preview.localhost
   _mg_env; set_env PORTAL_HOST ade.example.test; set_env PREVIEW_DOMAIN "$OLDP-preview.localhost"; _mg_run 2>/dev/null   # the preview alone was the old one
   assert_eq "$(get_env PREVIEW_DOMAIN)" "$NEWP-preview.localhost"; assert_eq "$(get_env PORTAL_HOST)" ade.example.test
 }
@@ -1029,15 +1047,9 @@ test_the_status_says_what_is_going_on_in_each_state() {
   assert_contains "$(migrate_usage)" "--rollback"; assert_contains "$(migrate_usage)" "--remove-old"
   ( cmd_migrate --nonsense ) > "$TMP/out" 2>&1 && return 1; assert_contains "$(cat "$TMP/out")" "usage: ./stack migrate"
 }
-test_the_old_hostname_answers_with_a_308_for_every_method_refuses_sockets_and_sets_no_cookie() {
-  local f; f="$(cat "$STACK_DIR/caddy/legacy-on.caddy")"
-  assert_contains "$f" "http://bedrock-now.localhost {"; assert_contains "$f" "http://*.bedrock-now.localhost {"
-  assert_contains "$f" "http://bedrock-now-preview.localhost {"; assert_contains "$f" "http://*.bedrock-now-preview.localhost {"
-  assert_contains "$f" "redir http://{\$PREVIEW_DOMAIN:preview.invalid}:{\$PORTAL_PORT:80}{uri} 308"      # the apex has no subdomain label
-  assert_eq "$(grep -c 'redir .* 308$' "$STACK_DIR/caddy/legacy-on.caddy")" 4
-  assert_contains "$f" "{http.request.host.labels.2}.{\$PORTAL_HOST}:{\$PORTAL_PORT:80}{uri} 308"   # path and query kept
-  assert_contains "$f" "header -Set-Cookie"; assert_contains "$f" "(?i)^websocket\$"; assert_contains "$f" " 426"
-  assert_not_contains "$f" "reverse_proxy"; assert_not_contains "$f" "header_up"
-  assert_eq "$(grep -c '^import legacy-{\$LEGACY_HOSTS:off}.caddy$' "$STACK_DIR/caddy/Caddyfile")" 1
-  ! grep -qE '^[[:space:]]*(@[a-z_]+ )?method ' "$STACK_DIR/caddy/legacy-on.caddy"   # no method matcher: GET, HEAD, POST, PUT, DELETE alike
+test_the_stack_no_longer_serves_or_forwards_the_old_hostname() {
+  [ ! -e "$STACK_DIR/caddy/legacy-on.caddy" ] && [ ! -e "$STACK_DIR/caddy/legacy-off.caddy" ]
+  ! grep -q 'legacy' "$STACK_DIR/caddy/Caddyfile"
+  ! grep -q 'LEGACY_HOSTS' "$STACK_DIR/compose.yaml"
+  ! grep -q 'legacy_hosts_mode' "$STACK_DIR/lib/common.sh"
 }

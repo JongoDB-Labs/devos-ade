@@ -4,7 +4,7 @@ DevOS ADE was called bedrock-now until v0.45.0 (and before v0.25.0 the repositor
 were too). Since v0.45.0 every name you read, and every name the stack uses (the Docker Compose project and its
 volumes, images and networks, the hosts, the `.env` settings, the launchd labels, the signing salts, the installed
 app's id and link scheme), is `devos-ade`. An existing install is moved over by `./stack update` (see
-[upgrading to 0.45](upgrade-to-0.45.md)); the old address forwards to the new one for one release.
+[upgrading to 0.45](upgrade-to-0.45.md)). The old address is no longer forwarded.
 
 The spellings below are the only ones left in the tree. Each is either history, a compatibility path for installs
 made before the rename, or an identifier that data on disk or in someone else's system depends on.
@@ -12,11 +12,12 @@ made before the rename, or an identifier that data on disk or in someone else's 
 ## What keeps the old spelling
 
 - **History:** `CHANGELOG.md` (what each release was called then), and git history.
-- **The migration** (`lib/migrate.sh`, `tests/test_migrate.sh`, `tests/e2e/upgrade.sh`, `caddy/legacy-on.caddy`,
-  `docs/upgrade-to-0.45.md`): they move an install named `bedrock-now` to `devos-ade`, and forward the old address.
-- **One release of the old environment names:** `env_fallback_old_names` (`lib/common.sh`, called first by `./stack`)
-  turns `BEDROCK_NOW_X` into `DEVOS_ADE_X` when that is unset. An update started by an older `./stack` hands its state
-  to the new code that way. Removed in the next minor release.
+- **The migration** (`lib/migrate.sh`, `tests/test_migrate.sh`, `tests/e2e/upgrade.sh`,
+  `docs/upgrade-to-0.45.md`): they move an install named `bedrock-now` to `devos-ade`. An install that skips v0.45.0 still moves.
+- **The old environment names, for an update from before v0.45.0:** `env_fallback_old_names` (`lib/common.sh`, called first by
+  `./stack`) turns `BEDROCK_NOW_X` into `DEVOS_ADE_X` when that is unset. An update started by a `./stack` older than v0.45.0
+  hands its state (`BEDROCK_NOW_CODE_UPDATED`, `BEDROCK_NOW_LOCK_HELD`, …) to the new code that way; without it the update
+  fails on its own lock. It goes when the migration does.
 - **The old repository name:** `JongoDB-Labs/bedrock-now` is accepted by the update check (`portal/portal/updates.py`
   reads `LEGACY_REPO`) and by `lib/repo_rename.sh`, because GitHub redirects it, and an install from before the
   repository was renamed still has it as its `origin`. The constants `PRODUCT_LEGACY_NAME` / `PRODUCT_LEGACY_REPO`
@@ -27,8 +28,9 @@ made before the rename, or an identifier that data on disk or in someone else's 
 - **The workspace folder:** an install that already has `~/bedrock-now-workspace` (or
   `~/bedrock-now-<project>-workspace`) keeps using it. Your files are in it; a new install gets
   `~/devos-ade-workspace`.
-- **The update helper's shim:** `bin/bedrock-now-helper` is a one-release shim: the launchd plists of existing
-  installs point at it.
+- **The update helper's shim:** `bin/bedrock-now-helper` is not a tracked file any more. The migration (`mg_helper_shim`,
+  `lib/migrate.sh`) writes it, untracked, when it moves an install whose launchd plist or systemd unit still starts the
+  helper at that path, so the old unit's next start hands over to the new one.
 - **Stored ids, moved to `devos-ade` in the release after v0.84.0** (the update moves what is stored; nothing of the old
   spelling is written any more, and one release reads both, so a store the update could not reach still works):
   - the Open WebUI model records' `meta.bedrock_now` and `meta.bedrock_now_hidden` are now `meta.devos_ade` and
@@ -60,13 +62,10 @@ check too, unless none of its files exist (the migration's, before they are merg
 
 | Name | Pattern | Files | Why it stays |
 |---|---|---|---|
-| The migration | `(?i:.*bedrock[-_ ]?now.*)` | lib/migrate.sh, tests/test_migrate.sh, caddy/legacy-on.caddy, caddy/legacy-off.caddy, tests/e2e/upgrade.sh, docs/upgrade-to-0.45.md | it moves an install of the old name |
+| The migration | `(?i:.*bedrock[-_ ]?now.*)` | lib/migrate.sh, tests/test_migrate.sh, tests/e2e/upgrade.sh, docs/upgrade-to-0.45.md | it moves an install of the old name |
 | The owner marker of releases before 0.45 | `_bedrock-now-owner\b` | tests/e2e/lib.sh, tests/test_e2e_harness.sh | the UI sweep's reference stack (`ui-sweep.sh --compare` with an older release) makes it, and the teardown removes it |
 | The update helper's old path in the e2e harness | `.*bedrock-now-helper.*` | tests/e2e/lib.sh | the upgrade e2e starts from releases before 0.45, whose helper has that name (and after the update, the shim of that name) |
-| The old address check | `(?:\*\.)?bedrock-now(?:-preview)?\.localhost` | lib/common.sh, tests/fixtures/dc_old.sh, tests/test_dc_identity.sh | legacy_hosts_mode: Caddy forwards the old address only while the stack does not serve it itself (and its frozen copy, and the test that gives it the old addresses) |
-| The old API header value | `request\.headers\.get\("x-requested-with"\) != "bedrock-now"` | portal/portal/app.py | one release: pages and scripts from before the move still send it |
-| The old API header value, tested | `"X-Requested-With": "bedrock-now"` | portal/tests/test_keycheck.py | the test that the old value is still accepted for one release |
-| The old environment names | `\bBEDROCK_NOW\w*` | lib/common.sh, stack, tests/test_common.sh | the one-release fallback |
+| The old environment names | `\bBEDROCK_NOW\w*` | lib/common.sh, stack, tests/test_common.sh | the fallback for an update from before v0.45.0 |
 | The legacy constants | `(?:PRODUCT_)?LEGACY_(?:NAME\|REPO)(?:=\| = )"[^"]*bedrock-now"` | lib/brand.sh, portal/portal/brand.py, install.sh | the old name and repository, read by the update check, the installer, `./stack open` and uninstall |
 | The old repository | `JongoDB-Labs/bedrock-now[\w.\/-]*` | install.sh, portal/tests/test_updates.py, tests/test_update_git.sh, tests/test_install.sh | GitHub redirects it; installs from before the rename have it as `origin` |
 | An install in the old folder | `(?:~\|\$HOME\|\$TMP/h)/bedrock-now\b` | install.sh, tests/test_install.sh | the installer finds and keeps it |
@@ -78,7 +77,6 @@ check too, unless none of its files exist (the migration's, before they are merg
 | The old Open WebUI metadata keys | `(?<![\w])bedrock_now(?:_hidden)?(?![\w])` | lib/openrouter.sh, lib/owui.sh, tests/test_explabs.sh, tests/test_openrouter.sh, tests/test_owui.sh, tests/test_settings.sh | read for one release: a record that has one is ours, and the pass that writes it moves the mark to `meta.devos_ade` / `meta.devos_ade_hidden` |
 | The old import source | `'bedrock-now'` | code/server/harness/claude.mjs, code/server/import-plan.mjs, code/server/import-sessions.mjs, code/test/import-sessions.test.mjs, code/web/src/api.ts, code/web/test/imports.test.ts | read for one release (shown as `devos-ade`); the stored list keeps writing it while `./stack backup` leaves out the Code page's volume |
 | The old Tailscale names, as documented | `bedrock-now(?:-node\|-chat)?\b\|tag:bedrock-now` | docs/remote.md | installs from before v0.45.0 keep them: the page says how to switch |
-| The settings request's old header | `bedrock-now-settings 1` | lib/settings_helper.sh, tests/test_settings.sh | one release: a settings change queued by the portal just before the update to v0.45.0 still runs |
 | The byte-exact fixture | `bedrock-now-icon` | tests/fixtures/legacy-icons/openai.svg | recognised by its hash |
 
 ## devos-claude's old name
