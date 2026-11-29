@@ -172,7 +172,7 @@ test('the import source: the old spelling and the new (devos-ade) both read as d
   const text = [head, row(1, 'bedrock-now'), row(2, 'devos-ade'), '{"t":"end"}'].join('\n');
   imports.saveIndex('p_00000001', text, { scan: nonce(), consent: 'once', host: APP });
   const file = JSON.parse(fs.readFileSync(imports.indexFile('p_00000001'), 'utf8'));
-  assert.deepEqual(file.rows.map((r) => r.source), ['bedrock-now', 'bedrock-now'], 'written as before: the code-state volume is not in ./stack backup, so a rollback must find the old spelling');
+  assert.deepEqual(file.rows.map((r) => r.source), ['devos-ade', 'devos-ade'], 'written in the new spelling: since v0.84.2 the backup carries the code-state volume, and v0.84.2 reads both');
   assert.deepEqual(imports.index('p_00000001').rows.map((r) => r.source), ['devos-ade', 'devos-ade'], 'read as the new name');
   // (a list written by this release in the new spelling, by a later one: read too)
   file.rows[0].source = 'devos-ade';

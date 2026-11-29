@@ -68,12 +68,11 @@ const readJson = (file, max = LIMITS.index) => readJsonMax(file, max);
 
 // --- the list of a project's sessions (index): every row checked here again, whatever the reader said ---
 const ISO = (v) => (typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
-// A row's source (where its model calls went): 'devos-ade' since this release, 'bedrock-now' before. Read both, as the new
-// name. The list on disk (index-<project>.json, in the code-state volume) is still written with the old spelling:
-// ./stack backup does not copy that volume, so ./stack rollback would leave a list in the new spelling next to the old
-// code, which reads it as unknown. Once the backup covers code-state, write the new one here and drop the old read in a
-// later release.
-const STORED_DEVOS_SOURCE = 'bedrock-now';
+// A row's source (where its model calls went): 'devos-ade', 'bedrock-now' before. Read both, as the new name. The list
+// on disk (index-<project>.json, in the code-state volume) is written in the new spelling since v0.84.3: from v0.84.2 on,
+// ./stack backup copies that volume (so ./stack rollback puts the old list back) and the code reads both spellings. The
+// read of the old one goes in a later release.
+const STORED_DEVOS_SOURCE = 'devos-ade';
 const SOURCES = ['devos-ade', 'bedrock', 'anthropic', 'unknown'];
 const sourceOfStored = (v) => (v === 'bedrock-now' ? 'devos-ade' : SOURCES.includes(v) ? v : 'unknown');
 export function rowOf(r) {

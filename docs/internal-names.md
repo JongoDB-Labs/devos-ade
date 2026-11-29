@@ -37,7 +37,8 @@ made before the rename, or an identifier that data on disk or in someone else's 
   - LiteLLM's admin user id `bedrock-now-admin` is `devos-ade-admin`: setup renames the user in LiteLLM's database in one
     transaction; the id used at run time is the one that exists, the new one first;
   - the Code page's import source `'bedrock-now'` is `'devos-ade'` (read as such everywhere); its stored list of sessions
-    still has the old spelling, because `./stack backup` does not copy the Code page's volume (`code-state`).
+    is written in the new spelling since v0.84.3, once `./stack backup` copies the Code page's volume (`code-state`,
+    v0.84.2).
 
   The read of each old spelling goes in a later release; the rows below name the only lines that still have one.
 - **A byte-exact fixture:** `tests/fixtures/legacy-icons/openai.svg` is a generic badge older installs stored in Open
