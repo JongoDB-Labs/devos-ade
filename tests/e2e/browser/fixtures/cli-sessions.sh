@@ -3,8 +3,11 @@
 # a project folder, with no sign-in and no cost — each tool talks to a stand-in model on 127.0.0.1 (the research's record-real-sessions.sh's
 # way: Copilot's BYOK with COPILOT_OFFLINE, a [model.fake] entry in Grok's config.toml, Gemini CLI's API-key mode with a made-up key). Typed
 # into the Terminal tab as `bash cli-sessions.sh run`; `undo` puts everything back. The tools' folders (~/.copilot, ~/.grok, ~/.gemini) are
-# copied before and put back after, whole, so no config file is left changed and the sessions are gone.
-#   run  CWD MARK   starts the stand-in, runs each tool once with -p, prints "RC <tool> <exit code>" (127: not in this image), "ID <tool> <its own session id>" and CLI-RUN-DONE
+# copied before and put back after, whole, so no config file is left changed and the sessions are gone. The two settings the stand-in
+# needs (Grok's [model.fake], Gemini CLI's API-key mode) are put back as soon as the tools have run, and the stand-in stopped: the Code page
+# then meets the sessions as a person who has since signed out would, the stack's own state (no sign-in).
+#   run  CWD MARK   starts the stand-in, runs each tool once with -p, puts the two settings back, prints "RC <tool> <exit code>" (127: not in
+#                   this image), "ID <tool> <its own session id>" and CLI-RUN-DONE
 #   undo            stops the stand-in and puts the folders back
 set -u
 B=$HOME/.e2e-cli-sessions; PORT=18765
@@ -71,9 +74,10 @@ PY
 README="$CWD/README.md" python3 "$B/fake.py" "$PORT" 2> "$B/fake.log" & echo $! > "$B/fake.pid"
 sleep 1
 URL=http://127.0.0.1:$PORT
-mkdir -p "$HOME/.grok"
+# (the two settings as they are now, to put back once the tools have run: a file that was not there is removed again)
+mkdir -p "$HOME/.grok" "$HOME/.gemini"
+for x in .grok/config.toml .gemini/settings.json; do [ -f "$HOME/$x" ] && cp "$HOME/$x" "$B/$(echo "$x" | tr / _)"; done
 printf '\n[model.fake]\nmodel = "fake-model"\nbase_url = "%s/v1"\napi_key = "fake"\n' "$URL" >> "$HOME/.grok/config.toml"
-mkdir -p "$HOME/.gemini"
 python3 - <<'PY'
 import json, os
 f = os.path.expanduser("~/.gemini/settings.json")
@@ -98,4 +102,7 @@ fin grok $rc "$(basename "$(dirname "$f")")"
 GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_API_KEY=fake GOOGLE_GEMINI_BASE_URL="$URL" timeout 150 gemini -p "$PROMPT" -m gemini-2.5-flash < /dev/null > "$B/gemini.out" 2>&1
 rc=$?; f=$(grep -l "$MARK" "$HOME"/.gemini/tmp/*/chats/session-*.jsonl 2>/dev/null | head -n 1)
 fin gemini $rc "$(head -n 1 "$f" 2>/dev/null | grep -o '"sessionId":"[^"]*"' | head -n 1 | cut -d'"' -f4)"
+# the stand-in and its two settings out again (the sessions stay)
+kill "$(cat "$B/fake.pid")" 2>/dev/null
+for x in .grok/config.toml .gemini/settings.json; do k="$B/$(echo "$x" | tr / _)"; if [ -f "$k" ]; then cp "$k" "$HOME/$x"; else rm -f "$HOME/$x"; fi; done
 echo "CLI-RUN-DONE"

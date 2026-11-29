@@ -5216,6 +5216,8 @@ def cli_sessions_from_terminal(ctx):
     COPILOT_OFFLINE, a [model.fake] entry in Grok's config.toml, Gemini CLI's API-key mode with a made-up key — no sign-in, no cost). The
     history lists each under its project with its tool's tag (the page's own id for it, never the tool's), opening one shows the prompt,
     the tool call and its result and the answer. Resuming needs a real sign-in (the stack has none): unit-tested with stand-in agents.
+    Clicking a row takes the session up and starts its tool, as for any session; the stand-in's two settings are put back first, so each
+    tool meets the stack as it is (not signed in) and the session ends within a minute, its conversation still on the page.
     A tool that is not in the image (TERMINAL_AI_TOOLS) is skipped, not the check. The tools' folders are copied before and put back
     after, whole; the page's records and the project are removed."""
     need_on()
@@ -5297,11 +5299,13 @@ def cli_sessions_from_terminal(ctx):
             see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK, timeout=60000)
             see(page2.locator(".tool[data-tool='Read']").first).to_be_visible(timeout=30000)
             see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.", timeout=30000)
-            # (clicking a row also takes the session up and starts its tool, as for any session: this stack has no sign-in, so it ends,
-            # Gemini CLI only at the two-minute start limit; the picture is taken when it has settled, and the conversation must still be there)
+            # (clicking a row also takes the session up and starts its tool: not signed in here, it ends — within a minute, Gemini CLI's
+            # too: its session/load answers "Authentication required"; the picture is taken then, the conversation still there)
             t1 = time.time()
-            while time.time() - t1 < 135 and page2.get_by_test_id("session-state").get_attribute("data-state") in ("starting", "busy"):
+            while time.time() - t1 < 60 and page2.get_by_test_id("session-state").get_attribute("data-state") in ("starting", "busy"):
                 page2.wait_for_timeout(500)
+            st = page2.get_by_test_id("session-state").get_attribute("data-state")
+            expect(st == "ended", f"{t}: taken up with no sign-in, its session is {st!r} after {time.time() - t1:.0f} s (it should end within a minute)")
             page2.wait_for_timeout(800)
             see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK)
             see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.")
