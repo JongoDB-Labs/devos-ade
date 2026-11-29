@@ -475,3 +475,18 @@ test('unqueue: no process, or an SDK without cancelAsyncMessage: cancelled false
   assert.deepEqual(await s.unqueue({ uuid: U2 }), { cancelled: false });
   mgr.closeAll();
 });
+
+// JON-449: an agent's session taken up again where it ran — a folder that is no project's own — is refused (its settings
+// not applied) with the folder named and what to do there, never sent to a project's dialog that cannot trust it
+test('an agent refused in a folder that is no project\'s own says which folder, and to add it as a project', async () => {
+  const untrusted = (project) => async () => ({ state: 'untrusted', project, agents: { state: 'untrusted', part: 'claude' } });
+  const loose = manager({ decideSettings: untrusted(null) }).mgr;
+  await assert.rejects(loose.agentSettingsCheck('/workspace/a/deeper', 'Codex'), (e) => e.status === 409
+    && /This session runs in \/workspace\/a\/deeper, which is no project's own folder: add that folder as a project/.test(e.message)
+    && !/the project's ⋯/.test(e.message));
+  loose.closeAll();
+  const filed = manager({ decideSettings: untrusted('p_0000aaaa') }).mgr;
+  await assert.rejects(filed.agentSettingsCheck('/workspace/a', 'Codex'), (e) => e.status === 409
+    && /Review and trust them first: the project's ⋯ › Claude Code settings…/.test(e.message) && !/no project's own folder/.test(e.message));
+  filed.closeAll();
+});

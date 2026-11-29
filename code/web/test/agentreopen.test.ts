@@ -2,7 +2,7 @@
 // account (an agent's, or Claude on your plan) — never a silent start on Bedrock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sendPrompt, store } from '../src/app';
+import { resumeSession, sendPrompt, store } from '../src/app';
 import { newView } from '../src/session';
 
 const OLD = '11111111-1111-4111-8111-111111111111';
@@ -73,4 +73,33 @@ test('a closed agent session that had a prompt is taken up again (resumed by its
   await sendPrompt('hello', []).catch(() => undefined);
   assert.equal(opened.length, 1);
   assert.equal(opened[0].resume, OLD);
+});
+
+// JON-449: a session filed under one project but running in another's folder is held by the settings of the folder it
+// runs in (the ones the backend decides on) — the dialog of that folder's project, never the filed one's; a folder that
+// is no project's own has no dialog: the backend decides, and says why
+test('an agent session filed under one project but running in another\'s folder: the dialog of the folder it runs in', async () => {
+  type P = ReturnType<typeof store.get>['projects'][number];
+  type I = ReturnType<typeof store.get>['sessions'][number];
+  const A = 'p_0000aaaa', B = 'p_0000bbbb', was = store.get().project;
+  const proj = (id: string, root: string) => ({ id, name: root, root, path: `/workspace/${root}`, workspace: false }) as unknown as P;
+  const at = (cwd: string) => {
+    opened.length = 0;
+    store.set((s) => ({ ...s, opening: false, active: null, project: A, projectDialog: null, views: {},
+      projects: [proj(A, 'a'), proj(B, 'b')],
+      sessions: [{ id: OLD, cwd, project: A, harness: 'codex', title: 't', mtime: 1 } as unknown as I],
+      where: { [OLD]: { project: A, cwd } } }));
+  };
+  at('/workspace/b');
+  await resumeSession(OLD).catch(() => undefined);
+  assert.equal(opened.length, 0, 'no start the backend would refuse');
+  const d = store.get().projectDialog as { kind: string; id: string; start?: { resume?: { session?: string } } } | null;
+  assert.deepEqual([d?.kind, d?.id, d?.start?.resume?.session], ['settings', B, OLD]);
+  // a folder that is no project's own: no dialog (none could trust it); the backend answers the start
+  at('/workspace/b/deeper/still');
+  await resumeSession(OLD).catch(() => undefined);
+  assert.equal(store.get().projectDialog, null);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].resume, OLD);
+  store.set((s) => ({ ...s, project: was, projects: [], sessions: [], where: {}, projectDialog: null }));
 });

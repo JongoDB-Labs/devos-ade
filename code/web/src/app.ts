@@ -32,7 +32,7 @@ import { recentReport } from './recent';
 import { parseDeepLink, withoutDeepLink } from './deeplink';
 import { filedMessage, HANDOFF_MAX, type Handoff } from './handoff';
 import { eventTime, sessionCost } from './spend';
-import { RECHECK_TEXT, WORKSPACE, WORKSPACE_ID, goneTops, holdForSettings, inProject, liveHostTops, mentionPath, projectFor, projectIdOk, projectOfCwd, readOnlyTops, settingsApplied, settingsStateFor, type AddedNotice, type Project, type SettingsState, type Where } from './projects';
+import { RECHECK_TEXT, WORKSPACE, WORKSPACE_ID, goneTops, holdForSettings, inProject, liveHostTops, mentionPath, projectFor, projectIdOk, projectOfCwd, readOnlyTops, settingsApplied, settingsProjectOf, settingsStateFor, type AddedNotice, type Project, type SettingsState, type Where } from './projects';
 import { PRODUCT } from './brand';
 import { bulkNotice, skipReason } from './bulk';
 
@@ -1627,7 +1627,9 @@ async function askThenOpen(id: string, opts: NewSessionOptions): Promise<string 
 /** settingsHold(harness, project, start) -> true when a session by this harness in that project would be refused (its
  *  settings not applied for it, or not readable: holdForSettings) — the settings dialog is opened instead, with what to
  *  do once it allows it (start: a new session, or start.resume: this one taken up again). */
-async function settingsHold(harness: Harness | undefined, project: string, start: NewSessionOptions): Promise<boolean> {
+async function settingsHold(harness: Harness | undefined, project: string | null, start: NewSessionOptions): Promise<boolean> {
+  // (null: a folder that is no project's own — no dialog for it; the backend decides, and says why)
+  if (project === null) return false;
   const p = get().projects.find((x) => x.id === project);
   // (only an agent of your subscriptions in a project can be held: nothing to look at otherwise)
   if (!holdForSettings(harness, p, 'failed')) return false;
@@ -1762,7 +1764,7 @@ async function openExisting(id: string, fork: boolean, before?: string, text = '
     // who answered in it: it is taken up again with the same (the backend knows; Bedrock's choices only for Bedrock's)
     const harness = info?.harness ?? src?.harness ?? 'bedrock';
     // (an agent's session in a project whose settings are not applied for it: the dialog first, then this)
-    if (!noAsk && (await settingsHold(harness, sessionProject(id, s), { resume: { session: id, fork, before, text } }))) return;
+    if (!noAsk && (await settingsHold(harness, resumeSettingsProject(id, s), { resume: { session: id, fork, before, text } }))) return;
     const bedrock = harness === 'bedrock';
     const model = bedrock ? (fork && sendModel(src?.model, s)) || defaultModel(s) : '';
     // its budget goes with it (a fork starts with the one new sessions get) — none on your plan
@@ -2039,7 +2041,7 @@ async function revive(id: string, noAsk = false): Promise<string | null> {
   // (an agent's session in a project whose settings are not applied for it: the dialog first — its process is started
   // again once it allows it; what you were sending is still in the prompt box)
   const harness = s.views[id]?.harness ?? s.sessions.find((x) => x.id === id)?.harness ?? 'bedrock';
-  if (!noAsk && (await settingsHold(harness, sessionProject(id, s), { resume: { session: id, fork: false, revive: true } }))) return null;
+  if (!noAsk && (await settingsHold(harness, resumeSettingsProject(id, s), { resume: { session: id, fork: false, revive: true } }))) return null;
   try {
     const v = s.views[id];
     // (the same session: Plan goes on; Bypass ended with its process — Manual)
@@ -2478,6 +2480,10 @@ export function currentProject(s: AppState = get()): Project {
 export const projectRoot = (s: AppState = get()): string => currentProject(s).root;
 /** The project a session is shown in (the backend's word for one of the list; else the Workspace). */
 export const sessionProject = (id: string, s: AppState = get()): string => projectFor(id, s.where, s.projects);
+/** The project whose settings a session taken up again starts under: its folder's own (settingsProjectOf), not the one
+ *  it is filed under — the folder from where it ran (the list's, else what its start said). */
+const resumeSettingsProject = (id: string, s: AppState): string | null =>
+  settingsProjectOf(s.where[id]?.cwd ?? s.sessions.find((x) => x.id === id)?.cwd ?? s.views[id]?.init?.cwd, sessionProject(id, s), s.projects);
 /** The folder an @-mention in the prompt box is relative to: the session's shown (where it runs), else the project's. */
 export function promptBase(s: AppState = get()): string {
   const w = s.active ? s.where[s.active] : undefined;

@@ -206,6 +206,15 @@ export function projectFor(id: string, where: Record<string, Where>, projects: P
   const w = where[id];
   return w && projects.some((p) => p.id === w.project) ? w.project : WORKSPACE_ID;
 }
+/** The project whose settings decide whether a session taken up again may start: the one whose own folder is the folder
+ *  it runs in, as the backend decides it (trust.mjs recordAt: a project's root, exactly) — the Workspace for the workspace
+ *  itself; null for a folder that is no project's own (no dialog can trust it: the backend says why). Its folder not
+ *  known: the project it is filed under. (JON-449: a session filed under one project but running in another's folder
+ *  was held, or not, by the wrong project's settings, and then refused with a 409.) */
+export function settingsProjectOf(cwd: string | null | undefined, filed: string, projects: Project[]): string | null {
+  if (!cwd) return filed;
+  return projects.find((p) => p.path === cwd)?.id ?? null;
+}
 /** The project whose folder holds a working folder (the deepest one), else the Workspace — what the backend decides for
  *  a session nobody filed by hand (used for one this page starts, before the list says). */
 export function projectOfCwd(cwd: string, projects: Project[]): string {
