@@ -332,8 +332,10 @@ _prepare_run_inner() {
   local hint="$1" newest inst free min max d pp svc img id total=0 size ref pulled=0 rc old_commit
   d="$(prepare_dir)"; pp="$(prepare_project)"
   mkdir -p "$d" && chmod 700 "$d" || { PREP_WHY="cannot write $d"; return 1; }
-  min="${PREPARE_MIN_FREE_MB:-10240}"; max="${PREPARE_MAX_MB:-8192}"
-  case "$min" in '' | *[!0-9]*) min=10240 ;; esac; case "$max" in '' | *[!0-9]*) max=8192 ;; esac
+  # (the images' sizes are added up whole, so a base two of them share counts twice: with the Terminal on they came to about
+  # 8.2 GB by v0.82.1 — Terminal 3.8, LiteLLM's own build 2.0, Open WebUI 0.9 — and 8192 refused them; 12288 leaves room)
+  min="${PREPARE_MIN_FREE_MB:-10240}"; max="${PREPARE_MAX_MB:-12288}"
+  case "$min" in '' | *[!0-9]*) min=10240 ;; esac; case "$max" in '' | *[!0-9]*) max=12288 ;; esac
   free="$(prepare_free_mb)"
   case "$free" in '' | *[!0-9]*) ;; *) [ "$free" -ge "$min" ] || { PREP_WHY="only $free MB of disk is free here (it needs $min MB to prepare ahead)"; return 1; } ;; esac
   [ -e "$STACK_DIR/.git" ] || { PREP_WHY="this is not a git checkout"; return 1; }

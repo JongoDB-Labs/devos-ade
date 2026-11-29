@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Fixed
+
+- **Update now: larger releases can still be prepared ahead.** Before you update, a background step downloads and builds the next release so that Update now is quick. It stopped at 8 GB of images, and with the Terminal on they already add up to just about that (the Terminal's tools alone are 3.8 GB). The next larger release would not have been prepared, and Update now would have done all of that work itself, which takes longer. The limit is now 12 GB; the step still needs 10 GB of free disk before it starts. (JON-1532)
+
 ## [0.82.0] - 2026-11-29
 
 ### Added

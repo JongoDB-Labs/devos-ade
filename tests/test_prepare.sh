@@ -67,7 +67,7 @@ _pw() {
             for r in "$@"; do
               id="$(awk -v r="$r" '$1 == r { print $2 }' "$IMGS" | tail -n 1)"
               if [ -z "$id" ]; then echo "Error response from daemon: No such image: $r" >&2; miss=1; continue; fi
-              case "$fmt" in '{{.Size}}') echo 1000000 ;; *) echo "$id" ;; esac
+              case "$fmt" in '{{.Size}}') echo "${STUB_IMAGE_BYTES:-1000000}" ;; *) echo "$id" ;; esac
             done
             return "$miss" ;;
           ls)   # the refs of the one pattern the clean-up asks for: bn-t-prep/* exactly (any other glob lists nothing)
@@ -299,6 +299,19 @@ test_too_little_disk_or_too_many_images_stop_it() {
   PREPARE_MAX_MB=0 prepare_run v0.4.0 > /dev/null 2>&1 || true
   # (each stubbed image is 1 MB: a cap of 0 MB ends the run after the first build)
   _prep_read; assert_eq "$PS_state" "failed"; assert_contains "$PS_reason" "PREPARE_MAX_MB"
+}
+
+test_the_default_size_budget_holds_a_stack_of_todays_images() {
+  _pw
+  prepare_free_mb() { echo 50000; }
+  # (with the Terminal on, the images added up whole came to about 8.2 GB by v0.82.1 and the old 8192 MB refused them,
+  # JON-1532: three of 3.5 GB, 10.5 GB, fit the default; the cap still holds past it)
+  unset PREPARE_MAX_MB
+  out="$(STUB_IMAGE_BYTES=3500000000 prepare_run v0.4.0 2>&1)" || { echo "$out" >&2; return 1; }
+  _prep_read; assert_eq "$PS_state" "ready"
+  prepare_cleanup superseded > /dev/null 2>&1 || true
+  STUB_IMAGE_BYTES=5000000000 prepare_run v0.4.0 > /dev/null 2>&1 || true
+  _prep_read; assert_eq "$PS_state" "failed"; assert_contains "$PS_reason" "more than 12288 MB"
 }
 
 test_a_tag_that_is_not_pinned_is_never_pulled() {
