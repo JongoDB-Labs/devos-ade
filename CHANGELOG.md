@@ -6,6 +6,8 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-11-29
+
 ### Changed
 
 - **LiteLLM 1.106.3 → 1.111.0.** Among its changes: a new look for its admin dashboard (a sidebar, a top bar with search and notifications), newer models in its price list, and token counts asked of the provider where it can count them. It now runs as a user without root rights inside its container, which makes its image about 1.4 GB larger. The Admin tab still signs you in by itself. This update checks your models again with the new LiteLLM, so it takes about a minute longer, once. (JON-1239)
@@ -13,6 +15,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 ### Fixed
 
 - **Claude Code's token counts keep working with the AWS policy this guide documents.** From LiteLLM 1.108, a token count (what Claude Code asks for `/context` and its own counts) is asked of Bedrock, and Bedrock refuses it unless the AWS key may call `bedrock-mantle:CountTokens` — which the documented policy does not grant, so every count would have been an error. A count Bedrock refuses is now LiteLLM's own estimate, as it was up to 1.106.3; where your key may ask Bedrock to count, Bedrock's count is the answer. (JON-1239)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.82.4] - 2026-11-29
 
