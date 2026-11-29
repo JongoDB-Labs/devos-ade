@@ -308,6 +308,10 @@ print(json.dumps({"project": {k: rec[0].get(k) for k in ("id", "name", "root")} 
 psql_keys() {
   ( cd "$STACK" && docker compose -p "$PROJECT" exec -T postgres psql -U postgres -d "$1" -Atc "SELECT \"$3\" FROM \"$2\" ORDER BY 1" ) </dev/null 2>/dev/null
 }
+# psql_sql DB SQL -> what the query prints (-At), read in the postgres container; nothing (and no error text) when it fails
+psql_sql() {
+  ( cd "$STACK" && docker compose -p "$PROJECT" exec -T postgres psql -U postgres -d "$1" -Atc "$2" ) </dev/null 2>/dev/null
+}
 KEYS="openwebui:chat:id openwebui:user:id openwebui:function:id litellm:LiteLLM_VerificationToken:token litellm:LiteLLM_SpendLogs:request_id"
 snapshot() { # snapshot DIR — what must survive the update
   local d="$1" k; mkdir -p "$d"
@@ -512,6 +516,20 @@ rm -f "$OUT/pw"
 check signed-in "$([ "$(cat "$OUT/login.code")" = 303 ] && echo 0 || echo 1)" "the portal's sign-in: $(cat "$OUT/login.code")"
 CHAT_ID="$(owui "print(api('POST', '/api/v1/chats/new', {'chat': {'title': 'e2e-upgrade', 'messages': []}}, TOKEN)['id'])" 2> "$LOGS/owui-seed.log")"
 check chat-made "$([ -n "$CHAT_ID" ] && echo 0 || echo 1)" "Open WebUI chat ${CHAT_ID:-not made (log $LOGS/owui-seed.log)}"
+# JON-848: one model marked hidden the way a release before the rename wrote it (meta.bedrock_now_hidden + hidden, is_active
+# false), in Open WebUI's database; MODELS_HIDDEN lists it (set before the snapshot) so the sync after the update still wants it hidden
+OLD_HIDE_ID="$(psql_sql openwebui "SELECT id FROM model WHERE meta::text LIKE '%AWS Bedrock%' AND meta::text NOT LIKE '%alias of%' AND meta::text NOT LIKE '%\"hidden\": true%' AND meta::text NOT LIKE '%\"hidden\":true%' ORDER BY id LIMIT 1")"
+case "$OLD_HIDE_ID" in '' | *[!A-Za-z0-9._:/-]*) OLD_HIDE_ID='' ;; esac
+if [ -n "$OLD_HIDE_ID" ]; then
+  meta_type="$(psql_sql openwebui "SELECT data_type FROM information_schema.columns WHERE table_name = 'model' AND column_name = 'meta'")"
+  case "$meta_type" in json) cast='::json' ;; jsonb) cast='' ;; *) cast='::text' ;; esac
+  psql_sql openwebui "UPDATE model SET is_active = false, meta = ((meta::text)::jsonb || '{\"hidden\": true, \"bedrock_now_hidden\": true}'::jsonb)$cast WHERE id = '$OLD_HIDE_ID'" > /dev/null
+  set_env MODELS_HIDDEN "$OLD_HIDE_ID"
+  check old-hidden-model-seeded "$([ "$(psql_sql openwebui "SELECT count(*) FROM model WHERE id = '$OLD_HIDE_ID' AND NOT is_active AND meta::text LIKE '%bedrock_now_hidden%'")" = 1 ] && echo 0 || echo 1)" "model $OLD_HIDE_ID marked hidden the old way (meta column: ${meta_type:-unknown})"
+else
+  OLD_HIDE_ID=''
+  check old-hidden-model-seeded 0 "no Bedrock model row in Open WebUI's database on this stack: nothing to mark (hidden-kept is skipped)"
+fi
 code="$(curl -sS -m 60 -o "$LOGS/haiku.json" -w '%{http_code}' "http://127.0.0.1:$L/v1/chat/completions" \
   -H "Authorization: Bearer $(get_env LITELLM_KEY_CLAUDE_CODE)" -H 'Content-Type: application/json' \
   -d "{\"model\":\"$(get_env CLAUDE_BEDROCK_HAIKU_MODEL)\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}]}" || true)"
@@ -915,6 +933,35 @@ for k in $KEYS; do
   gone="$(comm -23 "$OUT/before/$f" "$OUT/after/$f" | wc -l | tr -d ' ')"
   check "rows-$f" "$([ "$n" -gt 0 ] && [ "$gone" = 0 ] && echo 0 || echo 1)" "$n row(s) before, $gone gone"
 done
+# JON-848: the stored ids moved to the devos-ade names by the update (docs/internal-names.md)
+users="$(psql_sql litellm "SELECT count(*) FILTER (WHERE user_id = 'devos-ade-admin') || '/' || count(*) FILTER (WHERE user_id = 'bedrock-now-admin') FROM \"LiteLLM_UserTable\"")"
+check admin-renamed "$([ "$users" = 1/0 ] && echo 0 || echo 1)" "LiteLLM_UserTable rows devos-ade-admin/bedrock-now-admin: ${users:-unreadable}"
+# the admin's login (as lib/owui.sh _litellm_login: POST /v2/login with the admin's email and LITELLM_UI_PASSWORD; both read from .env, never printed), then its session key dropped as litellm_drop_session_key does
+( umask 077; E2E_U="$(get_env OPENWEBUI_ADMIN_EMAIL)" E2E_P="$(get_env LITELLM_UI_PASSWORD)" python3 -c 'import json, os; print(json.dumps({"username": os.environ["E2E_U"], "password": os.environ["E2E_P"]}))' > "$OUT/admin-login.body" )
+code="$(curl -sS -m 30 -o "$OUT/admin-login.json" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$OUT/admin-login.body" "http://127.0.0.1:$L/v2/login" 2>/dev/null || true)"
+rm -f "$OUT/admin-login.body"
+check admin-login "$([ "$code" = 200 ] && echo 0 || echo 1)" "LiteLLM's admin login after the update: HTTP ${code:-none}"
+sk="$(python3 -c 'import base64, json, sys
+t = json.load(open(sys.argv[1]))["token"]; p = t.split(".")[1]; p += "=" * (-len(p) % 4)
+k = json.loads(base64.urlsafe_b64decode(p)).get("key", ""); print(k if k.startswith("sk-") and all(c.isalnum() or c in "-_" for c in k) else "")' "$OUT/admin-login.json" 2>/dev/null || true)"
+if [ -n "$sk" ] && [ "$sk" != "$(get_env LITELLM_MASTER_KEY)" ] && [ "$sk" != "$(get_env LITELLM_KEY_CLAUDE_CODE)" ] && [ "$sk" != "$(get_env LITELLM_KEY_OPENWEBUI)" ] && [ "$sk" != "$(get_env LITELLM_KEY_SETUP)" ]; then
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$(get_env LITELLM_MASTER_KEY)" > "$OUT/admin-hdr" )
+  curl -sS -m 30 -o /dev/null -H "@$OUT/admin-hdr" -H 'Content-Type: application/json' -d "{\"keys\":[\"$sk\"]}" "http://127.0.0.1:$L/key/delete" > /dev/null 2>&1 || true
+  rm -f "$OUT/admin-hdr"
+fi
+rm -f "$OUT/admin-login.json"; unset sk
+left="$(psql_sql litellm "SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from public.%I where %I = %L', c.table_name, c.column_name, 'bedrock-now-admin'), false, true, '')))[1]::text::int), 0) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.column_name IN ('user_id', 'created_by', 'updated_by') AND c.data_type IN ('text', 'character varying') AND c.table_name NOT IN ('LiteLLM_SpendLogs', 'LiteLLM_AuditLog', 'LiteLLM_EndUserTable')")"
+check admin-ids-moved "$([ "$left" = 0 ] && echo 0 || echo 1)" "rows of text columns user_id/created_by/updated_by still equal to the old admin id (spend logs, audit log and end users left out): ${left:-unreadable}"
+if [ -n "$OLD_HIDE_ID" ]; then
+  got="$(psql_sql openwebui "SELECT is_active::text || '/' || (meta::text LIKE '%devos_ade_hidden%')::text || '/' || (meta::text LIKE '%bedrock_now_hidden%')::text FROM model WHERE id = '$OLD_HIDE_ID'")"
+  check hidden-kept "$([ "$got" = false/true/false ] && echo 0 || echo 1)" "model $OLD_HIDE_ID, is_active/devos_ade_hidden/bedrock_now_hidden: ${got:-gone}"
+else
+  check hidden-kept 0 "skipped: no model row was marked before the update"
+fi
+oldm="$(psql_sql openwebui "SELECT count(*) FROM model WHERE meta::text LIKE '%bedrock_now%'")"
+banners="$(owui "print(json.dumps(api('GET', '/api/v1/configs/banners', None, TOKEN)))" 2>/dev/null)"
+case "$banners" in '') banner_old=unreadable ;; *bedrock-now-budget*) banner_old=yes ;; *) banner_old=no ;; esac
+check owui-old-marks-gone "$([ "$oldm" = 0 ] && [ "$banner_old" = no ] && echo 0 || echo 1)" "models with a bedrock_now mark: ${oldm:-unreadable}; a budget banner with the old id prefix: $banner_old"
 removed="$(comm -23 "$OUT/before/env" "$OUT/after/env" | sed 's/=.*//' | tr '\n' ' ')"
 added="$(comm -13 "$OUT/before/env" "$OUT/after/env" | sed 's/=.*//' | tr '\n' ' ')"
 if [ "$MIGRATE" = 0 ]; then
