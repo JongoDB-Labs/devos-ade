@@ -5295,16 +5295,20 @@ def cli_sessions_from_terminal(ctx):
             see(mine.get_by_test_id("session-harness")).to_have_text(label)
         shot(page2, "119-code-ui-cli-terminal-listed")
         for t, label in ran:
-            box.locator(f"[data-testid=session-row][data-session='{rows[t]['id']}'] .sess-main").click()
+            mine = box.locator(f"[data-testid=session-row][data-session='{rows[t]['id']}']")
+            mine.locator(".sess-main").click()
+            # (the three have the same prompt and answer: the page must show this one — its row the open one — before anything is read)
+            see(mine).to_have_class(re.compile(r"(^|\s)active(\s|$)"), timeout=60000)
             see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK, timeout=60000)
             see(page2.locator(".tool[data-tool='Read']").first).to_be_visible(timeout=30000)
             see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.", timeout=30000)
             # (clicking a row also takes the session up and starts its tool: not signed in here, it ends — within a minute, Gemini CLI's
             # too: its session/load answers "Authentication required"; the picture is taken then, the conversation still there)
-            t1 = time.time()
-            while time.time() - t1 < 60 and page2.get_by_test_id("session-state").get_attribute("data-state") in ("starting", "busy"):
+            t1, calm, st = time.time(), 0, None
+            while time.time() - t1 < 60 and calm < 4:   # (settled: four reads in a row, two seconds, neither starting nor working)
+                st = page2.get_by_test_id("session-state").get_attribute("data-state")
+                calm = 0 if st in ("starting", "busy") else calm + 1
                 page2.wait_for_timeout(500)
-            st = page2.get_by_test_id("session-state").get_attribute("data-state")
             expect(st == "ended", f"{t}: taken up with no sign-in, its session is {st!r} after {time.time() - t1:.0f} s (it should end within a minute)")
             page2.wait_for_timeout(800)
             see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK)
