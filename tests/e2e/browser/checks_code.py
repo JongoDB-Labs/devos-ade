@@ -5201,3 +5201,125 @@ def codex_session_from_terminal(ctx):
             pass
         if rec is not None:
             rec.save()
+
+
+CLI_ROOT = f"e2e-cli-term-{int(time.time())}"
+CLI_MARK = f"E2ECLI{int(time.time())}"
+CLI_TOOLS = (("copilot", "Copilot"), ("grok", "Grok"), ("gemini", "Gemini"))
+
+
+@check("browser", "code-cli-sessions-from-terminal")
+def cli_sessions_from_terminal(ctx):
+    """JON-1499: sessions that GitHub Copilot CLI, Grok Build and Gemini CLI ran in the Terminal are in the Code page's history, as
+    Codex's are (JON-1063). The sessions are REAL: in the Terminal tab (typing, a person's own way in) a stand-in model is started and each
+    pinned tool is run once with -p in the check's own project folder (tests/e2e/browser/fixtures/cli-sessions.sh: Copilot's BYOK with
+    COPILOT_OFFLINE, a [model.fake] entry in Grok's config.toml, Gemini CLI's API-key mode with a made-up key — no sign-in, no cost). The
+    history lists each under its project with its tool's tag (the page's own id for it, never the tool's), opening one shows the prompt,
+    the tool call and its result and the answer. Resuming needs a real sign-in (the stack has none): unit-tested with stand-in agents.
+    A tool that is not in the image (TERMINAL_AI_TOOLS) is skipped, not the check. The tools' folders are copied before and put back
+    after, whole; the page's records and the project are removed."""
+    need_on()
+    from checks_journeys import terminal_tab
+    from checks_terminal import ON as TERMINAL_ON, terminal_frame, type_line, wait_text
+    if not TERMINAL_ON:
+        raise Skip("needs the terminal (the sessions are made in its shell)")
+    import gzip
+    script = base64.b64encode(gzip.compress((Path(__file__).parent / "fixtures" / "cli-sessions.sh").read_bytes(), 9)).decode()
+    cwd = f"/workspace/{CLI_ROOT}"
+    page2, rec2 = ui_page(ctx, "code-ui-cli-terminal")
+    c = Code.on(page2, rec2, goto=False)
+    _drop_projects(c, (CLI_ROOT,))
+    r = c.api("POST", "/api/projects", {"kind": "new", "folder": CLI_ROOT, "git": False})
+    expect(r["status"] == 200, f"the project: {r['status']} {r['text'][:200]}")
+    pid = r["json"]["project"]["id"]
+    page = rec = None
+    sids = []
+    try:
+        page, rec, f = terminal_tab(ctx, "code-cli-terminal-run")
+        # the script in, in pieces a terminal line takes (gzip, base64), then run: the tools make their sessions
+        for i in range(0, len(script), 700):
+            type_line(page, f, f"printf %s {script[i:i + 700]} >> $HOME/.e2e-cli.b64")
+        type_line(page, f, "base64 -d < $HOME/.e2e-cli.b64 | gunzip > $HOME/.e2e-cli.sh; rm -f $HOME/.e2e-cli.b64; clear; echo PLANTED-$((6*7))")
+        wait_text(f, r"^PLANTED-42$", 120)
+        type_line(page, f, f"bash $HOME/.e2e-cli.sh run {cwd} {CLI_MARK}")
+        screen = wait_text(f, r"^CLI-(RUN-DONE|SNAPSHOT-FAILED)$", 600)
+        expect("CLI-SNAPSHOT-FAILED" not in screen, "the tools' folders could not be copied: nothing was run")
+        rcs = {m.group(1): int(m.group(2)) for m in re.finditer(r"^RC (\w+) (\d+)$", screen, re.M)}
+        ids = {m.group(1): m.group(2) for m in re.finditer(r"^ID (\w+) (\S+)$", screen, re.M)}
+        ran = [(t, label) for t, label in CLI_TOOLS if rcs.get(t) == 0]
+        for t, _ in CLI_TOOLS:
+            expect(rcs.get(t) in (0, 127), f"{t} -p exited {rcs.get(t)}: {screen[-600:]!r}")
+            if rcs.get(t) == 0:
+                expect(ids.get(t), f"{t}: no session with the mark in its own folder: {screen[-400:]!r}")
+        if not ran:
+            raise Skip("none of Copilot CLI, Grok Build and Gemini CLI is in this image (TERMINAL_AI_TOOLS)")
+        # (the Code page was opened before the project was made: a reload shows it, and takes the page's test hooks away: put back)
+        page2.reload()
+        see(page2.get_by_test_id("conn")).to_have_text("Connected", timeout=30000)
+        c = Code.on(page2, rec2, goto=False)
+        rows = {}
+        t0 = time.time()
+        while time.time() - t0 < 90 and len(rows) < len(ran):
+            for x in c.api("GET", "/api/sessions")["json"]["sessions"]:
+                if x.get("harness") in dict(ran) and CLI_MARK in (x.get("firstPrompt") or ""):
+                    rows[x["harness"]] = x
+            if len(rows) < len(ran):
+                c.page.wait_for_timeout(1000)
+        for t, _ in ran:
+            expect(t in rows, f"the history never listed the {t} session made in the terminal (listed: {sorted(rows)})")
+            row = rows[t]
+            sids.append(row["id"])
+            expect(row["id"] != ids[t] and re.match(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", row["id"]), f"{t}: the page's id for it: {row['id']} (the tool's is {ids[t]})")
+            expect(row.get("cwd") == cwd and row.get("project") == pid and not row.get("account") and not row.get("gone"), f"{t}: its place: {row}")
+            # opening it: the conversation as the page's events — the prompt, the read and its result, the answer; no tool started
+            evs = c.api("GET", f"/api/sessions/{row['id']}/messages")["json"]["events"]
+            kinds = [e["type"] for e in evs]
+            expect(kinds[0] == "user" and CLI_MARK in evs[0]["text"], f"{t}: the prompt: {kinds} {evs[0]}")
+            uses = [e for e in evs if e["type"] == "tool_use"]
+            expect(uses and uses[0]["name"] == "Read" and "README.md" in str(uses[0]["input"]), f"{t}: the tool call: {uses[:1]}")
+            res = [e for e in evs if e["type"] == "tool_result" and e["id"] == uses[0]["id"]]
+            expect(res and "readme" in res[0]["text"] and not res[0]["is_error"], f"{t}: the tool's result: {res[:1]}")
+            expect(kinds[-1] == "text" and "The readme says readme." in evs[-1]["text"], f"{t}: the answer: {kinds} {evs[-1]}")
+        # the page itself: the Projects tab shows each under the project with its tool's tag; opening one shows the conversation
+        page2.get_by_test_id("side-sessions").click()
+        box = page2.locator(f"[data-testid=project][data-project='{pid}']")
+        see(box).to_have_count(1, timeout=30000)
+        tog = box.get_by_test_id("project-toggle")
+        if tog.get_attribute("aria-expanded") == "false":
+            tog.click()
+        for t, label in ran:
+            mine = box.locator(f"[data-testid=session-row][data-session='{rows[t]['id']}']")
+            see(mine).to_have_count(1, timeout=30000)
+            see(mine.get_by_test_id("session-harness")).to_have_text(label)
+        shot(page2, "119-code-ui-cli-terminal-listed")
+        for t, label in ran:
+            box.locator(f"[data-testid=session-row][data-session='{rows[t]['id']}'] .sess-main").click()
+            see(page2.get_by_test_id("msg-user").first).to_contain_text(CLI_MARK, timeout=60000)
+            see(page2.locator(".tool[data-tool='Read']").first).to_be_visible(timeout=30000)
+            see(page2.get_by_test_id("msg-claude").last).to_contain_text("The readme says readme.", timeout=30000)
+            page2.wait_for_timeout(600)
+            shot(page2, f"119-{t}-code-ui-cli-terminal-opened")
+        csp_clean(page2, rec2, allow=[r"console.error Failed to load resource"])
+        probs = rec.problems(allow=LOCKED_OK)
+        expect(not probs, f"errors: {probs[:6]}")
+        return (f"{', '.join(label for _, label in ran)} each ran once in the Terminal (-p, a stand-in model): listed under {CLI_ROOT} with its tool's tag "
+                f"(the page's ids, not the tools'), each history shows the prompt, a Read and its result, the answer, on the page"
+                + ("" if len(ran) == len(CLI_TOOLS) else f" (not in this image: {', '.join(l for t, l in CLI_TOOLS if t not in dict(ran))})"))
+    finally:
+        try:
+            for sid in sids:
+                c.api("DELETE", f"/api/sessions/{sid}")
+                c.api("POST", f"/api/sessions/{sid}/delete", {"confirm": sid})   # (the page's record, if opening it took the session up)
+            _drop_projects(c, (CLI_ROOT,))
+            c.api("DELETE", f"/api/fs?path={CLI_ROOT}")
+        except Exception:  # noqa: BLE001 — tidying never hides the check's own result
+            pass
+        try:
+            if page is not None:
+                f = terminal_frame(page)
+                type_line(page, f, "bash $HOME/.e2e-cli.sh undo; rm -f $HOME/.e2e-cli.sh $HOME/.e2e-cli.b64")
+                wait_text(f, r"^CLI-UNDO-DONE$", 60)
+        except Exception:  # noqa: BLE001
+            pass
+        if rec is not None:
+            rec.save()

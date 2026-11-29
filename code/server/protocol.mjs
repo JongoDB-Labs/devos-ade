@@ -40,6 +40,13 @@
 //                                           project; their id is one the page makes (not the thread's), a thread the page's own
 //                                           record names is that record's row only, and Chat's are left out. Opening one reads its
 //                                           rollout (codex.load) as the usual events; resuming takes it up as the page's own record.
+//                                           Sessions that Copilot CLI, Grok Build and Gemini CLI ran in the terminal are listed the same way
+//                                           (bn-coded's cli.sessions / cli.load / cli.running with the tool; harness "copilot", "grok" or
+//                                           "gemini"): each tool's own record, the folder it records, its account, placed only in the
+//                                           workspace's folders (one no longer added: read only), once when the page's own record has it
+//                                           (its ref), a deleted one gone, and resuming refused while the tool still runs it in the
+//                                           terminal (Gemini CLI holds no file open: not told). Resuming takes it up as the page's own
+//                                           record, and the tool loads it by its own session id (ACP session/load).
 //   GET    /api/sessions/ID/messages?offset=N&limit=N (≤ 2000) | ?tail=N (≤ 2000)
 //                                           {messages: [ev…], total, offset, limit, more, truncated} a transcript as the
 //                                           WebSocket's events (user with the prompt's uuid, text, thinking, tool_use,
