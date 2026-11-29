@@ -653,7 +653,7 @@ export function ProjectDialogs() {
   if (d.kind === 'delete-sessions') return <DeleteSessionsDialog ids={d.ids} titles={d.titles} done={d.done} onClose={close} />;
   if (d.kind === 'delete-session') return <DeleteSessionDialog id={d.id} title={d.title} onClose={close} />;
   if (d.kind === 'export') return <ExportDialog id={d.id} onClose={close} />;
-  if (d.kind === 'settings') return <SettingsDialog id={d.id} start={d.start} onClose={close} />;
+  if (d.kind === 'settings') return <SettingsDialog id={d.id} start={d.start} account={d.account} onClose={close} />;
   if (d.kind === 'import') return <ImportSheet id={d.id} onClose={close} />;
   if (d.kind === 'setup') return <SetupSheet project={d.id} tool={d.tool ?? null} onClose={close} />;
   if (d.kind === 'handoff') return <HandoffDialog chat={d.chat} note={d.note} id={d.id} onClose={close} />;
@@ -1057,15 +1057,16 @@ function FileDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
 
 /** A project's own Claude Code settings (.claude/settings.json, settings.local.json, .mcp.json): what they set, as text,
  *  and Trust (exactly these files) or Stop trusting. start: the new session you asked for, started after your choice. */
-function SettingsDialog({ id, start, onClose }: { id: string; start?: NewSessionOptions; onClose: () => void }) {
+function SettingsDialog({ id, start, account: forAccount, onClose }: { id: string; start?: NewSessionOptions; account?: string; onClose: () => void }) {
   const p = useSel(store, (s) => s.projects.find((x) => x.id === id));
   const [v, setV] = useState<SettingsView | null>(null);
   const [err, setErr] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
   // the entries that need a careful look, opened in full (Trust waits until every one was)
   const [opened, setOpened] = useState<Set<string>>(new Set());
-  // (a plan session on a named Claude account: the dialog and its trust are for that account's own plugin record)
-  const account = start?.harness === 'claude' ? start.account : undefined;
+  // (a plan session on a named Claude account — one to start, or one open whose guard sent here: the dialog and its
+  // trust are for that account's own plugin record)
+  const account = start ? (start.harness === 'claude' ? start.account : undefined) : forAccount;
   useEffect(() => {
     let live = true;
     api.getProjectSettings(id, account).then((x) => { if (live) { setV(x); noteProjectSettings(id, x.state); } }, (e) => live && setErr(api.problemOf(e)));

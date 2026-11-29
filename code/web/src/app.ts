@@ -255,7 +255,7 @@ export type ProjectDialog =
   | { kind: 'delete-session'; id: string; title: string }
   | { kind: 'delete-sessions'; ids: string[]; titles: string[]; done?: () => void }
   /** a project's own Claude Code settings: what they set, Trust / Stop trusting (start: then a new session there) */
-  | { kind: 'settings'; id: string; start?: NewSessionOptions }
+  | { kind: 'settings'; id: string; start?: NewSessionOptions; account?: string }
   /** your Claude Code and devos-claude sessions of a folder of this computer, copied into the sandbox (Import.tsx) */
   | { kind: 'import'; id: string }
   /** Bring your setup: your Claude Code setup and Git name and email of this computer, copied into the sandbox (Setup.tsx);

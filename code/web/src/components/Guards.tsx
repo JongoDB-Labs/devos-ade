@@ -115,7 +115,8 @@ function SettingsGuard({ v }: { v: SessionView }) {
       <Icon name="shield" size={13} />
       <span>{p ? `${p.name}'s` : 'This folder\'s'} own Claude Code settings are not applied in this session{why}: your own settings only.</span>
       {p && !p.workspace && (
-        <button type="button" class="btn small ghost" onClick={() => openProjectDialog({ kind: 'settings', id: p.id })} data-testid="settings-guard-review">
+        <button type="button" class="btn small ghost" data-testid="settings-guard-review"
+          onClick={() => openProjectDialog({ kind: 'settings', id: p.id, ...(v.harness === 'claude' && v.account ? { account: v.account } : {}) })}>
           Review them…
         </button>
       )}
