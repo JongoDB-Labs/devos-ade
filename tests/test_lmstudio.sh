@@ -152,13 +152,19 @@ test_where_it_does_not_run_it_says_why_and_nothing_is_installed() {
   assert_eq "$(rt_state lmstudio)" unsupported
   ( rt_install lmstudio ) > "$TMP/out" 2>&1 && return 1
   assert_contains "$(cat "$TMP/out")" "LM Studio does not run here: LM Studio has no build for Intel Macs"
+  # Linux: x86-64 needs AVX2 (the archive's CPU backend), and no other processor than x86-64 and arm64 has a build
   FAKE_OS=Linux; FAKE_ARCH=x86_64
-  assert_eq "$(rt_why_not lmstudio)" "DevOS ADE runs LM Studio on Apple-silicon Macs (here, llama.cpp and Ollama serve the same models)"
+  printf 'processor\t: 0\nflags\t\t: fpu sse2 avx fma\n' > "$TMP/cpuinfo"; export RT_CPUINFO="$TMP/cpuinfo"
+  assert_eq "$(rt_why_not lmstudio)" "LM Studio's CPU backend needs a processor with AVX2 (here, llama.cpp and Ollama serve models on this one)"
   assert_eq "$(rt_state lmstudio)" unsupported
-  assert_eq "$(rt_kind lmstudio)" none
+  assert_eq "$(rt_kind lmstudio)" container
   assert_eq "$(rt_kind llamacpp)" container
   ( rt_install lmstudio ) > "$TMP/out" 2>&1 && return 1
-  assert_contains "$(cat "$TMP/out")" "LM Studio does not run here: DevOS ADE runs LM Studio on Apple-silicon Macs"
+  assert_contains "$(cat "$TMP/out")" "LM Studio does not run here: LM Studio's CPU backend needs a processor with AVX2"
+  FAKE_ARCH=riscv64
+  assert_eq "$(rt_why_not lmstudio)" "LM Studio has builds for x86-64 and arm64 processors only (here, llama.cpp and Ollama serve models on this one)"
+  ( rt_install lmstudio ) > "$TMP/out" 2>&1 && return 1
+  assert_contains "$(cat "$TMP/out")" "LM Studio does not run here: LM Studio has builds for x86-64 and arm64 processors only"
   [ ! -e "$(rt_dir lmstudio)/home" ]
   assert_not_contains "$(cat "$TMP/curl.args" 2>/dev/null)" lmstudio.ai
 }
@@ -519,4 +525,326 @@ test_cancel_deletes_what_arrived_and_says_so() {
   _local_stopped cancel lmstudio org/M-GGUF Q4_K_M 1 100
   [ ! -e "$h" ]
   assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["message"])' "$(local_job_file)")" "Cancelled: what had arrived was deleted."
+}
+
+# --- Linux: LM Studio as a container (JON-971) ---
+
+# a Linux x86-64 computer with AVX2 and a stand-in Docker: the image build, the installer run in a throwaway container
+# (it makes what LM Studio's does, from the unpacked archive it is given, at the paths of the container), and the service.
+# TMP/build-fails, TMP/boot-fails, TMP/boot-newer, TMP/boot-no-lms: that step fails or leaves that out
+_ls_linux() {
+  _ls_env
+  FAKE_OS=Linux; FAKE_ARCH=x86_64
+  printf 'processor\t: 0\nflags\t\t: fpu sse2 avx avx2 fma\n' > "$TMP/cpuinfo"; export RT_CPUINFO="$TMP/cpuinfo"
+  rt_pin() {
+    case "$1" in
+      LMSTUDIO_VERSION) echo "$VER" ;;
+      LMSTUDIO_SHA512_LINUX_X64 | LMSTUDIO_SHA512_LINUX_ARM64) cat "$TMP/sha" ;;
+      LMSTUDIO_BYTES_LINUX_X64 | LMSTUDIO_BYTES_LINUX_ARM64) wc -c < "$TMP/llmster.tgz" | tr -d ' ' ;;
+    esac
+  }
+  docker() {
+    printf '%s\n' "$*" >> "$TMP/docker"
+    case "$*" in
+      "info -f {{.SecurityOptions}}") echo '[name=seccomp,profile=builtin]' ;;
+      *" build -q lmstudio") [ ! -f "$TMP/build-fails" ] || { echo "failed to solve: apt-get" >&2; return 1; }; : > "$TMP/ls-image" ;;
+      "run "*)
+        local home='' pkg='' x prev='' h v
+        for x in "$@"; do
+          [ "$prev" != -v ] || case "$x" in *:/lmstudio/home:z) home="${x%%:*}" ;; *:/lmstudio/pkg:ro,z) pkg="${x%%:*}" ;; esac
+          prev="$x"
+        done
+        [ -f "$TMP/ls-image" ] && [ -x "$pkg/llmster" ] || return 3   # (the image is built, the archive is unpacked)
+        [ ! -f "$TMP/boot-fails" ] || { echo "bootstrap: no space left on device" >&2; return 1; }
+        h="$home/.lmstudio"; v="$h/llmster/$VER"; [ ! -f "$TMP/boot-newer" ] || v="$h/llmster/0.0.99-1"
+        mkdir -p "$h/bin" "$h/.internal" "$v" && cp "$pkg/llmster" "$v/llmster" && chmod +x "$v/llmster"
+        [ -f "$TMP/boot-no-lms" ] || { cp "$TMP/lms-src" "$h/bin/lms" && chmod +x "$h/bin/lms"; }
+        printf '{"path":"/lmstudio/home/.lmstudio/llmster/%s/llmster","argv":[],"cwd":"/lmstudio/home/.lmstudio/llmster/%s"}' "${v##*/}" "${v##*/}" > "$h/.internal/llmster-install-location.json" ;;
+      *" up -d lmstudio") : > "$TMP/ls-up" ;;
+      *" ps --format {{.Health}} lmstudio") [ ! -f "$TMP/ls-up" ] || echo healthy ;;
+      *" ps -a --format {{.State}} lmstudio") [ ! -f "$TMP/ls-up" ] || echo running ;;
+      *" stop lmstudio" | *" rm -sf lmstudio") rm -f "$TMP/ls-up" ;;
+      *" exec -T lmstudio /opt/lmstudio/run get /api/v0/models") printf '{"data":[{"id":"m-q4_k_m","state":"loaded"},{"id":"n","state":"not-loaded"}]}' ;;
+      *" exec -T lmstudio /opt/lmstudio/run lms import "*)
+        # (lms import: a link in its models folder, to the path it is given: its own hub, as the container has it)
+        _lh="$(rt_lmstudio_home)"; _la="$*"; _lv="${_la##*lms import }"; _lx="${_lv%% *}"
+        mkdir -p "$_lh/models/org/M-GGUF" && ln -sf "$_lx" "$_lh/models/org/M-GGUF/${_lx##*/}" ;;
+      *" exec -T lmstudio /opt/lmstudio/run lms ls --json")
+        printf '[{"type":"llm","modelKey":"m-q4_k_m","path":"org/M-GGUF/M-Q4_K_M.gguf"}]' ;;
+    esac
+  }
+  config_apply() { printf '%s|%s|%s\n' "$*" "$CFG_ORDER" "$(cfg_new LOCAL_MODELS)" >> "$TMP/apply"; }
+  : > "$TMP/docker"
+}
+
+test_the_pins_hold_both_linux_archives_each_with_its_sha512_and_size() {
+  local a v s b
+  for a in X64 ARM64; do
+    s="$(sed -n "s/^ARG LMSTUDIO_SHA512_LINUX_$a=//p" "$STACK_DIR/catalog/runtimes.pins")"
+    b="$(sed -n "s/^ARG LMSTUDIO_BYTES_LINUX_$a=//p" "$STACK_DIR/catalog/runtimes.pins")"
+    [[ $s =~ ^[0-9a-f]{128}$ ]] && [[ $b =~ ^[0-9]+$ ]] && [ "$b" -gt 500000000 ]
+  done
+  # (the two are different archives)
+  [ "$(rt_pin LMSTUDIO_SHA512_LINUX_X64)" != "$(rt_pin LMSTUDIO_SHA512_LINUX_ARM64)" ]
+  [ "$(rt_pin LMSTUDIO_SHA512_LINUX_X64)" != "$(rt_pin LMSTUDIO_SHA512_MACOS_ARM64)" ]
+  v="$(rt_pin LMSTUDIO_VERSION)"; [[ $v =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?$ ]]
+}
+
+test_it_runs_on_linux_on_x86_64_with_avx2_and_on_arm64_and_says_its_size_and_address() {
+  _ls_linux
+  assert_eq "$(rt_why_not lmstudio)" ""
+  assert_eq "$(rt_kind lmstudio)" container
+  assert_eq "$(rt_size lmstudio)" "about 1.0 GB to download (about 3 GB once installed)"
+  assert_eq "$(rt_address lmstudio)" "lmstudio:8080 (the model gateway's network only)"
+  assert_eq "$(rt_services lmstudio)" lmstudio
+  assert_eq "$(local_lmstudio_base)" "http://lmstudio:8080/v1"
+  FAKE_ARCH=aarch64; printf 'processor\t: 0\n' > "$TMP/cpuinfo"   # (no x86 flags to ask about)
+  assert_eq "$(rt_why_not lmstudio)" ""
+  assert_eq "$(rt_size lmstudio)" "about 1.3 GB to download (about 3 GB once installed)"
+  assert_eq "$(rt_state lmstudio)" not-installed
+  # the Mac's address is still its own
+  FAKE_OS=Darwin; FAKE_ARCH=arm64
+  assert_eq "$(rt_address lmstudio)" "127.0.0.1:11439"
+  assert_eq "$(local_lmstudio_base)" "http://host.docker.internal:11439/v1"
+  assert_eq "$(rt_kind lmstudio)" agent
+  # without Docker (a PATH of the one program the check reads the processor with)
+  FAKE_OS=Linux; FAKE_ARCH=x86_64; printf 'flags\t\t: avx2\n' > "$TMP/cpuinfo"
+  unset -f docker
+  mkdir -p "$TMP/nodocker"; ln -sf "$(command -v awk)" "$TMP/nodocker/awk"
+  assert_contains "$(PATH="$TMP/nodocker" rt_why_not lmstudio)" "it runs as a container here, and Docker is not installed"
+}
+
+test_on_linux_install_builds_its_image_runs_its_installer_with_no_network_and_starts_the_container() {
+  _ls_linux
+  rt_install lmstudio > "$TMP/out" 2>&1 || { cat "$TMP/out" "$(rt_dir lmstudio)/install.log" >&2; return 1; }
+  local d k log run; d="$(rt_dir lmstudio)"; log="$(cat "$TMP/docker")"
+  # the pinned archive for this processor, checked, over https
+  assert_contains "$(cat "$TMP/curl.args")" "--proto =https --proto-redir =https"
+  assert_contains "$(cat "$TMP/curl.args")" "https://llmster.lmstudio.ai/download/$VER-linux-x64.full.tar.gz"
+  # the image, then the installer in a throwaway container: no network, as the service's user, nothing but a root that is
+  # read-only, no capability; the archive read-only, its home at the path the service has it
+  assert_contains "$log" "--profile lmstudio"
+  assert_contains "$log" " build -q lmstudio"
+  run="$(grep '^run ' "$TMP/docker")"
+  assert_contains "$run" "run --rm --network none --user $(_rt_llamacpp_user) --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true"
+  assert_contains "$run" "-e HOME=/lmstudio/home -v $d/home:/lmstudio/home:z -v $d/pkg:/lmstudio/pkg:ro,z $(project_name)/lmstudio:local bootstrap"
+  assert_not_contains "$run" "LMS_DAEMON_DISABLE_UPDATES"
+  assert_contains "$(grep -n 'build -q lmstudio\|^run ' "$TMP/docker" | head -n 1)" "build -q lmstudio"
+  # nothing of it left but home, its key and its record: the archive, the unpacked copy and the log are gone
+  [ ! -e "$d/pkg" ] && [ -z "$(find "$d" -maxdepth 1 -name '*.part')" ] && [ ! -e "$d/install.log" ]
+  [ -x "$d/home/.lmstudio/bin/lms" ] && [ -d "$d/hub" ] && [ ! -e "$d/llmster.run" ]
+  assert_eq "$(perm_of "$d/home")" 700
+  assert_eq "$(cat "$d/user")" "$(_rt_llamacpp_user)"
+  k="$(cat "$d/etc/api-key")"; [[ $k =~ ^[0-9a-f]{64}$ ]]
+  assert_eq "$(rt_api_key lmstudio)" "$k"
+  assert_eq "$(perm_of "$d/etc/api-key")" 600
+  assert_not_contains "$log" "$k"
+  # installed at the version pinned, the container up on the service's own name, and watched like the others
+  assert_eq "$(rt_installed_version lmstudio)" "$VER"
+  assert_contains "$log" " up -d lmstudio"
+  assert_eq "$(rt_state lmstudio)" running
+  assert_eq "$(_events)" "lmstudio installed LM Studio $VER was installed and runs on lmstudio:8080 (the model gateway's network only)"
+  assert_contains " $(optional_services) " " lmstudio "
+  assert_contains "$(cmd_runtimes status)" "LM Studio   running $VER on lmstudio:8080 (the model gateway's network only) (container)"
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); r=d["runtimes"][2]
+assert (r["id"], r["state"], r["managed"], r["kind"], r["address"], r["why_not"]) == ("lmstudio", "running", True, "container", "lmstudio:8080 (the model gateway'"'"'s network only)", ""), r' "$(rt_status_file)"
+  # its models: through its container (the key is read there), the same parser as the Mac's
+  : > "$TMP/docker"
+  assert_eq "$(_rt_ps lmstudio)" "$(printf 'm-q4_k_m\t0\t0')"
+  assert_contains "$(cat "$TMP/docker")" "exec -T lmstudio /opt/lmstudio/run get /api/v0/models"
+  # an update never downloads or installs again: the build hook builds the image (a cache hit) and nothing else
+  : > "$TMP/docker"; : > "$TMP/curl.args"
+  building() { shift; "$@"; }
+  runtimes_build_hook
+  assert_contains "$(cat "$TMP/docker")" " build -q lmstudio"
+  assert_not_contains "$(cat "$TMP/docker")" "run --rm"
+  assert_eq "$(cat "$TMP/curl.args")" ""
+  # stop and start through compose
+  : > "$TMP/docker"; rt_stop lmstudio > /dev/null 2>&1
+  assert_contains "$(cat "$TMP/docker")" " stop lmstudio"
+  assert_eq "$(rt_state lmstudio)" stopped
+  rt_start lmstudio > /dev/null 2>&1
+  assert_eq "$(rt_state lmstudio)" running
+  # Uninstall: the container, the image built here, and the folder
+  : > "$TMP/docker"; rt_uninstall lmstudio > /dev/null 2>&1
+  assert_contains "$(cat "$TMP/docker")" " rm -sf lmstudio"
+  assert_contains "$(cat "$TMP/docker")" "image rm $(project_name)/lmstudio:local"
+  [ ! -e "$d" ]
+  assert_eq "$(rt_state lmstudio)" not-installed
+}
+
+test_the_build_hook_builds_only_an_installed_lm_studio_on_linux() {
+  _ls_linux
+  building() { shift; "$@"; }
+  runtimes_build_hook
+  assert_not_contains "$(cat "$TMP/docker")" " build "
+  mkdir -p "$(rt_dir lmstudio)"; echo "$VER" > "$(rt_dir lmstudio)/installed"
+  FAKE_OS=Darwin; runtimes_build_hook
+  assert_not_contains "$(cat "$TMP/docker")" " build "
+  FAKE_OS=Linux; runtimes_build_hook
+  assert_contains "$(cat "$TMP/docker")" " build -q lmstudio"
+}
+
+test_on_linux_an_arm64_install_downloads_the_arm64_archive() {
+  _ls_linux
+  FAKE_ARCH=aarch64
+  rt_install lmstudio > "$TMP/out" 2>&1 || { cat "$TMP/out" >&2; return 1; }
+  assert_contains "$(cat "$TMP/curl.args")" "https://llmster.lmstudio.ai/download/$VER-linux-arm64.full.tar.gz"
+  assert_not_contains "$(cat "$TMP/curl.args")" "linux-x64"
+  assert_eq "$(rt_state lmstudio)" running
+}
+
+test_on_linux_an_install_that_fails_at_any_step_installs_nothing_and_leaves_no_home() {
+  local why
+  for why in sha build boot newer nolms; do
+    _ls_linux; rm -rf "$(rt_dir lmstudio)" "$(rt_root)"; rm -f "$TMP"/build-fails "$TMP"/boot-fails "$TMP"/boot-newer "$TMP"/boot-no-lms "$TMP/ls-image" "$TMP/ls-up"
+    case "$why" in
+      sha) rt_pin() { case "$1" in LMSTUDIO_VERSION) echo "$VER" ;; LMSTUDIO_SHA512_LINUX_X64) printf 'f%.0s' $(seq 128) ;; LMSTUDIO_BYTES_LINUX_X64) wc -c < "$TMP/llmster.tgz" | tr -d ' ' ;; esac; } ;;
+      build) : > "$TMP/build-fails" ;;
+      boot) : > "$TMP/boot-fails" ;;
+      newer) : > "$TMP/boot-newer" ;;
+      nolms) : > "$TMP/boot-no-lms" ;;
+    esac
+    ( rt_install lmstudio ) > "$TMP/out" 2>&1 && { echo "$why: it installed" >&2; return 1; }
+    case "$why" in
+      sha) assert_contains "$(cat "$TMP/out")" "does not match the SHA-512 DevOS ADE pins" ;;
+      build) assert_contains "$(cat "$TMP/out")" "Docker could not build LM Studio's image: failed to solve: apt-get" ;;
+      boot) assert_contains "$(cat "$TMP/out")" "LM Studio's installer did not finish: bootstrap: no space left on device" ;;
+      newer) assert_contains "$(cat "$TMP/out")" "recorded llmster at /lmstudio/home/.lmstudio/llmster/0.0.99-1/llmster, not at llmster/$VER, the version pinned" ;;
+      nolms) assert_contains "$(cat "$TMP/out")" "left no lms in .state/runtimes/lmstudio/home/.lmstudio/bin" ;;
+    esac
+    [ ! -e "$(rt_dir lmstudio)/installed" ] && [ ! -e "$(rt_dir lmstudio)/pkg" ] && [ ! -e "$(rt_dir lmstudio)/home" ] \
+      || { echo "$why: left $(ls -A "$(rt_dir lmstudio)" | tr '\n' ' ')" >&2; return 1; }
+    assert_eq "$(rt_state lmstudio)" not-installed
+    assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$(rt_job_file)")" failed
+    assert_not_contains "$(cat "$TMP/docker")" " up -d"
+  done
+}
+
+test_on_linux_a_download_is_given_to_lm_studio_inside_its_container_as_a_link_to_its_own_hub() {
+  _ls_linux
+  rt_install lmstudio > /dev/null 2>&1 || return 1
+  local d rel; d="$(rt_dir lmstudio)"; rel="models--org--M-GGUF/snapshots/$SHA_A/M-Q4_K_M.gguf"
+  mkdir -p "$d/hub/models--org--M-GGUF/snapshots/$SHA_A"; : > "$d/hub/$rel"
+  : > "$TMP/docker"
+  rt_lmstudio_model_add org/M-GGUF:Q4_K_M org/M-GGUF "$rel" M-Q4_K_M.gguf
+  # (lms ran in the container, and was given the path hub/ has there, read-only: never the host's)
+  assert_contains "$(cat "$TMP/docker")" "exec -T lmstudio /opt/lmstudio/run lms import /lmstudio/hub/$rel --user-repo org/M-GGUF --symbolic-link --yes"
+  assert_not_contains "$(cat "$TMP/docker")" "import $d"
+  assert_eq "$(rt_lmstudio_key org/M-GGUF:Q4_K_M)" m-q4_k_m
+  assert_eq "$(readlink "$d/home/.lmstudio/models/org/M-GGUF/M-Q4_K_M.gguf")" "/lmstudio/hub/$rel"
+  # the model gateway asks for it at the container's name, by that key, with the key made at install
+  printf 'LOCAL_MODELS=lmstudio:org/M-GGUF:Q4_K_M\n' >> "$ENV_FILE"
+  local y; y="$(local_models_yaml)"
+  assert_contains "$y" 'api_base: "http://lmstudio:8080/v1"'
+  assert_contains "$y" "model: \"openai/m-q4_k_m\""
+  # Remove: unloaded in the container, its link and its files gone
+  : > "$TMP/docker"
+  rt_lmstudio_forget org/M-GGUF:Q4_K_M
+  assert_contains "$(cat "$TMP/docker")" "exec -T lmstudio /opt/lmstudio/run lms unload m-q4_k_m"
+  [ ! -L "$d/home/.lmstudio/models/org/M-GGUF/M-Q4_K_M.gguf" ] && [ ! -e "$d/hub/models--org--M-GGUF" ]
+  assert_eq "$(rt_lmstudio_key org/M-GGUF:Q4_K_M)" ""
+}
+
+# lmstudio/run, the container's entrypoint, with stand-ins for the agent and the folders it reads
+test_the_container_entrypoint_hands_the_agent_llmsters_recorded_place_and_the_gate_its_container_names() {
+  local h r; h="$TMP/home"; r="$STACK_DIR/lmstudio/run"
+  [ -x "$r" ]
+  mkdir -p "$h/.lmstudio/.internal" "$h/.lmstudio/llmster/$VER" "$h/.lmstudio/bin"
+  printf '{"path":"%s/.lmstudio/llmster/%s/llmster","argv":[],"cwd":"%s/.lmstudio/llmster/%s"}' "$h" "$VER" "$h" "$VER" > "$h/.lmstudio/.internal/llmster-install-location.json"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/agent.args"; env | grep "^LMS_DAEMON_DISABLE_UPDATES=\\|^LMSTUDIO_GATE_SAYS=" >> "%s/agent.args"\n' "$TMP" "$TMP" > "$TMP/agent"; chmod +x "$TMP/agent"
+  LMSTUDIO_HOME="$h" LMSTUDIO_AGENT="$TMP/agent" LMSTUDIO_RUNFILE="$TMP/llmster.run" LMSTUDIO_KEY="$TMP/api-key" "$r" serve
+  assert_eq "$(sed -n 1p "$TMP/agent.args")" "8080 $TMP/llmster.run $TMP/api-key --listen 0.0.0.0 --host lmstudio --host 127.0.0.1"
+  assert_contains "$(cat "$TMP/agent.args")" "LMS_DAEMON_DISABLE_UPDATES=1"
+  # (llmster, its folder, "-" for no argument, and a python3: the form the agent reads)
+  local p; p="$(cd "$h/.lmstudio/llmster/$VER" && pwd -P)"
+  assert_eq "$(cut -f1-3 "$TMP/llmster.run")" "$(printf '%s/llmster\t%s\t-' "$p" "$p")"
+  [ -x "$(cut -f4 "$TMP/llmster.run")" ]
+  # a missing record: an empty run file (the agent says "no llmster": install again)
+  rm "$h/.lmstudio/.internal/llmster-install-location.json"
+  LMSTUDIO_HOME="$h" LMSTUDIO_AGENT="$TMP/agent" LMSTUDIO_RUNFILE="$TMP/llmster.run" LMSTUDIO_KEY="$TMP/api-key" "$r" serve
+  [ ! -s "$TMP/llmster.run" ]
+  # lms: for this llmster alone (its server file), updates off; the installer: from the unpacked archive, updates not off
+  printf '#!/bin/sh\nprintf "%%s|%%s|%%s\\n" "$*" "$LMS_API_SERVER_INFO_PATH" "$LMS_DAEMON_DISABLE_UPDATES" > "%s/lms.out"\n' "$TMP" > "$h/.lmstudio/bin/lms"; chmod +x "$h/.lmstudio/bin/lms"
+  LMSTUDIO_HOME="$h" "$r" lms ls --json
+  assert_eq "$(cat "$TMP/lms.out")" "ls --json|$h/.lmstudio/.internal/http-server.json|1"
+  mkdir -p "$TMP/pkg2"; printf '#!/bin/sh\nprintf "%%s|%%s|%%s|%%s\\n" "$*" "$(pwd)" "$LMS_BOOTSTRAP_INSTALL_SH" "${LMS_DAEMON_DISABLE_UPDATES:-}" > "%s/boot.out"\n' "$TMP" > "$TMP/pkg2/llmster"; chmod +x "$TMP/pkg2/llmster"
+  LMSTUDIO_HOME="$h" LMSTUDIO_PKG="$TMP/pkg2" LMS_DAEMON_DISABLE_UPDATES=1 "$r" bootstrap || true
+  assert_contains "$(cat "$TMP/boot.out")" "bootstrap|"
+  assert_contains "$(cat "$TMP/boot.out")" "|1|1"   # (the caller's setting is the caller's: the image sets none)
+  ! "$r" nonsense 2>/dev/null
+}
+
+# the gate in a container: listening where it is told, answering to the names it is given and no others
+test_the_gate_in_a_container_answers_to_its_own_name_and_loopback_only_while_the_default_is_the_macs() {
+  local port bp k gp c u A; port="$(_free_port)"; k="$(_key)"; printf '%s\n' "$k" > "$TMP/api-key"; c="$BN_REAL_CURL"
+  printf 'import sys\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nclass H(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")\n    def log_message(self, *a): pass\ns = ThreadingHTTPServer(("127.0.0.1", 0), H)\nopen(sys.argv[1], "w").write(str(s.server_address[1]))\ns.serve_forever()\n' > "$TMP/backend2.py"
+  python3 -I "$TMP/backend2.py" "$TMP/bp" </dev/null >/dev/null 2>&1 &
+  BACK_PID=$!
+  _wait_for '[ -s "$TMP/bp" ]'; bp="$(cat "$TMP/bp")"
+  python3 -I "$STACK_DIR/lib/lmstudio-gate.py" "$port" "$bp" "$TMP/api-key" --listen 127.0.0.1 --host lmstudio --host 127.0.0.1 </dev/null > "$TMP/gate.out" 2>&1 &
+  gp=$!
+  u="http://127.0.0.1:$port"; A="Authorization: Bearer $k"
+  _code() { "$c" -s -o /dev/null -w '%{http_code}' "$@"; }
+  _wait_for '[ "$(_code "$u/v1/models")" != 000 ]' || { kill "$gp" "$BACK_PID"; return 1; }
+  # its container's name (the model gateway's) and loopback (its health check), with the key
+  assert_eq "$(_code -H "$A" -H "Host: lmstudio:$port" "$u/v1/models")" 200
+  assert_eq "$(_code -H "$A" "$u/v1/models")" 200
+  assert_eq "$(_code -H "Host: lmstudio:$port" "$u/v1/models")" 401
+  assert_eq "$(_code -H "Authorization: Bearer $(_key)" -H "Host: lmstudio:$port" "$u/v1/models")" 401
+  # no other name: not the Mac's (localhost, host.docker.internal), not another container's, not another port
+  assert_eq "$(_code -H "$A" -H "Host: localhost:$port" "$u/v1/models")" 403
+  assert_eq "$(_code -H "$A" -H "Host: host.docker.internal:$port" "$u/v1/models")" 403
+  assert_eq "$(_code -H "$A" -H "Host: llamacpp:$port" "$u/v1/models")" 403
+  assert_eq "$(_code -H "$A" -H "Host: lmstudio:$bp" "$u/v1/models")" 403
+  assert_eq "$(_code -H "$A" -H "Host: lmstudio" "$u/v1/models")" 403
+  # the API it lets through is the same
+  assert_eq "$(_code -H "$A" -H "Host: lmstudio:$port" "$u/api/v1/models/download")" 403
+  kill "$gp"; wait "$gp" 2>/dev/null || true
+  assert_eq "$(cat "$TMP/gate.out")" ""
+  # an option it does not know, or no name for it: it does not start
+  python3 -I "$STACK_DIR/lib/lmstudio-gate.py" "$port" "$bp" "$TMP/api-key" --bind 0.0.0.0 </dev/null > "$TMP/gate.out" 2>&1 && return 1
+  assert_contains "$(cat "$TMP/gate.out")" "lmstudio-gate: not an option: --bind 0.0.0.0"
+  python3 -I "$STACK_DIR/lib/lmstudio-gate.py" "$port" "$bp" "$TMP/api-key" --host </dev/null > "$TMP/gate.out" 2>&1 && return 1
+  # with none, the Mac's: this computer's three names, on 127.0.0.1
+  python3 -I "$STACK_DIR/lib/lmstudio-gate.py" "$port" "$bp" "$TMP/api-key" </dev/null > "$TMP/gate.out" 2>&1 &
+  gp=$!
+  _wait_for '[ "$(_code "$u/v1/models")" != 000 ]' || { kill "$gp" "$BACK_PID"; return 1; }
+  assert_eq "$(_code -H "$A" -H "Host: localhost:$port" "$u/v1/models")" 200
+  assert_eq "$(_code -H "$A" -H "Host: host.docker.internal:$port" "$u/v1/models")" 200
+  assert_eq "$(_code -H "$A" -H "Host: lmstudio:$port" "$u/v1/models")" 403
+  kill "$gp" "$BACK_PID"; wait "$gp" 2>/dev/null || true
+}
+
+# the Mac's agent gives its gate no option, a container's gives it the container's
+test_the_agent_hands_its_gate_the_options_it_is_given_and_none_on_a_mac() {
+  local h v ap port k; h="$TMP/h"; v="$h/.lmstudio/llmster/$VER"; port="$(_free_port)"; k="$TMP/api-key"
+  mkdir -p "$h/.lmstudio/bin" "$v"; v="$(cd "$v" && pwd -P)"
+  _key > "$k"
+  printf '#!/bin/sh\n' > "$h/.lmstudio/bin/lms"; printf '#!/bin/sh\nexec sleep 20\n' > "$v/llmster"; chmod +x "$h/.lmstudio/bin/lms" "$v/llmster"
+  printf '%s\t%s\t-\t%s\n' "$v/llmster" "$v" "$(command -v python3)" > "$TMP/run"
+  HOME="$h" /bin/bash "$STACK_DIR/lib/lmstudio-agent.sh" "$port" "$TMP/run" "$k" --listen 127.0.0.1 --host lmstudio > "$TMP/agent.out" 2>&1 &
+  ap=$!
+  _wait_for '[ "$("$BN_REAL_CURL" -s -o /dev/null -w "%{http_code}" -H "Host: lmstudio:$port" "http://127.0.0.1:$port/v1/models")" = 401 ]' || { kill "$ap"; return 1; }
+  # (the name it was given gets past the Host check, to LM Studio's port: nothing there in this test, 502; localhost is not one)
+  assert_eq "$("$BN_REAL_CURL" -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$k")" -H "Host: lmstudio:$port" "http://127.0.0.1:$port/v1/models")" 502
+  assert_eq "$("$BN_REAL_CURL" -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$k")" -H "Host: localhost:$port" "http://127.0.0.1:$port/v1/models")" 403
+  kill -TERM "$ap"; wait "$ap" || true
+}
+
+# lib/'s agent and gate reach the image as the build context "lib" (compose.lmstudio.yaml): added to compose while it is
+# installed or being installed on Linux, never named by compose.yaml itself (a Compose that does not read it refuses the file)
+test_its_image_gets_the_agent_and_the_gate_from_a_compose_overlay_while_it_is_installed_on_linux() {
+  _ls_linux
+  assert_not_contains "$(cat "$STACK_DIR/compose.yaml")" "additional_contexts"
+  assert_contains "$(cat "$STACK_DIR/compose.lmstudio.yaml")" "$(printf '        lib: ./lib')"
+  assert_contains "$(cat "$STACK_DIR/lmstudio/Dockerfile")" "COPY --from=lib lmstudio-agent.sh lmstudio-gate.py /opt/lmstudio/"
+  assert_eq "$(runtime_overlays)" ""
+  assert_eq "$(_RT_PROFILE=lmstudio runtime_overlays)" "compose.lmstudio.yaml"
+  rt_install lmstudio > /dev/null 2>&1 || return 1
+  assert_eq "$(runtime_overlays)" "compose.lmstudio.yaml"
+  assert_contains "$(grep ' build -q lmstudio' "$TMP/docker")" "-f $STACK_DIR/compose.lmstudio.yaml"
+  assert_eq "$(runtime_profiles)" lmstudio
+  FAKE_OS=Darwin
+  assert_eq "$(_dc_os=mac runtime_overlays)" ""
 }

@@ -608,7 +608,7 @@ DevOS ADE's own Ollama, llama.cpp, LM Studio or vLLM: Runtimes, below).
   downloader) takes only that quantization's `.gguf` files from the commit it checked (never a vision projector), each
   checked against the SHA-256 Hugging Face lists before it is used; a split model whose parts are not all listed is
   refused.
-- **LM Studio** (`lib/runtimes.sh`, the third runtime DevOS ADE installs; Apple-silicon Macs only). It is not open source:
+- **LM Studio** (`lib/runtimes.sh`, the third runtime DevOS ADE installs; Apple-silicon Macs, and Linux: see the end of this entry). It is not open source:
   its archive (`<version>-darwin-arm64.full.tar.gz` of the version in `catalog/runtimes.pins`) comes from
   llmster.lmstudio.ai over https only and is checked against the SHA-512 pinned beside it before anything is unpacked.
   It is a bundle of about 40,000 files (Node, Python and llama.cpp backends), so its links may point up and back into
@@ -637,6 +637,22 @@ DevOS ADE's own Ollama, llama.cpp, LM Studio or vLLM: Runtimes, below).
   remove it if that matters more to you than having it. It is given only the files downloaded for it (each checked as
   for llama.cpp, from the commit checked), by link: `lms import --symbolic-link`, each path a snapshot of its own `hub/`
   folder checked to contain no `..`. Uninstall stops it and deletes its folder, its key and every model in it.
+  **On Linux** the archive is the one for this processor (`<version>-linux-x64.full.tar.gz`, x86-64 with AVX2, or
+  `-linux-arm64`), from the same server over https only and checked against its own pinned SHA-512 and size under the same
+  archive rules. LM Studio is never in an image: `lmstudio/Dockerfile` builds, on this computer, a Python image with two
+  libraries (the base the web app uses, pinned by digest), holding `lib/lmstudio-agent.sh` and the gate, the same files a Mac
+  runs. LM Studio's installer runs once in that image with **no network** (`--network none`), every capability dropped,
+  no-new-privileges, a read-only root, as your user (root only where Docker's root is you), with the unpacked archive
+  mounted read-only and `.state/runtimes/lmstudio/home` (mode 700) as its home; the archive and the unpacked copy are then
+  deleted, and the install is refused unless the installer put llmster at `llmster/<the version pinned>`. The service
+  (`lmstudio`, in its own profile while installed) is read-only but for that home and `/tmp`, with every capability dropped,
+  no-new-privileges, as your user, publishing no port, on the internal network "lmstudio" with the model gateway alone:
+  it reaches nothing outside it. Its models and its key (`etc/`) are mounted read-only. Its gate listens on 0.0.0.0:8080
+  inside that network and lets through only the Host `lmstudio:8080` (the model gateway's) and `127.0.0.1:8080` (its own
+  health check), with the key as above; LM Studio's own server stays on the container's loopback. **What is left:** any
+  other container put on that network could reach the gate (it has the key's protection only), and, as on a Mac,
+  LM Studio's own server (127.0.0.1 inside the container) has no key. It runs on the CPU: the CUDA and Vulkan backends in
+  the archive are not wired.
 - **vLLM** (`lib/runtimes.sh`, the fourth runtime DevOS ADE installs; Linux only). vLLM's own image pinned by digest
   (`vllm/vllm-openai-cpu:v<version>-x86_64`, or `vllm/vllm-openai:v<version>` with the NVIDIA GPUs:
   `compose.vllm-gpu.yaml`), in the "vllm" profile only while it serves a model (installed with none, it has no
@@ -698,7 +714,7 @@ DevOS ADE's own Ollama, llama.cpp, LM Studio or vLLM: Runtimes, below).
   password; `portal/tests/test_settings.py` test_apply_needs_session_header_origin_and_password and
   `portal/tests/test_local_models.py`); the Code and Chat sandboxes have no web app session or password.
 - **The gateway** reaches the runtime at `host.docker.internal` (a host-gateway entry on the litellm service only), or
-  DevOS ADE's own Ollama on Linux as `ollama:11434` and llama.cpp as `llamacpp:8080`, each on an internal network of
+  DevOS ADE's own Ollama on Linux as `ollama:11434`, llama.cpp as `llamacpp:8080` and LM Studio as `lmstudio:8080`, each on an internal network of
   their own. A local model costs nothing and is capped
   at 4096 output tokens. The embedder stays Bedrock-only.
 

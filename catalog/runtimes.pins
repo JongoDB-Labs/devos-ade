@@ -12,12 +12,20 @@ ARG LLAMACPP_BUILD=b11960
 ARG LLAMACPP_SHA256_MACOS_ARM64=58e5a5e1d7c2bf66cedd9c29e0323f3e570660a70a1e2156d32eed08f4cc1e3c
 ARG LLAMACPP_SHA256_MACOS_X64=d1e6c9ddcaed9a3b1bb8f3d946bdb3481c7b919357a4029dcb747762397f1da5
 
-# LM Studio's daemon (llmster) for Apple-silicon Macs, from llmster.lmstudio.ai (https://lmstudio.ai/install.sh names the
+# LM Studio's daemon (llmster) for Apple-silicon Macs (below: Linux), from llmster.lmstudio.ai (https://lmstudio.ai/install.sh names the
 # version): its SHA-512 is the .sha512 file published beside it, checked against the archive itself, and its size (the
 # server does not say it). LM Studio is not open source (lmstudio.ai/app-terms); it has no Intel Mac build. Bumped by hand.
 ARG LMSTUDIO_VERSION=0.0.25-1
 ARG LMSTUDIO_SHA512_MACOS_ARM64=edf1fb01f49b6ea101b3bd7027b4516eb73261d7b0df871c4286fac7011eb4f12633f7f03c9c6a66322659231c248989b7d235528b41bd2f30d87ce085c13b32
 ARG LMSTUDIO_BYTES_MACOS_ARM64=615370329
+# … and for Linux (x86-64 with AVX2, and arm64), the same version from the same server: the archive lmstudio/'s image runs
+# (checked against the .sha512 published beside each, probed on a Debian x86-64 host). LM Studio's own installer
+# (`llmster bootstrap`) runs in that image with no network. Its CPU backend is the one wired (the CUDA and Vulkan ones
+# the x86-64 archive also holds are not).
+ARG LMSTUDIO_SHA512_LINUX_X64=4d119af740379fc7509894d761a85183420a6dd3cb994596a1b6e4b37208a5d3e8cb94ffe583115b1473a6722bab5fffc09b90eb22c755f5dde1458774ab4951
+ARG LMSTUDIO_BYTES_LINUX_X64=1005168404
+ARG LMSTUDIO_SHA512_LINUX_ARM64=9743cfce0fd1e2b76f4fcbef6fbe4ed68f4e953781c0eba5c5db33308209f007939f3f946995618f22f8c4bb977919408c23a5cbbb369f530e2c92738f6891bc
+ARG LMSTUDIO_BYTES_LINUX_ARM64=1257501655
 
 # vLLM (github.com/vllm-project/vllm) on Linux only: compose.yaml's vllm image (the CPU build, vllm-openai-cpu, for x86-64
 # with AVX2 or AVX-512) and compose.vllm-gpu.yaml's (vllm-openai, with NVIDIA's libraries), both pinned by digest. This

@@ -259,6 +259,7 @@ _prep_services() {
   printf '%s\n' portal shared-mcp open-webui
   [ ! -f "$STACK_DIR/litellm-image/Dockerfile" ] || echo litellm   # (a release that builds LiteLLM's image; an older one pulls it)
   [ -z "$(stt_services)" ] || echo stt   # Bedrock speech-to-text on (lib/stt.sh: STT_PROVIDER=bedrock), as setup decides
+  ! { [ "$(rt_os)" = linux ] && rt_installed lmstudio; } || echo lmstudio   # (LM Studio's image, built here: lmstudio/Dockerfile)
   if terminal_on && [ -z "$(terminal_why_out)" ]; then
     echo terminal
     e="$(terminal_egress_build_service)"; [ -z "$e" ] || echo "$e"

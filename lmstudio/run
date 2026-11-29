@@ -1,0 +1,46 @@
+#!/bin/bash
+# DevOS ADE's LM Studio container (lmstudio/Dockerfile; lib/runtimes.sh runs it). HOME is /lmstudio/home, the stack's
+# .state/runtimes/lmstudio/home: LM Studio's own installer put llmster there (it records absolute paths, so it ran in
+# this image, with HOME at this same path).
+#   run serve       llmster, its server on 127.0.0.1 and in front of it the gate on 0.0.0.0:8080, answering to the name
+#                   lmstudio (the model gateway's) and 127.0.0.1 (its health check); lib/lmstudio-agent.sh does it all, as on a Mac
+#   run bootstrap   LM Studio's installer, from /lmstudio/pkg (the vendor's archive, unpacked, read-only), with no network
+#   run lms ARGS    lms, for this llmster alone (Settings' model links: lms import, unload, ls)
+#   run get PATH    GET 127.0.0.1:8080PATH through the gate with its key (the health check, and what ./stack asks)
+# (the LMSTUDIO_* names below are for tests/test_lmstudio.sh, which runs this with stand-ins; the image sets none)
+set -u
+export HOME="${LMSTUDIO_HOME:-/lmstudio/home}"
+h="$HOME/.lmstudio"
+agent="${LMSTUDIO_AGENT:-/opt/lmstudio/lmstudio-agent.sh}"; runfile="${LMSTUDIO_RUNFILE:-/tmp/llmster.run}"
+keyfile="${LMSTUDIO_KEY:-/etc/lmstudio/api-key}"; pkg="${LMSTUDIO_PKG:-/lmstudio/pkg}"
+case "${1:-serve}" in
+  serve)
+    # (llmster as its installer recorded it, in the form the agent reads: program, folder, first argument, python3)
+    python3 -I -c 'import json, os, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    p = os.path.realpath(d.get("path") or "/")
+    c = os.path.realpath(d.get("cwd") or os.path.dirname(p))
+    a = d.get("argv") if isinstance(d.get("argv"), list) else []
+    print("\t".join([p, c, "." if len(a) > 1 and a[1] == "." else "-", sys.executable]))
+except Exception:
+    pass' "$h/.internal/llmster-install-location.json" > "$runfile" 2>/dev/null
+    export LMS_DAEMON_DISABLE_UPDATES=1 LMSTUDIO_GATE_SAYS=0.0.0.0
+    exec "$agent" 8080 "$runfile" "$keyfile" --listen 0.0.0.0 --host lmstudio --host 127.0.0.1 ;;
+  bootstrap)
+    # (never with LMS_DAEMON_DISABLE_UPDATES: with it its installer installs nothing and still exits 0)
+    cd "$pkg" && LMS_BOOTSTRAP_INSTALL_SH=1 exec ./llmster bootstrap ;;
+  lms)
+    shift
+    export LMS_API_SERVER_INFO_PATH="$h/.internal/http-server.json" LMS_DAEMON_DISABLE_UPDATES=1
+    exec "$h/bin/lms" "$@" ;;
+  get)
+    exec python3 -I -c 'import sys, urllib.error, urllib.request
+k = open(sys.argv[2]).read().strip()
+r = urllib.request.Request("http://127.0.0.1:8080" + sys.argv[1], headers={"Authorization": "Bearer " + k})
+try:
+    sys.stdout.write(urllib.request.urlopen(r, timeout=5).read(4000000).decode("utf-8", "replace"))
+except urllib.error.HTTPError as e:
+    sys.exit("HTTP %d" % e.code)' "${2:?path}" "$keyfile" ;;
+  *) echo "usage: run serve | bootstrap | lms ARGS | get PATH" >&2; exit 2 ;;
+esac

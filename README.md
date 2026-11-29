@@ -2167,18 +2167,24 @@ pinned to the commit it checked and each file checked against its SHA-256, into 
 again to read it (its loaded models unload). At most 2 models stay loaded at once, each with a context of up to 32k.
 Remove deletes the model's files (the repo's whole folder once no other quantization of it is left).
 
-**LM Studio** runs on Apple-silicon Macs (it has no Intel-Mac build; on Linux llama.cpp and Ollama serve the same
-models). It is not open source: Install says so and names its terms (lmstudio.ai/app-terms: personal use, or your
-organization's internal use), which installing it accepts. DevOS ADE downloads LM Studio's daemon (`llmster`, the
-version this release pins, about 615 MB and about 2 GB unpacked) from lmstudio.ai, checks it against the SHA-512 this
-release pins, and lets LM Studio's own installer put it in the stack's folder with a home of its own, so the LM Studio
-app and your `~/.lmstudio` are left alone; its self-updates are off. It runs as a launchd agent of this stack, reached
-on 127.0.0.1:11439 through a gate of DevOS ADE's (`lib/lmstudio-gate.py`): this computer's own names only, a key of its
-own (made at install; the model gateway has it), and the OpenAI-compatible API only — not LM Studio's own API that
-downloads and loads models or reads its log. LM Studio's own server listens on another 127.0.0.1 port, chosen at each
-start, without a key (LM Studio makes one only in its app): docs/security.md says what that leaves open. A download with **Downloads go to: LM Studio** is fetched and checked as for llama.cpp,
-then given to LM Studio as a link (`lms import --symbolic-link`, never a second copy), and the model gateway asks for it
-by the name LM Studio gives it; it loads on its first request. Remove unloads it and deletes its files.
+**LM Studio** runs on Apple-silicon Macs (it has no Intel-Mac build) and on Linux, on x86-64 processors with AVX2 and on
+arm64. It is not open source: Install says so and names its terms (lmstudio.ai/app-terms: personal use, or your
+organization's internal use), which installing it accepts; DevOS ADE never ships it, your own stack downloads it. DevOS ADE
+downloads LM Studio's daemon (`llmster`, the version this release pins) from lmstudio.ai, checks it against the SHA-512
+this release pins, and lets LM Studio's own installer put it in the stack's folder with a home of its own, so the LM Studio
+app and your `~/.lmstudio` are left alone; its self-updates are off. **On a Mac** (about 615 MB, 2 GB unpacked) it runs as a
+launchd agent of this stack, reached on 127.0.0.1:11439. **On Linux** (about 1.0 GB to download on x86-64, 1.3 GB on arm64,
+about 3 GB installed) it runs as a container of the stack, built here from `lmstudio/` (a Python image with two libraries:
+LM Studio itself is not in it), whose installer runs once with no network; the container is on an internal network with
+the model gateway alone, which reaches it as `lmstudio:8080`: it publishes no port and reaches nothing. On Linux it runs on
+the CPU only: the NVIDIA and Vulkan backends in LM Studio's archive are not wired. Either way it sits behind a gate of
+DevOS ADE's (`lib/lmstudio-gate.py`): this computer's own names only (on Linux, the container's), a key of its own (made at
+install; the model gateway has it), and the OpenAI-compatible API only — not LM Studio's own API that downloads and loads
+models or reads its log. LM Studio's own server listens on another loopback port, chosen at each start, without a key (LM
+Studio makes one only in its app): docs/security.md says what that leaves open. A download with **Downloads go to: LM
+Studio** is fetched and checked as for llama.cpp, then given to LM Studio as a link (`lms import --symbolic-link`, never a
+second copy), and the model gateway asks for it by the name LM Studio gives it; it loads on its first request. Remove unloads
+it and deletes its files.
 
 **vLLM** runs on Linux: on the NVIDIA GPUs when Docker has them (its CUDA image, about 9.2 GB to download), else on an
 x86-64 processor with AVX2 (its CPU image, about 1.7 GB to download and 7.4 GB on disk). On a Mac the row says why not: MLX, llama.cpp and Ollama serve models

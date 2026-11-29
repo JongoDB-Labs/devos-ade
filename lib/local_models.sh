@@ -108,8 +108,11 @@ local_vllm_state() {
 }
 # local_vllm_base -> where the model gateway reaches it: its container by name, on their network
 local_vllm_base() { echo http://vllm:8000/v1; }
-# local_lmstudio_base -> where the model gateway reaches it: this Mac's agent, as host.docker.internal
-local_lmstudio_base() { printf 'http://host.docker.internal:%s/v1\n' "$(rt_port lmstudio)"; }
+# local_lmstudio_base -> where the model gateway reaches it: its container by name (Linux), this Mac's agent as
+# host.docker.internal
+local_lmstudio_base() {
+  if [ "$(rt_os)" = linux ]; then echo http://lmstudio:8080/v1; else printf 'http://host.docker.internal:%s/v1\n' "$(rt_port lmstudio)"; fi
+}
 # local_llamacpp_base -> where the model gateway reaches it: its container by name (Linux), this Mac's agent as
 # host.docker.internal
 local_llamacpp_base() {

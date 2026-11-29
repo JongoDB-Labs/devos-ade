@@ -13,6 +13,10 @@
    "external": false,
    "name": "bn-two_llamacpp"
   },
+  "lmstudio": {
+   "external": false,
+   "name": "bn-two_lmstudio"
+  },
   "localgit": {
    "external": false,
    "name": "bn-two_localgit"
@@ -155,6 +159,7 @@
    "networks": [
     "default",
     "llamacpp",
+    "lmstudio",
     "ollama",
     "stt",
     "terminal-link",

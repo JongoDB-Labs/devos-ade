@@ -10,6 +10,12 @@ request bodies; an Expect: 100-continue is answered here), and the answer stream
 start (BACKEND), on 127.0.0.1 too; the gate never logs a request.
 
     python3 -I lmstudio-gate.py PORT BACKEND KEYFILE
+
+On Linux LM Studio runs in a container of its own on an internal network (lmstudio/run), and the model gateway reaches
+the gate by that container's name. There the gate is told where to listen (--listen ADDRESS) and which names it answers
+to (--host NAME, once for each: the name and PORT make the Host it accepts), so it listens on 0.0.0.0:8080 and answers
+to lmstudio and 127.0.0.1 (its own health check) and nothing else. With neither, it is the one a Mac runs: 127.0.0.1,
+and 127.0.0.1, localhost and host.docker.internal.
 """
 import asyncio
 import hmac
@@ -37,7 +43,10 @@ def allowed(method, target):
     return path.startswith("/v1/") or (method == "GET" and path == "/api/v0/models")
 
 
-async def gate(reader, writer, port, backend, key):
+HOSTS = ("127.0.0.1", "localhost", "host.docker.internal")
+
+
+async def gate(reader, writer, port, backend, key, hosts=HOSTS):
     bw = None
     try:
         try:
@@ -76,7 +85,7 @@ async def gate(reader, writer, port, backend, key):
             elif n not in HOP:
                 headers.append((name, value))
         # (this computer's own names only: a page's name pointed at it is not one of them)
-        if host not in ("127.0.0.1:%d" % port, "localhost:%d" % port, "host.docker.internal:%d" % port):
+        if host not in tuple("%s:%d" % (h, port) for h in hosts):
             return answer(writer, 403, "not this computer's name")
         if auth is None or not hmac.compare_digest(auth, b"Bearer " + key):
             return answer(writer, 401, "this needs DevOS ADE's key for LM Studio")
@@ -121,13 +130,29 @@ async def gate(reader, writer, port, backend, key):
                     pass
 
 
+def options(args):
+    """PORT BACKEND KEYFILE [--listen ADDRESS] [--host NAME]... -> (port, backend, keyfile, listen, hosts)"""
+    if len(args) < 3 or not args[0].isdigit() or not args[1].isdigit():
+        sys.exit("lmstudio-gate: PORT BACKEND KEYFILE [--listen ADDRESS] [--host NAME]...")
+    listen, hosts, rest = "127.0.0.1", [], args[3:]
+    while rest:
+        if len(rest) < 2 or rest[0] not in ("--listen", "--host") or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", rest[1]):
+            sys.exit("lmstudio-gate: not an option: %s" % " ".join(rest)[:80])
+        if rest[0] == "--listen":
+            listen = rest[1]
+        else:
+            hosts.append(rest[1].lower())
+        rest = rest[2:]
+    return int(args[0]), int(args[1]), args[2], listen, tuple(hosts) or HOSTS
+
+
 async def main():
-    port, backend = int(sys.argv[1]), int(sys.argv[2])
-    with open(sys.argv[3], "rb") as f:
+    port, backend, keyfile, listen, hosts = options(sys.argv[1:])
+    with open(keyfile, "rb") as f:
         key = f.read().strip()
     if not re.fullmatch(rb"[0-9a-f]{64}", key) or not (0 < port < 65536 and 0 < backend < 65536) or port == backend:
         sys.exit("lmstudio-gate: no key, or not a port")
-    server = await asyncio.start_server(lambda r, w: gate(r, w, port, backend, key), "127.0.0.1", port, limit=MAX_HEAD)
+    server = await asyncio.start_server(lambda r, w: gate(r, w, port, backend, key, hosts), listen, port, limit=MAX_HEAD)
     async with server:
         await server.serve_forever()
 
@@ -136,6 +161,7 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except OSError as e:
-        sys.exit("lmstudio-gate: cannot listen on 127.0.0.1:%s (%s)" % (sys.argv[1], e.strerror))
+        where = sys.argv[sys.argv.index("--listen") + 1] if "--listen" in sys.argv[:-1] else "127.0.0.1"
+        sys.exit("lmstudio-gate: cannot listen on %s:%s (%s)" % (where, sys.argv[1], e.strerror))
     except KeyboardInterrupt:
         pass

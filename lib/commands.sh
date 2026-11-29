@@ -1582,6 +1582,7 @@ cmd_up() {
   ensure_images "./stack up"
   litellm_build || die "could not build LiteLLM's image — run ./stack up again and read its output"
   owui_build || die "could not build Open WebUI's image — run ./stack up again and read its output"
+  runtimes_build_hook   # lib/runtimes.sh: LM Studio's image (Linux, once installed); never fatal
   # Prices (lib/prices.sh): refresh if the last check is older than 12 h (fast: LiteLLM's list only, at most
   # 20 s; the portal's daily run does the AWS cross-check). OpenRouter's hook comes next: when its models
   # changed it re-renders (with these prices) and recreates LiteLLM itself, so reprice_litellm_config then finds
@@ -1682,7 +1683,7 @@ status_url() { # status_url SERVICE -> where to open it (browser UIs: through th
     forgejo) echo "$(portal_url git)   (the built-in git server)" ;;
     ollama) echo "- (local models: LiteLLM's alone; ./stack runtimes status)" ;;
     ollama-gate) echo "http://127.0.0.1:11434   (Ollama's API, for this computer's loopback names only)" ;;
-    llamacpp | vllm) echo "- (local models: LiteLLM's alone; ./stack runtimes status)" ;;
+    llamacpp | lmstudio | vllm) echo "- (local models: LiteLLM's alone; ./stack runtimes status)" ;;
     *) echo "- (internal only)" ;;
   esac
 }

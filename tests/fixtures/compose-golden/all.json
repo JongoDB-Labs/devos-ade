@@ -13,6 +13,10 @@
    "external": false,
    "name": "devos-ade_llamacpp"
   },
+  "lmstudio": {
+   "external": false,
+   "name": "devos-ade_lmstudio"
+  },
   "localgit": {
    "external": false,
    "name": "devos-ade_localgit"
@@ -155,6 +159,7 @@
    "networks": [
     "default",
     "llamacpp",
+    "lmstudio",
     "ollama",
     "stt",
     "terminal-link",

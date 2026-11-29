@@ -98,6 +98,25 @@ def _bodies(rq):
     return [json.loads(f.read_text()) for f in sorted(rq.glob("act-*.json"))]
 
 
+def test_lmstudio_on_linux_is_a_container_read_with_its_own_address_and_no_other(tmp_path):
+    ls = {"id": "lmstudio", "name": "LM Studio", "state": "running", "managed": True, "kind": "container", "version": "0.0.25-1", "pinned": "0.0.25-1",
+          "address": "lmstudio:8080 (the model gateway's network only)", "loaded": [{"name": "m-q4_k_m", "bytes": 0, "gpu_bytes": 0}],
+          "memory_bytes": 0, "gpu_bytes": 0, "restarts": None, "last_exit": None, "size": "about 1.0 GB to download (about 3 GB once installed)", "why_not": ""}
+    _rt(tmp_path)
+    d = json.loads((tmp_path / "runtimes.json").read_text())
+    d["runtimes"].append(ls)
+    (tmp_path / "runtimes.json").write_text(json.dumps(d))
+    x = lm.read_runtimes(tmp_path)["runtimes"][1]
+    assert (x["id"], x["kind"], x["address"], x["state"]) == ("lmstudio", "container", "lmstudio:8080 (the model gateway's network only)", "running")
+    # the names of the other runtimes' containers are not its address, and a bare name is not one
+    for bad in ("lmstudio:8080", "llamacpp:8080 (the model gateway's network only) ", "lmstudio:8081 (the model gateway's network only)"):
+        d["runtimes"][1]["address"] = bad
+        (tmp_path / "runtimes.json").write_text(json.dumps(d))
+        assert lm.read_runtimes(tmp_path)["runtimes"][1]["address"] == "", bad
+    # a health record may name its container
+    assert "lmstudio" in activity.SERVICES
+
+
 def test_llamacpp_is_read_beside_ollama_with_its_linux_address_and_named_everywhere(tmp_path):
     lc = {"id": "llamacpp", "name": "llama.cpp", "state": "running", "managed": True, "kind": "container", "version": "0.8.0", "pinned": "0.8.0",
           "address": "llamacpp:8080 (the model gateway's network only)", "loaded": [{"name": "org/M-GGUF:Q4_K_M", "bytes": 0, "gpu_bytes": 0}],

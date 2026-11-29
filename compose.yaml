@@ -123,9 +123,9 @@ services:
     ports:
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
     # stt: the speech-to-text container's only network (no internet access); websearch: the built-in SearXNG's (LiteLLM
-    # alone reaches it); ollama, llamacpp, vllm: DevOS ADE's own Ollama's, llama.cpp's and vLLM's, on Linux (LiteLLM alone
-    # reaches them)
-    networks: [default, stt, websearch, ollama, llamacpp, vllm]
+    # alone reaches it); ollama, llamacpp, lmstudio, vllm: DevOS ADE's own Ollama's, llama.cpp's, LM Studio's and vLLM's, on
+    # Linux (LiteLLM alone reaches them)
+    networks: [default, stt, websearch, ollama, llamacpp, lmstudio, vllm]
     # Local models (lib/local_models.sh): a model runner on this computer — Docker Model Runner's TCP port or a host
     # Ollama — is host.docker.internal. Docker Desktop names it already (this maps it to the same host); Docker Engine
     # on Linux needs the line.
@@ -691,6 +691,47 @@ services:
       start_interval: 2s
     logging: *logging
 
+  # DevOS ADE's own LM Studio, on Linux (lib/runtimes.sh; in the "lmstudio" profile while it is installed): llmster, LM
+  # Studio's daemon, and its server on the container's own loopback, with the gate (lib/lmstudio-gate.py) in front on
+  # 0.0.0.0:8080: the key made at install (etc/api-key), the names lmstudio and 127.0.0.1 only, the OpenAI-compatible API
+  # only. LM Studio is not open source and is not in the image (lmstudio/Dockerfile holds only what runs it, built here:
+  # no registry has it): the vendor's archive was downloaded at install, checked against the SHA-512 pinned in
+  # catalog/runtimes.pins, and installed by its own installer into home/ (its HOME, /lmstudio/home) in this image with no network. On an
+  # internal network with the model gateway alone: it publishes nothing and reaches nothing. It runs as you
+  # (BN_LMSTUDIO_USER: rootless Docker's root is you), read-only but for home/ and /tmp, with no capabilities, its models
+  # (hub/, linked into home/ by `lms import`) and etc/ read-only. Its CPU backend only: the CUDA and Vulkan ones are not wired.
+  # lib/'s agent and gate come into the image as the build context "lib" (compose.lmstudio.yaml, which ./stack adds while
+  # it is installed, as the portal's docs context is: this file never names a second build context, which a Compose that
+  # does not read it would refuse the whole file for), so the container runs the
+  # code a Mac's agent runs; mounting them instead would leave a changed gate in an unchanged container.
+  lmstudio:
+    build: { context: ./lmstudio }
+    image: ${COMPOSE_PROJECT_NAME:-devos-ade}/lmstudio:local   # per project: a second copy never clobbers it
+    profiles: ["lmstudio"]
+    restart: unless-stopped
+    init: true
+    user: "${BN_LMSTUDIO_USER:-65534:65534}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 2048
+    tmpfs: [/tmp]
+    environment:
+      HOME: /lmstudio/home
+    volumes:
+      - ${BN_LMSTUDIO_DIR:-./.state/runtimes/lmstudio}/home:/lmstudio/home:z
+      - ${BN_LMSTUDIO_DIR:-./.state/runtimes/lmstudio}/hub:/lmstudio/hub:ro,z
+      - ${BN_LMSTUDIO_DIR:-./.state/runtimes/lmstudio}/etc:/etc/lmstudio:ro,z
+    networks: [lmstudio]
+    healthcheck:
+      test: ["CMD", "/opt/lmstudio/run", "get", "/v1/models"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+    logging: *logging
+
   # DevOS ADE's own vLLM, on Linux only (lib/runtimes.sh; in the "vllm" profile while it is installed and has a model to
   # serve): one model at a time, the one Settings › Local models last sent to it — /models/current, a link to its
   # snapshot (safetensors weights, read-only, checked against the Hub's hashes when they arrived) — with etc/serve.yaml
@@ -761,6 +802,9 @@ networks:
   ollama-out:
   # DevOS ADE's own llama.cpp, on Linux (lib/runtimes.sh): internal; its members are LiteLLM and llama.cpp only.
   llamacpp:
+    internal: true
+  # DevOS ADE's own LM Studio, on Linux (lib/runtimes.sh): internal; its members are LiteLLM and LM Studio only.
+  lmstudio:
     internal: true
   # DevOS ADE's own vLLM, on Linux (lib/runtimes.sh): internal; its members are LiteLLM and vLLM only.
   vllm:

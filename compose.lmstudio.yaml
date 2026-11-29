@@ -1,0 +1,10 @@
+# LM Studio's image on Linux (compose.yaml "lmstudio"; lmstudio/Dockerfile): lib/'s agent and gate as the named build
+# context "lib", so a Mac's agent and this container run the same files. ./stack adds this file to every docker compose
+# call (lib/runtimes.sh runtime_overlays) while LM Studio is installed here, or being installed. build.additional_contexts
+# needs Compose 2.17 or newer; every Compose this version runs with is 2.24.4 or newer (./stack setup and update stop on an
+# older one). compose.yaml itself never names it: a Compose that does not read it refuses the whole file.
+services:
+  lmstudio:
+    build:
+      additional_contexts:
+        lib: ./lib

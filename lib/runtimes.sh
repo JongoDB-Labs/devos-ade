@@ -30,14 +30,21 @@
 #           internal network with the model gateway alone, which reaches it as llamacpp:8080: it publishes nothing and
 #           reaches nothing. It runs as you (rootless Docker: its root), read-only, the models and etc/ mounted read-only.
 #
-# LM Studio (lmstudio.ai; not open source: installing it accepts its terms): its daemon, llmster, on Apple-silicon Macs
-# only. The archive (pinned with its SHA-512 and size in catalog/runtimes.pins: lmstudio.ai's server says no size and
-# cannot continue a download) is unpacked into pkg/ and LM Studio's own installer (`llmster bootstrap`) puts it in
-# home/.lmstudio, with home/ as its HOME (never yours); llmster.run records where it went. Its agent runs
-# lib/lmstudio-agent.sh: llmster, its server on 127.0.0.1 at a port chosen at each start (no CORS; LM Studio makes keys
-# only in its app), and in front of it the gate, lib/lmstudio-gate.py, on 127.0.0.1:11439: this computer's names only,
-# the key made at install (etc/api-key, as llama.cpp's), the OpenAI-compatible API only. Models downloaded to it (as for llama.cpp, into hub/) are given to it as links (`lms import --symbolic-link`),
-# and models.tsv keeps the key LM Studio serves each one by. Linux: not here (llama.cpp and Ollama serve the same models).
+# LM Studio (lmstudio.ai; not open source: installing it accepts its terms): its daemon, llmster, on Apple-silicon Macs and
+# on Linux (x86-64 with AVX2, and arm64). The archive (pinned with its SHA-512 and size in catalog/runtimes.pins:
+# lmstudio.ai's server says no size and cannot continue a download) is unpacked into pkg/ and LM Studio's own installer
+# (`llmster bootstrap`) puts it in home/.lmstudio, with home/ as its HOME (never yours). Models downloaded to it (as for
+# llama.cpp, into hub/) are given to it as links (`lms import --symbolic-link`), and models.tsv keeps the key LM Studio
+# serves each one by. Both run lib/lmstudio-agent.sh: llmster, its server on 127.0.0.1 at a port chosen at each start (no
+# CORS; LM Studio makes keys only in its app), and in front of it the gate, lib/lmstudio-gate.py: the names of this
+# computer (or of its container) only, the key made at install (etc/api-key, as llama.cpp's), the OpenAI-compatible API only.
+#   macOS   a launchd user agent on 127.0.0.1:11439; llmster.run records where the installer put llmster.
+#   Linux   its image (lmstudio/Dockerfile, built here: it holds only Python and two libraries, never LM Studio) as the
+#           "lmstudio" service (compose.yaml), on an internal network with the model gateway alone, which reaches it as
+#           lmstudio:8080: it publishes nothing and reaches nothing. The installer ran in that image with no network, with
+#           home/ at the path the service uses (it records absolute paths); the archive and pkg/ are deleted after it. It
+#           runs as you (rootless Docker: its root), read-only but for home/, hub/ and etc/ mounted from here. On the CPU
+#           only: the CUDA and Vulkan backends the x86-64 archive holds are not wired.
 #
 # vLLM (github.com/vllm-project/vllm), on Linux only: its image (compose.yaml "vllm", pinned by digest: the CPU build for
 # x86-64 with AVX2 or AVX-512; compose.vllm-gpu.yaml's with NVIDIA's libraries when Docker has the NVIDIA runtime) on an
@@ -96,6 +103,7 @@ rt_pinned_version() {
 # rt_address ID -> where it answers (llama.cpp on Linux, vLLM: the model gateway's network only)
 rt_address() {
   if [ "$1" = llamacpp ] && [ "$(rt_os)" = linux ]; then echo "llamacpp:8080 (the model gateway's network only)"
+  elif [ "$1" = lmstudio ] && [ "$(rt_os)" = linux ]; then echo "lmstudio:8080 (the model gateway's network only)"
   elif [ "$1" = vllm ]; then echo "vllm:8000 (the model gateway's network only)"
   else printf '127.0.0.1:%s\n' "$(rt_port "$1")"; fi
 }
@@ -104,9 +112,10 @@ rt_installed() { [ -s "$STATE_DIR/runtimes/$1/installed" ]; }   # (rt_dir's path
 rt_installed_version() { [ -s "$(rt_dir "$1")/installed" ] || return 0; head -n 1 "$(rt_dir "$1")/installed" | LC_ALL=C tr -cd '0-9A-Za-z.+-' | cut -c1-40; }
 # _rt_bytes FILE -> its size (0: there is none)
 _rt_bytes() { if [ -f "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
-# rt_kind ID -> how it runs here: agent (a launchd user agent: macOS), container (compose: Linux), none (LM Studio on
-# Linux, vLLM on a Mac)
-rt_kind() { case "$(rt_os):${1:-}" in mac:vllm) echo none ;; mac:*) echo agent ;; linux:lmstudio) echo none ;; linux:*) echo container ;; *) echo none ;; esac; }
+# rt_kind ID -> how it runs here: agent (a launchd user agent: macOS), container (compose: Linux), none (vLLM on a Mac)
+rt_kind() { case "$(rt_os):${1:-}" in mac:vllm) echo none ;; mac:*) echo agent ;; linux:*) echo container ;; *) echo none ;; esac; }
+# _rt_lmstudio_arch -> x64 or arm64, the archive for this computer (Linux); nothing: LM Studio has none
+_rt_lmstudio_arch() { case "$(uname -m)" in x86_64 | amd64) echo x64 ;; aarch64 | arm64) echo arm64 ;; esac; }
 # _rt_vllm_gpu -> 0 when vLLM runs (or would run) on NVIDIA GPUs: what its install found, else this computer's NVIDIA
 # driver (the install asks Docker itself)
 _rt_vllm_gpu() { if rt_installed vllm; then [ "$(cat "$(rt_dir vllm)/gpu" 2>/dev/null)" = nvidia ]; else [ -e "${RT_NVIDIA_DEV:-/dev/nvidiactl}" ]; fi; }
@@ -118,6 +127,7 @@ rt_size() {
     ollama:mac) echo "about 180 MB" ;;
     llamacpp:mac) [ "$(uname -m)" = arm64 ] && echo "about 16 MB" || echo "about 12 MB" ;;
     llamacpp:*) echo "about 290 MB (its image; about 2.4 GB with NVIDIA's libraries)" ;;
+    lmstudio:linux) [ "$(_rt_lmstudio_arch)" = arm64 ] && echo "about 1.3 GB to download (about 3 GB once installed)" || echo "about 1.0 GB to download (about 3 GB once installed)" ;;
     lmstudio:*) echo "about 615 MB (about 2 GB once unpacked)" ;;
     vllm:*) if _rt_vllm_gpu; then echo "about 9.2 GB to download (its image, with NVIDIA's libraries)"; else echo "about 1.7 GB to download, 7.4 GB once unpacked (its image)"; fi ;;
     *) case "$(uname -m)" in aarch64 | arm64) echo "about 2.8 GB (its image)" ;; *) echo "about 3.4 GB (its image, with NVIDIA's libraries)" ;; esac ;;
@@ -125,11 +135,17 @@ rt_size() {
 }
 # rt_why_not ID -> why it cannot run on this computer (nothing: it can)
 rt_why_not() {
-  if [ "$1" = lmstudio ]; then   # (LM Studio's daemon, llmster: Apple silicon only on a Mac; Linux: not yet here)
+  if [ "$1" = lmstudio ]; then   # (LM Studio's daemon, llmster: Apple silicon on a Mac; Linux: x86-64 with AVX2, or arm64)
     case "$(rt_os):$(uname -m)" in
       mac:arm64) return 0 ;;
       mac:*) echo "LM Studio has no build for Intel Macs"; return 0 ;;
-      linux:*) echo "DevOS ADE runs LM Studio on Apple-silicon Macs (here, llama.cpp and Ollama serve the same models)"; return 0 ;;
+      linux:*)
+        case "$(_rt_lmstudio_arch)" in
+          '') echo "LM Studio has builds for x86-64 and arm64 processors only (here, llama.cpp and Ollama serve models on this one)"; return 0 ;;
+          x64) case " $(_rt_cpu_flags) " in *" avx2 "*) ;; *) echo "LM Studio's CPU backend needs a processor with AVX2 (here, llama.cpp and Ollama serve models on this one)"; return 0 ;; esac ;;
+        esac
+        command -v docker >/dev/null 2>&1 || echo "it runs as a container here, and Docker is not installed"
+        return 0 ;;
     esac
   fi
   if [ "$1" = vllm ]; then   # (Linux: NVIDIA GPUs, or the CPU build on x86-64 with AVX2 or AVX-512)
@@ -193,6 +209,10 @@ _local_lmstudio_url() { printf '%s\n' "${LOCAL_LMSTUDIO_URL:-http://127.0.0.1:$(
 # server that is not this stack's; nothing while none answers
 _rt_lmstudio_version() {
   local code
+  if [ "$(rt_os)" = linux ]; then   # (its container's health check: it asks through the gate, with the key)
+    rt_installed lmstudio && [ "$(dc ps --format '{{.Health}}' lmstudio 2>/dev/null | head -n 1)" = healthy ] || return 0
+    rt_installed_version lmstudio; return 0
+  fi
   code="$(curl -s -m 3 -o /dev/null -w '%{http_code}' -H @"$(rt_dir lmstudio)/etc/auth.hdr" "$(_local_lmstudio_url)/v1/models" 2>/dev/null || true)"
   case "$code" in '' | 000) return 0 ;; esac
   rt_installed lmstudio && _rt_agent_loaded lmstudio && [ "$code" = 200 ] || { echo unknown; return 0; }
@@ -202,7 +222,8 @@ _rt_lmstudio_version() {
 # said there (0)
 _rt_lmstudio_ps() {
   [ -s "$(rt_dir lmstudio)/etc/auth.hdr" ] || return 0
-  curl -s -m 3 -H @"$(rt_dir lmstudio)/etc/auth.hdr" "$(_local_lmstudio_url)/api/v0/models" 2>/dev/null | python3 -I -c '
+  if [ "$(rt_os)" = linux ]; then dc exec -T lmstudio /opt/lmstudio/run get /api/v0/models </dev/null 2>/dev/null
+  else curl -s -m 3 -H @"$(rt_dir lmstudio)/etc/auth.hdr" "$(_local_lmstudio_url)/api/v0/models" 2>/dev/null; fi | python3 -I -c '
 import json, re, sys
 try:
     ms = json.load(sys.stdin).get("data") or []
@@ -355,8 +376,8 @@ _rt_agent_down() {
 # rt_compose_on ID [OS] -> 0 while its container is part of the stack (installed here, on Linux): dc() adds its profile
 # (vLLM: also a model to serve — with none it is "waiting", and no container). OS: rt_os's answer, when the caller has it
 rt_compose_on() { [ "${2:-$(rt_os)}" = linux ] && rt_installed "$1" && { [ "$1" != vllm ] || rt_vllm_serving >/dev/null; }; }
-# rt_services ID -> its compose services (Linux): Ollama and its gate; llama.cpp; vLLM
-rt_services() { case "$1" in ollama) echo "ollama ollama-gate" ;; llamacpp) echo llamacpp ;; vllm) echo vllm ;; esac; }   # (LM Studio: none)
+# rt_services ID -> its compose services (Linux): Ollama and its gate; llama.cpp; LM Studio; vLLM
+rt_services() { case "$1" in ollama) echo "ollama ollama-gate" ;; llamacpp) echo llamacpp ;; lmstudio) echo lmstudio ;; vllm) echo vllm ;; esac; }
 # runtime_services -> the runtime containers ./stack up starts (lib/commands.sh optional_services)
 # (the system's name asked once for the list, not once a runtime: JON-972)
 runtime_services() { local id out='' os; os="$(rt_os)"; for id in $RUNTIME_IDS; do ! rt_compose_on "$id" "$os" || out="$out${out:+ }$(rt_services "$id")"; done; printf '%s\n' "$out"; }
@@ -370,6 +391,7 @@ runtime_overlays() {
     # (also while it is being installed: its pull is of the GPU's image)
     { rt_compose_on "$id" "$os" || [ "${_RT_PROFILE:-}" = "$id" ]; } || continue
     [ "$(cat "$(rt_dir "$id")/gpu" 2>/dev/null)" != nvidia ] || echo "compose.$id-gpu.yaml"
+    [ "$id" != lmstudio ] || echo compose.lmstudio.yaml   # (its image is built from lib/'s files too)
   done
 }
 # _rt_volumes ID -> its compose volumes (Linux: deleted with it)
@@ -627,7 +649,86 @@ _rt_lmstudio_show() {
   local r; r="$(cd "$(rt_dir lmstudio)" 2>/dev/null && pwd -P)"
   case "$1" in "$r"/*) printf '.state/runtimes/lmstudio/%s' "${1#"$r"/}" ;; *) printf '%s' "$1" ;; esac | LC_ALL=C tr -c ' -~' '?' | cut -c1-200
 }
-_rt_install_lmstudio_linux() { _rt_fail lmstudio install "$(rt_why_not lmstudio)"; }
+# _rt_lmstudio_image -> the image compose.yaml's lmstudio service is built as (lmstudio/Dockerfile: nothing of LM Studio's)
+_rt_lmstudio_image() { printf '%s/lmstudio:local\n' "$(project_name)"; }
+# _rt_install_lmstudio_linux — as the Mac's: the archive for this processor from lmstudio.ai, checked against the pinned
+# SHA-512, unpacked into pkg/; then the image that runs it is built (lmstudio/Dockerfile) and LM Studio's own installer runs
+# once in that image with NO network, as the user the service runs as, with pkg/ read-only and home/ at the path the
+# service later has it (the installer records absolute paths). pkg/ and the archive go; the key is made; the place the
+# installer recorded must be llmster/<the version pinned>. A step that fails leaves nothing installed (and, on a first
+# install, no home/ either). The service starts in rt_install.
+_rt_install_lmstudio_linux() {
+  local id=lmstudio d ver arch sha bytes url part x img first=0
+  d="$(rt_dir "$id")"; ver="$(rt_pin LMSTUDIO_VERSION)"; arch="$(_rt_lmstudio_arch)"
+  rt_installed "$id" || first=1
+  case "$arch" in
+    x64) sha="$(rt_pin LMSTUDIO_SHA512_LINUX_X64)"; bytes="$(rt_pin LMSTUDIO_BYTES_LINUX_X64)" ;;
+    arm64) sha="$(rt_pin LMSTUDIO_SHA512_LINUX_ARM64)"; bytes="$(rt_pin LMSTUDIO_BYTES_LINUX_ARM64)" ;;
+    *) _rt_fail "$id" install "$(rt_why_not "$id")" ;;
+  esac
+  [[ $ver =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?$ ]] && [[ $sha =~ ^[0-9a-f]{128}$ ]] && [[ $bytes =~ ^[0-9]{1,12}$ ]] || _rt_fail "$id" install "catalog/runtimes.pins has no pin for LM Studio"
+  img="$(_rt_lmstudio_image)"
+  url="$(_rt_lmstudio_downloads)/$ver-linux-$arch.full.tar.gz"
+  part="$d/llmster-$ver-linux-$arch.tar.gz.part"
+  find "$d" -maxdepth 1 -name 'llmster-*.tar.gz.part' ! -name "${part##*/}" -exec rm -f {} + 2>/dev/null || true
+  _rt_download "$id" "LM Studio $ver" "$url" "$sha" "$part" lmstudio.ai "$bytes" || return 0
+  _rt_job running "$id" install "$_RT_TOTAL" "$_RT_TOTAL" "Unpacking it (about 2 GB)"
+  _rt_unpack_bundle "$part" "$d/pkg" || { rm -rf "$d/pkg"; _rt_fail "$id" install "The archive holds something other than LM Studio's files (a path out of its folder): nothing was installed."; }
+  [ -f "$d/pkg/llmster" ] && [ ! -L "$d/pkg/llmster" ] && [ -x "$d/pkg/llmster" ] || { rm -rf "$d/pkg"; _rt_fail "$id" install "The archive has no llmster program: nothing was installed."; }
+  { _rt_llamacpp_user > "$d/user" && mkdir -p "$d/home" "$d/hub" && chmod 700 "$d/home" "$d/hub"; } \
+    || { rm -rf "$d/pkg"; _rt_fail "$id" install "Could not write LM Studio's settings (.state/runtimes/$id): nothing was installed."; }
+  _rt_job running "$id" install "$_RT_TOTAL" "$_RT_TOTAL" "Building the image that runs it (Python and two libraries; no LM Studio code is in it)"
+  _RT_PROFILE="$id" dc build -q "$id" </dev/null > "$d/install.log" 2>&1 \
+    || { rm -rf "$d/pkg"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Docker could not build LM Studio's image: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-200)"; }
+  _rt_job running "$id" install "$_RT_TOTAL" "$_RT_TOTAL" "Installing it into the stack's folder (with no network)"
+  # (never with LMS_DAEMON_DISABLE_UPDATES: with it its installer installs nothing and still exits 0; the container has no network
+  # and no capability, and the archive is the one checked above)
+  docker run --rm --network none --user "$(cat "$d/user")" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 2048 -e HOME=/lmstudio/home -v "$d/home:/lmstudio/home:z" -v "$d/pkg:/lmstudio/pkg:ro,z" "$img" bootstrap </dev/null > "$d/install.log" 2>&1 \
+    || { rm -rf "$d/pkg"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer did not finish: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-200)"; }
+  rm -rf "$d/pkg" "$part"
+  _rt_key_make "$id" || { _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Could not make LM Studio's key (.state/runtimes/$id/etc): nothing was installed."; }
+  x="$(_rt_lmstudio_record "$ver")"
+  [ "$x" = ok ] || { _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer $x. Its last words: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-160)"; }
+  rm -f "$d/install.log"
+  printf '%s\n' "$ver" > "$d/installed"
+}
+# _rt_lmstudio_undo FIRST — a first install that failed after its home/ was written leaves no home/ (about 3 GB), nor a key
+_rt_lmstudio_undo() { local d; [ "${1:-0}" = 1 ] || return 0; d="$(rt_dir lmstudio)"; rm -rf "${d:?}/home" "${d:?}/etc"; }
+# _rt_lmstudio_record VERSION -> "ok" when LM Studio's installer (Linux, in its container) left lms and a record that puts
+# llmster at llmster/VERSION of its HOME there (/lmstudio/home: the paths are the container's), with the program on this side
+# too; else why not, in words, printable only
+_rt_lmstudio_record() {
+  python3 -I -c 'import json, os, re, sys
+home, ver = sys.argv[1], sys.argv[2]
+h = os.path.join(home, ".lmstudio")
+want = "/lmstudio/home/.lmstudio/llmster/" + ver + "/llmster"
+lms = os.path.join(h, "bin", "lms")
+try:
+    r = json.load(open(os.path.join(h, ".internal", "llmster-install-location.json")))
+except Exception:
+    r = None
+p = r.get("path") if isinstance(r, dict) and isinstance(r.get("path"), str) else None
+if not (os.path.isfile(lms) and os.access(lms, os.X_OK)):
+    why = "left no lms in .state/runtimes/lmstudio/home/.lmstudio/bin"
+elif r is None:
+    why = "left no record of where llmster is"
+elif p != want:
+    why = "recorded llmster at " + str(p)[:120] + ", not at llmster/" + ver + ", the version pinned: nothing was installed"
+elif not os.path.isfile(os.path.join(h, "llmster", ver, "llmster")) or os.path.islink(os.path.join(h, "llmster", ver, "llmster")):
+    why = "recorded llmster at llmster/" + ver + ", where there is no program"
+else:
+    why = "ok"
+print(re.sub(r"[^ -~]", "?", why)[:300])' "$(rt_dir lmstudio)/home" "$1" 2>/dev/null || echo "left something DevOS ADE could not read"
+}
+# runtimes_build_hook — ./stack up builds the images of the runtimes built here (Linux: LM Studio's, from lmstudio/ and
+# lib/'s agent and gate): a build that came wholly from Docker's cache is the same image, and a container stays;
+# one whose files changed (a release) is recreated by compose. Never fatal.
+runtimes_build_hook() {
+  [ "$(rt_os)" = linux ] && rt_installed lmstudio || return 0
+  building "LM Studio's image" dc build -q lmstudio || warn "LM Studio's image did not build: ./stack runtimes logs lmstudio"
+  return 0
+}
 # LM Studio's downloads (tests point it at a stand-in on this computer)
 _rt_lmstudio_downloads() { printf '%s\n' "${RUNTIMES_LMSTUDIO_URL:-https://llmster.lmstudio.ai/download}"; }
 # _rt_python -> the python3 ./stack runs, by the path a later update of it keeps (its gate runs on it: launchd's PATH has
@@ -680,7 +781,9 @@ print(re.sub(r"[^ -~]", "?", why[:300]))' "$(rt_dir lmstudio)" "$(rt_dir lmstudi
 # _rt_lms ARGS — LM Studio's lms, for the stack's own LM Studio alone (its HOME, and the server it records: never the
 # LM Studio app's, which lms would otherwise find by its ports)
 _rt_lms() {
-  local h; h="$(rt_lmstudio_home)"
+  local h
+  if [ "$(rt_os)" = linux ]; then dc exec -T lmstudio /opt/lmstudio/run lms "$@" </dev/null; return; fi   # (in its container: lmstudio/run)
+  h="$(rt_lmstudio_home)"
   HOME="$(rt_dir lmstudio)/home" LMS_API_SERVER_INFO_PATH="$h/.internal/http-server.json" LMS_DAEMON_DISABLE_UPDATES=1 "$h/bin/lms" "$@" </dev/null
 }
 _rt_install_ollama_linux() {
@@ -834,6 +937,8 @@ rt_lmstudio_model_add() {
   [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,125}$ ]] && [[ /$rel/ != */../* ]] && [[ $files =~ ^[A-Za-z0-9._/+,-]+$ ]] && [ "${#files}" -le 4000 ] \
     && [[ $rel =~ ^(models--[A-Za-z0-9._-]+--[A-Za-z0-9._-]+/snapshots/[0-9a-f]{40})/[A-Za-z0-9._/+-]+$ ]] || return 1
   d="$(rt_dir lmstudio)"; snap="$d/hub/${BASH_REMATCH[1]}"
+  # (Linux: lms runs in the container, where hub/ is /lmstudio/hub: the link points there)
+  [ "$(rt_os)" != linux ] || snap="/lmstudio/hub/${BASH_REMATCH[1]}"
   for x in ${files//,/ }; do [[ /$x/ != */../* ]] || return 1; done
   f="${rel##*/}"; old="$(rt_lmstudio_key "$id")"
   before="$(_rt_lmstudio_keys "$repo" "$f")"
@@ -1033,7 +1138,7 @@ rt_install() {
     installing) die "$(rt_name "$id") is being installed" ;;
   esac
   if [ -t 0 ] && [ "${DEVOS_ADE_JOB_ORIGIN:-}" != helper ] && [ "${ASSUME_YES:-0}" != 1 ]; then
-    confirm "Install $(rt_name "$id") $(rt_pinned_version "$id") ($(rt_size "$id")$([ "$(rt_os)" = mac ] && echo ", from $(_rt_source "$id"), into .state/runtimes/$id" || echo ", $(rt_name "$id")'s image")), running on $(rt_address "$id") only?" || die "nothing was installed"
+    confirm "Install $(rt_name "$id") $(rt_pinned_version "$id") ($(rt_size "$id")$([ "$(rt_os)" = mac ] && echo ", from $(_rt_source "$id"), into .state/runtimes/$id" || { [ "$id" = lmstudio ] && echo ", from $(_rt_source "$id"), into a container of its own" || echo ", $(rt_name "$id")'s image"; })), running on $(rt_address "$id") only?" || die "nothing was installed"
   fi
   _rt_begin "$id"; rm -f "$(_rt_cancel_file)"
   case "$(rt_os)" in mac) "_rt_install_${id}_mac" ;; linux) "_rt_install_${id}_linux" ;; esac
@@ -1065,7 +1170,7 @@ _rt_external_text() {
 # --- start, stop ---
 # _rt_start_now ID -> 0 once it answers (60 s at most; vLLM: once its model is loaded, RT_VLLM_WAIT at most)
 _rt_start_now() {
-  local id="$1" n=0
+  local id="$1" n=0 max
   if [ "$(rt_kind "$id")" = agent ]; then
     [ -x "$(_rt_program "$id")" ] || return 1
     [ -z "$(_rt_version "$id")" ] || _rt_agent_loaded "$id" || return 1   # (something else holds the port)
@@ -1075,7 +1180,8 @@ _rt_start_now() {
     dc up -d $(rt_services "$id") </dev/null >/dev/null 2>&1 || return 1
   fi
   [ "$id" != vllm ] || { _rt_vllm_wait _rt_vllm_starting; return $?; }
-  while [ "$n" -lt "${RT_START_WAIT:-60}" ]; do [ -z "$(_rt_version "$id")" ] || return 0; sleep 1; n=$((n + 1)); done
+  max="${RT_START_WAIT:-60}"; [ "$id" != lmstudio ] || [ "$(rt_os)" != linux ] || max="${RT_START_WAIT:-120}"   # (its first start on a slow disk)
+  while [ "$n" -lt "$max" ]; do [ -z "$(_rt_version "$id")" ] || return 0; sleep 1; n=$((n + 1)); done
   return 1
 }
 _rt_log_hint() { rt_logs_text "$1" 3 | tr '\n' ' ' | sed 's/ *$//' | cut -c1-200; }
@@ -1161,6 +1267,8 @@ rt_uninstall() {
     # another copy of the stack has it, and a copy that has none pulls it again when it next serves a model
     # shellcheck disable=SC2046
     [ "$id" != vllm ] || for v in $(_RT_PROFILE=vllm dc config --images vllm 2>/dev/null); do docker image rm "$v" >/dev/null 2>&1 || true; done
+    # LM Studio's image was built here (no registry has it): gone with it
+    [ "$id" != lmstudio ] || docker image rm "$(_rt_lmstudio_image)" >/dev/null 2>&1 || true
   fi
   rm -rf "$d"
   _rt_event "$id" removed "$(rt_name "$id") was removed with its models"
@@ -1173,7 +1281,10 @@ runtimes_uninstall_all() {
   for id in $RUNTIME_IDS; do
     rt_installed "$id" || [ -d "$(rt_dir "$id")" ] || continue
     [ "$(rt_kind "$id")" != agent ] || _rt_agent_down "$id"
-    if [ "$(rt_os)" = linux ]; then for v in $(_rt_volumes "$id"); do docker volume rm "$(project_name)_$v" >/dev/null 2>&1 || true; done; fi
+    if [ "$(rt_os)" = linux ]; then
+      for v in $(_rt_volumes "$id"); do docker volume rm "$(project_name)_$v" >/dev/null 2>&1 || true; done
+      [ "$id" != lmstudio ] || docker image rm "$(_rt_lmstudio_image)" >/dev/null 2>&1 || true
+    fi
     rm -rf "$(rt_dir "$id")"
   done
   rm -rf "$(rt_root)"

@@ -100,7 +100,7 @@
     llamacpp: { repo: "github.com/ggml-org/llama.cpp", port: "127.0.0.1:11438", reach: "reachable by the model gateway only (no port on this computer), with a key of its own",
       idle: "a model loads on its first request", keep: " At most 2 stay loaded: the one used longest ago makes room for another.", store: "Its models stay in this stack's folder",
       sha: "SHA-256", key: true, terms: "" },
-    lmstudio: { repo: "lmstudio.ai", port: "127.0.0.1:11439", reach: "on 127.0.0.1:11439 only",
+    lmstudio: { repo: "lmstudio.ai", port: "127.0.0.1:11439", reach: "reachable by the model gateway only (no port on this computer), behind a key of its own",
       idle: "a model loads on its first request", keep: "", store: "Its models stay in this stack's folder",
       sha: "SHA-512", key: true, terms: " LM Studio is not open source: installing it accepts its terms (lmstudio.ai/app-terms), for personal or your organization's internal use." },
     vllm: { repo: "github.com/vllm-project/vllm", port: "", reach: "reachable by the model gateway only (no port on this computer), with a key of its own",
@@ -108,6 +108,8 @@
       sha: "", key: true, terms: "" },
   };
   const rtInfo = (id) => RT_INFO[id] || RT_INFO.ollama;
+  // (LM Studio on Linux: its container has the CPU backend only; the NVIDIA and Vulkan ones in its archive are not wired)
+  const cpuOnly = (r) => (r.id === "lmstudio" && r.kind === "container" ? " On Linux it runs on the CPU only: LM Studio's NVIDIA and Vulkan backends are not wired here." : "");
   let rtNote = "", rtLogs = null, rtSending = null, rtOpen = false;   // rtLogs: { id, text, at, asked } while the log is shown
   let rtChoiceAt = 0;   // when "Downloads go to" changed: the runtime line is looked at again until the helper rewrote it
   const rtJobLive = () => !!(state && state.runtimes && state.runtimes.job.state === "running");
@@ -157,9 +159,10 @@
     if (r.state === "waiting") note(`Installed. ${r.name} serves one model at a time: download one to it (Downloads go to: ${r.name}, below) and it starts with it. A model's safetensors weights, whole; loading one takes minutes on a CPU.`);
     if (r.id === "vllm" && r.state === "starting") note(`Loading ${r.loaded.length ? r.loaded[0].name : "its model"}: minutes on a CPU. It answers once the model is loaded.`);
     if (r.state === "not-installed") note(r.kind === "agent" ? `DevOS ADE can install it on this Mac (${r.size}): it runs natively, with the GPU, on 127.0.0.1 only${rtInfo(r.id).key ? ", behind a key of its own" : ""}.${rtInfo(r.id).terms}`
-      : `DevOS ADE can run it as a container of the stack (${r.size}), ${r.id === "ollama" ? "reachable on 127.0.0.1 only" : rtInfo(r.id).reach}.`);
+      : `DevOS ADE can run it as a container of the stack (${r.size}), ${r.id === "ollama" ? "reachable on 127.0.0.1 only" : rtInfo(r.id).reach}.${cpuOnly(r)}${rtInfo(r.id).terms}`);
     if (r.managed) {
       note(`DevOS ADE's own: ${r.kind === "agent" ? "a background service of this Mac (launchd), with the GPU" : "a container of the stack"}, ${r.kind === "agent" ? `on 127.0.0.1 only${rtInfo(r.id).key ? ", behind a key of its own" : ""}` : r.id === "ollama" ? "on 127.0.0.1 only" : rtInfo(r.id).reach}.`
+        + cpuOnly(r)
         + (r.restarts ? ` It ended by itself and was started again ${r.restarts} time${r.restarts === 1 ? "" : "s"}${r.last_exit !== null ? ` (last exit code ${r.last_exit})` : ""}.` : "")
         + (r.kind === "agent" && r.pinned && r.version && r.pinned !== r.version ? ` This release pins ${r.pinned}.` : ""));
     }
@@ -169,7 +172,9 @@
     if (r.state === "not-installed") {
       acts.append(button("rt-install", `Install ${r.name}`, "primary", () => pw("install", `Install ${r.name} ${r.pinned}?`, r.kind === "agent"
         ? `It downloads ${r.size} from ${rtInfo(r.id).repo}, checks it against the ${rtInfo(r.id).sha} this release pins, and runs it on this Mac (${rtInfo(r.id).port} only, with the GPU${rtInfo(r.id).key ? ", behind a key of its own" : ""}). It and its models stay in this stack's folder; Uninstall removes them.${rtInfo(r.id).terms}`
-        : `Docker downloads ${r.name}'s image (${r.size}, pinned by this release), and it runs as a container of the stack, ${rtInfo(r.id).reach}. ${rtInfo(r.id).store}; Uninstall removes them.`, "Install")));
+        : r.id === "lmstudio"
+          ? `It downloads ${r.size} from ${rtInfo(r.id).repo}, checks it against the ${rtInfo(r.id).sha} this release pins, builds the small image that runs it, and installs it with no network access. It runs as a container of the stack, ${rtInfo(r.id).reach}. ${rtInfo(r.id).store}; Uninstall removes them.${cpuOnly(r)}${rtInfo(r.id).terms}`
+          : `Docker downloads ${r.name}'s image (${r.size}, pinned by this release), and it runs as a container of the stack, ${rtInfo(r.id).reach}. ${rtInfo(r.id).store}; Uninstall removes them.`, "Install")));
     }
     if (r.managed && (r.state === "running" || r.state === "starting")) acts.append(button("rt-stop", "Stop", "", () => rtFree("stop", r.id)));
     if (r.managed && r.state === "stopped") acts.append(button("rt-start", "Start", "primary", () => pw("start", `Start ${r.name}?`, `It runs on ${r.address || rtInfo(r.id).port} again, and its models are served again.`, "Start")));

@@ -453,7 +453,7 @@ dc() {
   get_env_into v WEBSEARCH_SEARXNG_BUILTIN
   if [ "${_WS_SEARXNG_PROFILE:-}" = 1 ] || ! flag_off "$v"; then f+=(--profile searxng); fi
   # The built-in git server, Forgejo (lib/localgit.sh): in the "forgejo" profile, on unless LOCALGIT=off
-  local lg_off=0 lg_mode=on sso sso_on=false scheme=http llu vlu
+  local lg_off=0 lg_mode=on sso sso_on=false scheme=http llu vlu lmu
   get_env_into v LOCALGIT; ! flag_off "$v" || { lg_off=1; lg_mode=off; }
   if [ "${_LG_PROFILE:-}" = 1 ] || [ "$lg_off" = 0 ]; then f+=(--profile forgejo); fi
   # The runtimes as containers (lib/runtimes.sh, Linux): each in its own profile while this stack installed it
@@ -465,6 +465,7 @@ dc() {
   get_env_into v PORTAL_HTTPS; ! flag_on "$v" || scheme=https
   # (the runtimes' users, as their installs wrote them: lib/runtimes.sh)
   _text_of llu "$STATE_DIR/runtimes/llamacpp/user" 65534:65534; _text_of vlu "$STATE_DIR/runtimes/vllm/user" 65534:65534
+  _text_of lmu "$STATE_DIR/runtimes/lmstudio/user" 65534:65534
   # The browser terminal too: an exported TERMINAL_WORKSPACE must never decide what the container sees.
   ( unset OPENROUTER_API_KEY OPENROUTER_MODELS OPENROUTER_MAX_MODELS EXPLABS_API_KEY EXPLABS_MODELS STT_PROVIDER STT_API_KEY STT_MODEL OWUI_STT_ENGINE \
       WEBSEARCH_TAVILY_API_KEY WEBSEARCH_BRAVE_API_KEY WEBSEARCH_PERPLEXITY_API_KEY WEBSEARCH_SEARXNG_SECRET WEBSEARCH_SEARXNG_BUILTIN \
@@ -488,6 +489,7 @@ SUMS
     BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$lg_mode" BN_LEGACY_HOSTS="$(legacy_hosts_mode)" \
     BN_LLAMACPP_DIR="$STATE_DIR/runtimes/llamacpp" BN_LLAMACPP_USER="$llu" \
     BN_VLLM_DIR="$STATE_DIR/runtimes/vllm" BN_VLLM_USER="$vlu" \
+    BN_LMSTUDIO_DIR="$STATE_DIR/runtimes/lmstudio" BN_LMSTUDIO_USER="$lmu" \
     BUILDX_NO_DEFAULT_ATTESTATIONS="${BUILDX_NO_DEFAULT_ATTESTATIONS:-1}" \
     DEVOS_ADE_ENV_DISPLAY="$(env_file_display)" COMPOSE_PROJECT_NAME="$p" docker compose -p "$p" --project-directory "$STACK_DIR" -f "$STACK_DIR/compose.yaml" ${f[@]+"${f[@]}"} \
       --env-file "$ENV_FILE" "$@" )

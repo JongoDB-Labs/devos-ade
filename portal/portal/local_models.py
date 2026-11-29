@@ -483,8 +483,8 @@ RT_JOB_OPS = ("install", "start", "stop", "uninstall")
 RT_JOB_STATES = ("idle", "running", "done", "failed", "cancelled")
 RT_EVENTS = ("installed", "removed", "started", "stopped", "restart", "down", "up", "failed")
 RT_MAX_AGE_S = 180                   # older: the helper is not writing it (it does every minute)
-# (127.0.0.1:<port>, or llama.cpp's and vLLM's containers on Linux: no port here, the gateway's network only)
-_ADDRESS = re.compile(r"127\.0\.0\.1:[0-9]{1,5}|(?:llamacpp:8080|vllm:8000) \(the model gateway's network only\)")
+# (127.0.0.1:<port>, or llama.cpp's, LM Studio's and vLLM's containers on Linux: no port here, the gateway's network only)
+_ADDRESS = re.compile(r"127\.0\.0\.1:[0-9]{1,5}|(?:llamacpp:8080|lmstudio:8080|vllm:8000) \(the model gateway's network only\)")
 _VERSION = re.compile(r"[0-9A-Za-z.+-]{1,40}")
 
 
