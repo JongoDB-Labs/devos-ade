@@ -1868,13 +1868,13 @@ function importRowsFor(host) {
   }
   return [
     { n: 1, tool: 'claude', id: crypto.randomUUID(), title: 'Fix the login bug', first: 'Fix the login bug', last: now - 2 * 3600e3, messages: 42, size: 120_000, format: 'tested', source: 'anthropic', thinking: 3 },
-    { n: 2, tool: 'claude-bedrock', id: crypto.randomUUID(), title: 'Release notes', first: 'Write the release notes', last: now - 86400e3, messages: 12, size: 30_000, format: 'tested', source: 'bedrock-now' },
+    { n: 2, tool: 'claude-bedrock', id: crypto.randomUUID(), title: 'Release notes', first: 'Write the release notes', last: now - 86400e3, messages: 12, size: 30_000, format: 'tested', source: 'devos-ade' },
     { n: 3, tool: 'claude', id: crypto.randomUUID(), title: 'A huge one', first: 'x', last: now - 5 * 86400e3, messages: 9000, size: 40 << 20, format: 'other', version: '1.0.3', tooLarge: true },
   ].map((r) => ({ ...r, cwd: host }));
 }
 // (outputs: its tool outputs asked for — then one more finding, in a large output's file; else they are left out)
 function importPreviewOf(r, host, thinking, outputs = false) {
-  const strip = thinking === null ? r.source !== 'bedrock-now' : thinking === 'strip';
+  const strip = thinking === null ? r.source !== 'devos-ade' : thinking === 'strip';
   const left = r.tool === 'claude' ? 3 : 0;
   const findings = r.tool === 'claude' ? [
     { id: 'main#0123456789abcdef', n: 1, kind: 'aws-key-id', label: 'an AWS access key ID', message: 2, part: null, preview: `${KEY}… (20 characters)`, context: HOSTILE_MODE ? `${HOSTILE.img}••• ${HOSTILE.bidi}` : 'export AWS_ACCESS_KEY_ID=•••', keepable: true },

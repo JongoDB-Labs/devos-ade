@@ -68,6 +68,14 @@ const readJson = (file, max = LIMITS.index) => readJsonMax(file, max);
 
 // --- the list of a project's sessions (index): every row checked here again, whatever the reader said ---
 const ISO = (v) => (typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
+// A row's source (where its model calls went): 'devos-ade' since this release, 'bedrock-now' before. Read both, as the new
+// name. The list on disk (index-<project>.json, in the code-state volume) is still written with the old spelling:
+// ./stack backup does not copy that volume, so ./stack rollback would leave a list in the new spelling next to the old
+// code, which reads it as unknown. Once the backup covers code-state, write the new one here and drop the old read in a
+// later release.
+const STORED_DEVOS_SOURCE = 'bedrock-now';
+const SOURCES = ['devos-ade', 'bedrock', 'anthropic', 'unknown'];
+const sourceOfStored = (v) => (v === 'bedrock-now' ? 'devos-ade' : SOURCES.includes(v) ? v : 'unknown');
 export function rowOf(r) {
   if (!r || typeof r !== 'object') return null;
   const n = int(r.n, 1, LIMITS.rows);
@@ -80,7 +88,7 @@ export function rowOf(r) {
     models: Array.isArray(r.models) ? r.models.filter((m) => typeof m === 'string' && MODEL.test(m)).slice(0, 6) : [],
     version: typeof r.version === 'string' && VERSION.test(r.version) ? r.version : null,
     format: ['tested', 'other', 'unknown'].includes(r.format) ? r.format : 'unknown',
-    source: ['bedrock-now', 'bedrock', 'anthropic', 'unknown'].includes(r.source) ? r.source : 'unknown',
+    source: sourceOfStored(r.source),
     thinking: int(r.thinking, 0, 1e7), branch: typeof r.branch === 'string' && r.branch ? clean(redactText(r.branch), 80) || null : null, tooLarge: r.tooLarge === true || (int(r.size, 0, 1 << 40) ?? 0) > READER.sessionBytes,
   };
 }
@@ -147,7 +155,8 @@ export class Imports {
       const had = Object.entries(imported).find(([, v]) => v.source === r.id && v.tool === r.tool && v.project === pid);
       if (had) r.copied = { id: had[0], at: had[1].at };
     }
-    writeJson(this.dir, `index-${pid}.json`, { version: 1, project: pid, scan, consent, host, at: this.now(), head, rows });
+    writeJson(this.dir, `index-${pid}.json`, { version: 1, project: pid, scan, consent, host, at: this.now(), head,
+      rows: rows.map((r) => (r.source === 'devos-ade' ? { ...r, source: STORED_DEVOS_SOURCE } : r)) });
     return { rows: rows.length };
   }
   index(pid) {
@@ -281,7 +290,7 @@ export class Imports {
     const m = readJson(path.join(this.stagePath(pid, id), 'meta.json'), 1 << 20);
     if (!m || m.id !== id || !TOOLS.includes(m.tool)) throw new ImportError(404, 'that session is not waiting to be copied (read it again)');
     const row = ix?.rows.find((r) => r.id === id && r.tool === m.tool) ?? null;
-    const source = row?.source ?? (m.tool === 'claude-bedrock' ? 'bedrock-now' : 'unknown');
+    const source = row?.source ?? (m.tool === 'claude-bedrock' ? 'devos-ade' : 'unknown');
     const host = ix?.host ?? p.root;
     if (digest !== null && !DIGEST.test(String(digest))) throw new ImportError(400, 'bad digest');
     const res = await this.queue.run({

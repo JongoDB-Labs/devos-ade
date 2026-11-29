@@ -35,6 +35,15 @@ test('the list of a look: rows checked one by one; markup and direction marks sh
   await assert.rejects(getImports('../x'), /bad project id/);
 });
 
+test('a row\'s source: devos-ade, and bedrock-now from a list written before (shown as devos-ade), Bedrock, Anthropic; anything else unknown', async () => {
+  const row = (n: number, source: unknown) => ({ n, tool: 'claude-bedrock', id: S, source });
+  answer({ local: true, helper: { running: true, actions: [], screen: true },
+    index: { scan: 'a'.repeat(32), at: 1, consent: 'always', fetchable: true, head: { tools: {} },
+      rows: [row(1, 'devos-ade'), row(2, 'bedrock-now'), row(3, 'bedrock'), row(4, 'anthropic'), row(5, 'x'), row(6, undefined)] }, staged: [], requests: [] });
+  const v = await getImports(P);
+  assert.deepEqual(v.index?.rows.map((r) => r.source), ['devos-ade', 'devos-ade', 'bedrock', 'anthropic', 'unknown', 'unknown']);
+});
+
 test('a preview: findings by their own ids, their words as text; events through the page\'s own checks', async () => {
   answer({ tool: 'claude', title: 'Deploy\u{2066}', digest: 'a'.repeat(64), findings: [{ id: 'main#0123456789abcdef', n: 1, kind: 'aws-key-id', label: 'an AWS access key ID', message: 2, preview: 'AKIA… (20 characters)', context: 'id=••• \u{202e}x', keepable: true },
     { id: 'subagents/agent-1.jsonl#fedcba9876543210', n: 2, kind: 'github-token', part: 'subagents/agent-1.jsonl', keepable: false }, { id: '../x', kind: 'x' }, { id: '3.1' }, { id: 'main#xyz' }], findingsTotal: 2,

@@ -97,7 +97,7 @@ test('where the session ran: claude-bedrock\'s is \'devos-ade\' (its stored sour
   put(dir2, b, session({ id: b, cwd: CWD, model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' }));
   put(dir2, c, session({ id: c, cwd: CWD, model: 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc' }));
   const rows = index(CWD, [{ tool: 'claude-bedrock', dir }, { tool: 'claude', dir: dir2 }]).filter((r) => r.id);
-  assert.equal(rows.find((r) => r.id === a).source, 'bedrock-now');
+  assert.equal(rows.find((r) => r.id === a).source, 'devos-ade');
   assert.equal(rows.find((r) => r.id === b).source, 'bedrock');
   assert.equal(rows.find((r) => r.id === c).source, 'bedrock');
   assert.equal(rows.find((r) => r.id === a).tool, 'claude-bedrock');

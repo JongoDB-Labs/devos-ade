@@ -26,6 +26,7 @@ Object.assign(process.env, { BN_CODE_WORKSPACE: WS, BN_CODE_SOCK_DIR: SOCKDIR, B
 const coded = await import(path.join(TERMINAL_DIR, 'bin/bn-coded.mjs'));
 const { sandboxCall } = await import('../server/spawn-client.mjs');
 const { Imports, parseIndex, ImportError, LIMITS, cli } = await import('../server/import-sessions.mjs');
+const { KEEPS_THINKING } = await import('../server/import-plan.mjs');
 const { KEEP_TOKEN } = await import('../server/secrets.mjs');
 const { copy, preview, continueIn, fork } = await import('../server/import-copy.mjs');
 const { parseLines, toJsonl } = await import('../server/transcript.mjs');
@@ -161,6 +162,24 @@ test('the list taken in: every row checked again; a hostile one (markup, directi
   for (const bad of ['', 'not json', '{"t":"head","v":1}', `${head}\n${rows[0]}`, '{"t":"error","error":"x"}', `{"t":"end"}\n${head}`]) {
     assert.throws(() => parseIndex(bad), ImportError, bad.slice(0, 40));
   }
+});
+
+test('the import source: the old name (bedrock-now) and the new (devos-ade) both read as devos-ade; the stored list keeps the old spelling until the backup covers code-state', () => {
+  const head = JSON.stringify({ t: 'head', v: 1, tools: { 'claude-bedrock': { folders: 1, listed: 3 } } });
+  const row = (n, source) => JSON.stringify({ n, tool: 'claude-bedrock', id: uuid(), source });
+  const { rows } = parseIndex([head, row(1, 'bedrock-now'), row(2, 'devos-ade'), row(3, 'bedrock'), row(4, 'nonsense'), '{"t":"end"}'].join('\n'));
+  assert.deepEqual(rows.map((r) => r.source), ['devos-ade', 'devos-ade', 'bedrock', 'unknown']);
+  const text = [head, row(1, 'bedrock-now'), row(2, 'devos-ade'), '{"t":"end"}'].join('\n');
+  imports.saveIndex('p_00000001', text, { scan: nonce(), consent: 'once', host: APP });
+  const file = JSON.parse(fs.readFileSync(imports.indexFile('p_00000001'), 'utf8'));
+  assert.deepEqual(file.rows.map((r) => r.source), ['bedrock-now', 'bedrock-now'], 'written as before: the code-state volume is not in ./stack backup, so a rollback must find the old spelling');
+  assert.deepEqual(imports.index('p_00000001').rows.map((r) => r.source), ['devos-ade', 'devos-ade'], 'read as the new name');
+  // (a list written by this release in the new spelling, by a later one: read too)
+  file.rows[0].source = 'devos-ade';
+  fs.writeFileSync(imports.indexFile('p_00000001'), JSON.stringify(file));
+  assert.deepEqual(imports.index('p_00000001').rows.map((r) => r.source), ['devos-ade', 'devos-ade']);
+  // (the thinking blocks of a session that went through the stack stay: both spellings, and Bedrock's own)
+  assert.deepEqual([...KEEPS_THINKING].sort(), ['bedrock', 'bedrock-now', 'devos-ade']);
 });
 
 test('a project\'s sessions copied: listed, picked, checked (secrets redacted, thinking out), copied with their id and files', async () => {

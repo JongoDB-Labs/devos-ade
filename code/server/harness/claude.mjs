@@ -231,11 +231,11 @@ export function parts(dir, id) {
   return { list: out, skipped };
 }
 
-// source(tool, models): where the session's model calls went — 'bedrock-now' (devos-claude: LiteLLM, the stack's own
+// source(tool, models): where the session's model calls went — 'devos-ade' (devos-claude: LiteLLM, the stack's own
 // models), Bedrock (Claude Code with Bedrock's own model ids), or anthropic (any other: Anthropic's API, a Claude
 // subscription — thinking blocks signed there may not be accepted on Bedrock)
 export function sourceOf(tool, models) {
-  if (tool === 'claude-bedrock') return 'bedrock-now';
+  if (tool === 'claude-bedrock') return 'devos-ade';   // ('bedrock-now' up to v0.84.0: import-sessions.mjs reads both)
   if (models.length && models.every((m) => BEDROCK_MODEL.test(m))) return 'bedrock';
   return models.length ? 'anthropic' : 'unknown';
 }

@@ -103,6 +103,10 @@ function lines(source, { part, keep, key, strip, pairs, outputs }) {
   return { entries: fixPreserved(rw.entries, source), findings: pr.findings, redacted: pr.redacted, kept: pr.kept, thinking: th.blocks, rewritten: rw.n, outputs: lo.left, outputBytes: lo.bytes, dropped: lo.dropped };
 }
 
+// where a session's model calls went that keeps its thinking blocks: the stack ('bedrock-now' up to v0.84.0, still read
+// from lists written then; dropping it is for a later release) and Bedrock's own ids
+export const KEEPS_THINKING = Object.freeze(['devos-ade', 'bedrock-now', 'bedrock']);
+
 /** runJob(job) -> what a waiting session will be (job.kind 'preview': its findings and what becomes of it, and the
  *  transcript as the page's history events; 'copy': the bytes to write). job: {kind, stageDir, pid, id, root, host,
  *  store, sandboxStore, source, keep (tokens, or true: all), thinking (null | 'strip' | 'keep'), outputs (true: tool
@@ -115,7 +119,7 @@ export async function runJob(job) {
   const pairs = [];
   if (job.host !== job.root) pairs.push([job.host, job.root]);
   if (typeof s.meta.store === 'string' && job.storeName && job.sandboxName) pairs.push([`${s.meta.store}/${job.storeName}`, `${job.sandboxStore}/${job.sandboxName}`]);
-  const strip = job.thinking === null || job.thinking === undefined ? !['bedrock-now', 'bedrock'].includes(job.source) : job.thinking === 'strip';
+  const strip = job.thinking === null || job.thinking === undefined ? !KEEPS_THINKING.includes(job.source) : job.thinking === 'strip';
   const keep = job.keep === true ? true : new Set(Array.isArray(job.keep) ? job.keep : []);
   // (tool outputs: left out unless asked)
   const outputs = job.outputs === true;

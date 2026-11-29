@@ -2494,7 +2494,8 @@ function importRow(v: unknown): ImportRow | null {
     last: time(o.last), messages: N(o.messages, 1e7), size: N(o.size, 1e13) ?? 0, parts: N(o.parts, 1e6) ?? 0,
     models: arr(o.models, 6).map((m) => label(m, 80)).filter(Boolean), version: o.version ? label(o.version, 40) : null,
     format: o.format === 'tested' || o.format === 'other' ? o.format : 'unknown',
-    source: o.source === 'bedrock-now' || o.source === 'bedrock' || o.source === 'anthropic' ? o.source : 'unknown',
+    // ('bedrock-now': the name up to v0.84.0, in a list stored then; shown as the new one. Dropping it is for a later release)
+    source: o.source === 'devos-ade' || o.source === 'bedrock-now' ? 'devos-ade' : o.source === 'bedrock' || o.source === 'anthropic' ? o.source : 'unknown',
     thinking: N(o.thinking, 1e7), branch: o.branch ? label(o.branch, 80) : null, tooLarge: o.tooLarge === true,
     copied: copied && isUuid(copied.id) ? { id: copied.id.toLowerCase(), at: copied.at ? time(copied.at) : null } : null,
   };

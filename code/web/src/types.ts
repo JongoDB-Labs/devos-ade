@@ -339,7 +339,7 @@ export interface ImportRow {
   /** the Claude Code version that wrote it: one these imports were tested with, another, or none said */
   format: 'tested' | 'other' | 'unknown';
   /** where its model calls went: DevOS ADE (devos-claude), Bedrock, Anthropic (its thinking blocks come out) */
-  source: 'bedrock-now' | 'bedrock' | 'anthropic' | 'unknown';
+  source: 'devos-ade' | 'bedrock' | 'anthropic' | 'unknown';
   thinking: number | null;
   branch: string | null;
   tooLarge: boolean;
