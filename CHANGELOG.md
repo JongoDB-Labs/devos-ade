@@ -6,6 +6,25 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.1] - 2026-11-29
+
+### Fixed
+
+- **Automatic commits check binary files for secrets too.** With "Commit my work automatically" on, a file git treats as
+  binary was committed without its content being checked: a settings file saved as UTF-16 by a Windows editor could take a
+  token to your local git server. Such a file is now read and checked like any other. An image, font, sound or video
+  file (known by its own first bytes) is checked for keys and tokens of a known shape, and for every kind of secret in
+  the readable text inside it; any other file gets the full check. A file too big to read whole is committed only if it
+  is an image, font, sound or video file; anything else pauses the automatic commit, and the Git panel says which file to
+  commit yourself. (JON-1149)
+- **Snapshots of your uncommitted work keep your images.** v0.84.0 could leave an image out of the snapshot as "looks
+  like it holds a secret": bytes of an image matched the pattern for a password in a web address. Images are now known
+  by their first bytes and checked for real secret shapes only. (JON-1149)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.0] - 2026-11-29
 
 ### Added
