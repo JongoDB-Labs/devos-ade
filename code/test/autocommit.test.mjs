@@ -461,7 +461,7 @@ test('an untracked text file over the cap that starts like a weak media signatur
   const csv = Buffer.from('BMW,make,model\n'.repeat(20000));
   const git = fakeGit({ untracked: [{ path: 'cars.csv' }], answer: (o) => (o.text === true
     ? { files: [entry('cars.csv', csv.subarray(0, 256 << 10).toString('latin1').split('\n'), { cut: true })], truncated: true, media: 'image' }
-    : { files: [], truncated: true }) });
+    : o.scope === 'staged' ? { files: [entry('cars.csv', [], { binary: true })] } : { files: [], truncated: true }) });
   const out = await autoCommit({ git, repo: '' });
   assert.equal(out.committed, false);
   assert.match(out.paused, /cars\.csv could not be checked for secrets/);
