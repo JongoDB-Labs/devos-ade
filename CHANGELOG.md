@@ -6,6 +6,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Git panel no longer logs an error when git is briefly busy.** The Terminal runs at most two git reads at once and refused a third, and the Code page passed that on as an error (429 "another git change is on its way", though none was). It happened when two refreshes met, for example the Git panel and another tab. The Code page now asks again for up to about 3 seconds, which is enough for a read to finish; only then does it answer busy, in words that say so. (JON-1537)
+
 ## [0.82.3] - 2026-11-29
 
 ### Changed

@@ -95,6 +95,9 @@ export const CARRY_CHARS = QUOTE_MAX;
 
 // agentStore: the page's record of the sessions with your subscriptions' agents (agents/store.mjs); plan(): whether
 // Claude on your plan may be used (Settings' switch: its sessions are listed and resumed only then)
+// a Git panel read refused as busy: asked again up to GIT_READ_TRIES times, GIT_READ_WAIT_MS apart (about 3 s in all)
+export const GIT_READ_TRIES = 12;
+const GIT_READ_WAIT_MS = 250;
 export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, reloadMaxMs = 10000, log = () => {}, settingsKnown = () => null,
   agentStore = null, plan = () => false, planAccounts = async () => [], autoScan = null }) {
   const AUTO_WAIT_MS = 4000;
@@ -653,6 +656,18 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
       throw e;
     }
   }
+  // a read the sandbox refused because two run already (its limit: "busy: try again in a moment"; a change never holds a
+  // read up) is asked again for a few seconds: a read is quick, and a refresh of the Git panel must not end as a 429 on
+  // the page (two tabs, the panel and the review at once — JON-1537). Then 429, in words that say what it is
+  async function gitRead(req, opts = {}) {
+    for (let i = 1; ; i++) {
+      try { return await call(req, { timeoutMs: 45000, maxBytes: 4 << 20, ...opts }); } catch (e) {
+        if (!(e instanceof SandboxError && e.kind === 'refused' && /^busy/.test(e.message))) throw e;
+        if (i >= GIT_READ_TRIES) throw new HttpError(429, 'busy: try again in a moment');
+        await new Promise((r) => { setTimeout(r, GIT_READ_WAIT_MS); });
+      }
+    }
+  }
   const repoOf = (v) => {
     const r = v === undefined || v === null ? '' : v;
     if (!repoOk(r)) throw new HttpError(400, 'not a repository folder of the workspace');
@@ -663,11 +678,11 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   // not a console error or a failed request on the page
   const gitGone = (e) => e instanceof SandboxError && e.kind === 'refused' && gitFolderGone(e.message);
   const gitStatus = async (repo) => {
-    try { return gitStatusOf((await gitCall({ op: 'git.status', repo: repoOf(repo) })).result); }
+    try { return gitStatusOf((await gitRead({ op: 'git.status', repo: repoOf(repo) })).result); }
     catch (e) { if (gitGone(e)) return gitStatusOf({ repo: false, reason: 'not a git repository' }); throw e; }
   };
   const gitLog = async (repo) => {
-    try { return gitLogOf((await gitCall({ op: 'git.log', repo: repoOf(repo) })).result); }
+    try { return gitLogOf((await gitRead({ op: 'git.log', repo: repoOf(repo) })).result); }
     catch (e) { if (gitGone(e)) return gitLogOf({ repo: false, reason: 'not a git repository' }); throw e; }
   };
   // one file's staged or unstaged (or new) changes; scope staged without a path: every staged change (a commit message)
@@ -678,7 +693,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (p !== null && !gitPathOk(p)) throw new HttpError(400, 'bad path');
     if (p === null && scope !== 'staged') throw new HttpError(400, 'a path, please');
     try {
-      const { result, stdout } = await gitCall({ op: 'git.file', repo: repoOf(params.repo), scope, ...(p ? { path: p } : {}) }, { maxBytes: 3 << 20 });
+      const { result, stdout } = await gitRead({ op: 'git.file', repo: repoOf(params.repo), scope, ...(p ? { path: p } : {}) }, { maxBytes: 3 << 20 });
       return gitFileOf(result, stdout.toString('utf8'), p, scope);
     } catch (e) { if (gitGone(e)) return gitFileOf({ repo: false, reason: 'not a git repository' }, '', p, scope); throw e; }
   }

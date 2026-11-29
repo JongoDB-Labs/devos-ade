@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createServer } from '../server/main.mjs';
 import { SandboxError, printable } from '../server/spawn-client.mjs';
 import { GIT_SAID, NEVER_ASKS } from '../server/gitremote.mjs';
-import { commitMessage, gitFileOf, gitLogOf, gitPathOk, gitStatusOf, gitTargets, GIT_LIST_MAX } from '../server/api.mjs';
+import { commitMessage, gitFileOf, gitLogOf, gitPathOk, gitStatusOf, gitTargets, GIT_LIST_MAX, GIT_READ_TRIES } from '../server/api.mjs';
 import { fakeQuery } from './fake-sdk.mjs';
 import { tmp, TERMINAL_DIR, stubDist } from './helpers.mjs';
 import { GIT_REASONS, GIT_REFUSALS, SANDBOX_REFUSALS, GIT_ANSWERED, GIT_LOG_FAILED, plainRefusal, reasonOf } from '../server/gitreasons.mjs';
@@ -87,6 +87,8 @@ let folderGone = false;
 // it with a message that is not one of repoRoot's "no such folder" texts (a git-level error), so the route treats any
 // refusal of this read as repo:false, never a 4xx
 let remoteRefused = false;
+// the sandbox's limit of two git reads at once: the next readBusy reads are refused as busy
+let readBusy = 0;
 const answers = {
   'git.remote.state': () => (remoteRefused ? Promise.reject(new SandboxError('git could not answer', 'refused')) : { result: { repo: true, remotes: [] } }),
   'git.status': () => (hostileAnswers ? { result: { repo: false, reason: HOSTILE } } : { result: { repo: true, branch: 'main', head: H, staged: [{ path: 'a.txt', code: 'M', add: 1, del: 0 }], unstaged: [], untracked: [], conflicts: [] } }),
@@ -101,6 +103,7 @@ const answers = {
 };
 const call = async (req, opts) => {
   calls.push([req, opts]);
+  if (readBusy > 0 && ['git.status', 'git.log', 'git.file'].includes(req.op)) { readBusy--; throw new SandboxError('busy: try again in a moment', 'refused'); }
   // a read of a repository folder that is gone (removed while the panel refreshes): repoRoot's fixed refusal
   if (folderGone && ['git.status', 'git.log', 'git.file'].includes(req.op)) throw new SandboxError('no such folder in the workspace (or a link on its way)', 'refused');
   const a = answers[req.op]; if (!a) throw new SandboxError('unknown op', 'refused'); return a(req);
@@ -121,6 +124,33 @@ async function req(method, p, body, origin = base) {
   let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
   return { status: r.status, json };
 }
+
+test('a read refused as busy (two run already) is asked again: the page gets its answer, or after about 3 s a 429 that says so (JON-1537)', async () => {
+  try {
+  readBusy = 3;
+  let n = calls.length;
+  let r = await req('GET', '/api/git/status');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.staged.map((f) => f.path), ['a.txt']);
+  assert.equal(calls.length - n, 4, 'three refusals, then the answer');
+  readBusy = 2;
+  assert.equal((await req('GET', '/api/git/log')).json.commits[0].hash, H);
+  readBusy = 1;
+  assert.equal((await req('GET', '/api/git/file?scope=staged')).status, 200);
+  readBusy = Infinity;
+  n = calls.length;
+  const t0 = Date.now();
+  r = await req('GET', '/api/git/status');
+  assert.deepEqual([r.status, r.json], [429, { error: 'busy: try again in a moment' }], 'not "another git change": no change is running');
+  assert.equal(calls.length - n, GIT_READ_TRIES);
+  assert.ok(Date.now() - t0 >= 2500 && Date.now() - t0 < 8000, `${Date.now() - t0} ms`);
+  readBusy = 0;
+  // a change refused as busy is not asked again: one call, 429 at once
+  n = calls.length;
+  r = await req('POST', '/api/git/stage', { paths: ['busy.txt'] });
+  assert.deepEqual([r.status, calls.length - n], [429, 1]);
+  } finally { readBusy = 0; }
+});
 
 test('the routes: reads, changes with checked bodies (nothing else reaches the sandbox), 409/400/429', async () => {
   let r = await req('GET', '/api/git/status');
