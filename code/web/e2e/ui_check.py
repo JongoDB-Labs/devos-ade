@@ -6882,6 +6882,42 @@ def codex_terminal_phone(browser):
     codex_terminal_flow(browser, "codex-terminal-phone", True)
 
 
+@check("a Codex session: the message box and the bottom bar name Codex, not Claude Code; a Claude session keeps its wording (JON-1527)")
+def other_tool_composer(browser):
+    post(NORMAL + "/__mock/reset")
+    post(NORMAL + "/__mock/codex-terminal")
+    web = project_ids()["changelog-tool"]
+    p = Page(browser, NORMAL, "other-tool-composer", **DESKTOP)
+    page = p.open()
+    # (the Claude session first: today's wording, Claude Code's model and version in the bar)
+    box = page.get_by_test_id("prompt")
+    expect(box).to_be_visible()
+    expect(box).to_have_attribute("aria-label", "Message Claude")
+    expect(box).to_have_attribute("placeholder", re.compile(r"^Ask Claude to build, fix or explain"))
+    expect(page.get_by_test_id("statusbar")).to_contain_text("Claude Code 2.1.")
+    page.get_by_test_id("side-sessions").click()
+    unfold(page, web)
+    row = proj(page, web).get_by_test_id("session-row").filter(has_text="Add a changelog script")
+    expect(row).to_have_count(1, timeout=10_000)
+    row.locator(".sess-main").click()
+    expect(page.get_by_test_id("msg-user").first).to_contain_text("Add a changelog script", timeout=10_000)
+    box = page.get_by_test_id("prompt")
+    expect(box).to_be_visible()
+    expect(box).to_have_attribute("aria-label", "Message Codex")
+    expect(box).to_have_attribute("placeholder", re.compile(r"^Ask Codex to build, fix or explain"))
+    assert "Claude" not in box.get_attribute("placeholder"), box.get_attribute("placeholder")
+    bar = page.get_by_test_id("statusbar")
+    expect(bar).to_be_visible()
+    expect(bar).not_to_contain_text("Claude Code")
+    expect(bar).not_to_contain_text("Claude Haiku")
+    expect(page.get_by_test_id("sb-model")).to_have_count(0)
+    expect(page.get_by_test_id("sb-model-other")).to_have_text("gpt-5.5")       # (Codex's own model, as the session says it)
+    page.wait_for_timeout(400)
+    p.shot("other-tool-composer.png")
+    p.assert_clean()
+    p.close()
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     procs = start_mocks()

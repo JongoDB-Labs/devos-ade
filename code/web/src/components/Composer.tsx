@@ -11,7 +11,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useSel } from '../store';
-import { store, interrupt, sendPrompt, setMode, uploadFiles, knownPaths, loadDir, toast, promptWithComments, clearComments, removeComment, openReview, dropLinkDraft, promptBase, promptPathOf } from '../app';
+import { store, interrupt, sendPrompt, setMode, uploadFiles, knownPaths, loadDir, toast, promptWithComments, clearComments, removeComment, openReview, dropLinkDraft, promptBase, promptPathOf, toolName } from '../app';
 import { workspacePath } from '../projects';
 import { commentLine } from '../review';
 import { label } from '../text';
@@ -93,6 +93,7 @@ async function scaled(f: File): Promise<Blob> {
 export function Composer({ footer }: { footer?: ComponentChildren }) {
   const view = useSel(store, (s) => (s.active ? s.views[s.active] : undefined));
   const conn = useSel(store, (s) => s.conn);
+  const tool = useSel(store, (s) => toolName(s.active ? s.views[s.active]?.harness ?? 'bedrock' : 'bedrock', s));
   const focusN = useSel(store, (s) => s.focusComposer);
   const insert = useSel(store, (s) => s.insert);
   const imageMax = useSel(store, (s) => s.server?.imageMax ?? 5 * 1024 * 1024);
@@ -477,12 +478,12 @@ export function Composer({ footer }: { footer?: ComponentChildren }) {
           value={text}
           placeholder={
             waiting
-              ? 'Claude is waiting for your answer above — type to queue a message, Esc to stop'
+              ? `${tool} is waiting for your answer above — type to queue a message, Esc to stop`
               : busy
-                ? 'Claude is working — type to queue a message, Esc to stop'
-                : 'Ask Claude to build, fix or explain…  / commands · @ files, @terminal, @diff'
+                ? `${tool} is working — type to queue a message, Esc to stop`
+                : `Ask ${tool} to build, fix or explain…  / commands · @ files, @terminal, @diff`
           }
-          aria-label="Message Claude"
+          aria-label={`Message ${tool}`}
           data-testid="prompt"
           onInput={(e) => {
             const el = e.currentTarget as HTMLTextAreaElement;

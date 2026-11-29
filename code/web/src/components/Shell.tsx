@@ -421,6 +421,9 @@ function StatusBar() {
   const serverError = useSel(store, (s) => s.serverError);
   const cursor = useSel(store, (s) => s.cursor);
   const activeTab = useSel(store, (s) => s.tabs.find((t) => t.key === s.activeTab));
+  // (a session of another tool than Claude Code: that tool's own model — not Claude Code's — and no Claude Code version)
+  const other = useSel(store, (s) => { const h = activeView(s)?.harness ?? 'bedrock'; return h !== 'bedrock' && h !== 'claude'; });
+  const otherModel = useSel(store, (s) => { const a = activeView(s); return a?.model ? a.init?.models?.find((x) => x.id === a.model)?.name ?? a.model : ''; });
   const model = useSel(store, (s) => {
     const m = s.models?.models ?? [];
     return currentModel(m, activeView(s)?.model ?? '') ?? currentModel(m, defaultModel(s));
@@ -474,9 +477,10 @@ function StatusBar() {
         <RunStatus />
         <PortsStatus />
         {v && <ModeAction mode={v.mode} />}
-        {model && <ModelAction name={model.name} free={model.free} input={model.input} output={model.output} compat={model.compat} />}
+        {!other && model && <ModelAction name={model.name} free={model.free} input={model.input} output={model.output} compat={model.compat} />}
+        {other && otherModel && <OtherModel name={otherModel} />}
       </span>
-      {server?.cli && <span class="sb-item muted sb-cli">Claude Code {server.cli}</span>}
+      {!other && server?.cli && <span class="sb-item muted sb-cli">Claude Code {server.cli}</span>}
     </footer>
   );
 }
@@ -528,6 +532,10 @@ function ModeAction({ mode }: { mode: Mode }) {
       {modeName(mode)}
     </SbAction>
   );
+}
+
+function OtherModel({ name }: { name: string }) {
+  return <span class="sb-item" data-testid="sb-model-other" title={`Model: ${name}`}>{name}</span>;
 }
 
 function ModelAction(p: { name: string; free: boolean; input: number | null; output: number | null; compat: Compat }) {

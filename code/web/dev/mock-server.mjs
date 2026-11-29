@@ -1137,7 +1137,7 @@ class Session {
   }
   stateMsg() {
     return { type: 'session_state', session: this.id, state: this.state, model: this.model, mode: this.mode, effort: this.effort, error: null, budget: this.budget, lastActive: this.lastActive,
-      settings: this.settings ?? null };
+      ...(this.harness ? { harness: this.harness } : {}), settings: this.settings ?? null };
   }
   resolvedModel() {
     if (this.overrideModel) return this.overrideModel;
@@ -2275,6 +2275,9 @@ async function api(req, res, url) {
     if (typeof b.model === 'string' && ALIAS.test(b.model)) return json(res, 400, { error: 'name the model in full (claude-…), not by an alias' });
     if (b.mode === 'bypassPermissions') return json(res, 400, { error: 'bad mode (readOnly, plan, default, acceptEdits, auto while allowed): a session never starts in bypassPermissions' });
     const s = new Session({ id, model: b.model, mode: b.mode, effort: b.effort, title });
+    // (a resumed session of another tool: its own, as the backend says in every state message; its model is that tool's)
+    const was = b.resume && !b.fork ? saved.get(b.resume)?.harness : null;
+    if (was) { s.harness = was; s.model = 'gpt-5.5'; }
     s.cwd = cwd;
     s.settings = sessionSettings(cwd);
     if (!['workspace', 'none', 'trusted'].includes(s.settings.state)) {

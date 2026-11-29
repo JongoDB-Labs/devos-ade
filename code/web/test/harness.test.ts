@@ -5,6 +5,7 @@ import { harnessOf, launchUrlOk, normAnswers, normEvent, normPlan, normServerMsg
 import { planText, harnessState, answerers, claudePlanModels } from '../src/components/Pickers';
 import { SETUP_LINKS, settingsRoute, setupTarget, type SetupReason } from '../src/setuplinks';
 import { applyEvent, newView } from '../src/session';
+import { store, toolName, type AppState } from '../src/app';
 
 const S = '3f2a7c1e-9b4d-4e8a-a1c2-0d9e8f7a6b5c';
 
@@ -146,4 +147,13 @@ test("the portal's launch address: a tool, an account of it (the colon encoded, 
     assert.equal(launchUrlOk(`/.bn/terminal?${bad}`), false, bad);
   }
   assert.equal(launchUrlOk(`https://evil.example/.bn/terminal?open=codex&${L}`), false);
+});
+
+test('the message box names the tool that answers: Claude for Claude Code, else the tool\'s own name', () => {
+  const s = { ...store.get(), harnesses: [{ id: 'grok', name: 'Grok' }, { id: 'copilot', name: 'GitHub Copilot' }, { id: 'codex', name: 'Codex' }] } as unknown as AppState;
+  assert.equal(toolName('bedrock', s), 'Claude');
+  assert.equal(toolName('claude', s), 'Claude');
+  assert.equal(toolName('grok', s), 'Grok');
+  assert.equal(toolName('copilot', s), 'GitHub Copilot');
+  assert.equal(toolName('codex', s), 'Codex');
 });

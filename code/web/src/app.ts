@@ -1470,7 +1470,9 @@ export async function activate(id: string): Promise<void> {
   if (!isUuid(id)) return;
   // (its project is shown with it: the file tree, Git, Review … are the ones it works in — once the page knows where it runs)
   if (get().where[id] && sessionProject(id) !== get().project) setProject(sessionProject(id), { keepSession: true });
-  ensureView(id);
+  // (a session of another tool than Claude Code, from the history: named as that tool's from the start)
+  const listed = get().sessions.find((x) => x.id === id)?.harness;
+  ensureView(id, listed ? { harness: listed } : {});
   set((s) => ({ ...s, active: id, sheet: s.sheet === 'sessions' ? null : s.sheet }));
   updateView(id, (v) => (v.unseen ? { ...v, unseen: false } : v));
   // (one the backend still had when its folder went — its process ended with the sandbox's restart: read only now)
@@ -1536,6 +1538,11 @@ export function harnessName(h: Harness, s: AppState = get()): string {
   if (h === 'bedrock') return 'Claude Code on Bedrock';
   const i = s.harnesses?.find((x) => x.id === h);
   return h === 'claude' ? 'Claude · your plan' : i?.name ?? h;
+}
+/** The tool that answers a session, as the message box names it: "Claude" for Claude Code (Bedrock or your plan), else the tool's own
+ *  name ("Codex", "GitHub Copilot", "Grok"). */
+export function toolName(h: Harness, s: AppState = get()): string {
+  return h === 'bedrock' || h === 'claude' ? 'Claude' : harnessName(h, s);
 }
 /** Whose plan a session's usage counts against ("your ChatGPT plan"), or null for Bedrock's. */
 export function planOf(h: Harness, s: AppState = get()): string | null {
