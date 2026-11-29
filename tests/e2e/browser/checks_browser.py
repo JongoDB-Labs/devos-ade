@@ -30,7 +30,9 @@ class Recorder:
     # Excused on every page (none now: the portal preloads the Code frame only in a browser that has used the Code page
     # before, and each check starts a new context; the code checks excuse its locked 401 themselves, LOCKED_OK)
     # (the Code page's artifact viewer names webrtc 'block' in its policy, which Chromium 140 does not know and says so)
-    ALWAYS_OK = (r"Unrecognized Content-Security-Policy directive 'webrtc'",)
+    # (LiteLLM's dashboard, from 1.108, first asks for the file its split "ui" container serves, and goes on without it:
+    # its networking.tsx reads the answer as "none" — a 404 from LiteLLM itself, as every install without that container gets)
+    ALWAYS_OK = (r"Unrecognized Content-Security-Policy directive 'webrtc'", r"^404 GET \S+/ui/litellm-runtime-config\.json$")
 
     def __init__(self, name: str):
         self.name, self.events = name, []
@@ -1965,8 +1967,10 @@ def chat_rag(ctx):
 
 # --- Admin (LiteLLM UI) and Files (RustFS console): the portal signs you in (portal/portal/appsso.py) ---
 
-# (LiteLLM's Notifications button: in its top bar at every width, where its menu folds away on a phone)
-SSO_DONE = {"admin": 'role=button[name="Notifications"]', "files": "text=Create Bucket"}
+# (LiteLLM's Notifications button: in its top bar at every width, where its menu folds away on a phone. From 1.108 its
+# name says when there is news — "Notifications, 1 unread", "Notifications, alerts need attention" — and a role name in
+# a selector is matched whole: the name is matched by its start, and the one on screen is waited for)
+SSO_DONE = {"admin": 'role=button[name=/^Notifications\\b/] >> visible=true', "files": "text=Create Bucket"}
 SSO_FORM = {"admin": "input[name=username]", "files": "input[placeholder='Please enter account']"}
 # What LiteLLM's own Logout leaves in its page until its form replaces it (nothing the owner sees): the session it has
 # just revoked answers 401 on whichever of LiteLLM's API routes the dashboard still asks — requests in flight and
@@ -1990,7 +1994,22 @@ def sso_signed_in(page, scope, rec, app: str, where: str, label: str = "") -> st
             break
         if time.time() - t0 > 45:
             shot(page, f"{label or app}-not-signed-in", mask_locators=[scope.locator("input")])
-            raise AssertionError(f"[{where}] not signed in within 45 s (see shots/{label or app}-not-signed-in.png)")
+            # (what the app asked meanwhile and was refused, and its errors: why it did not sign in — the URLs with their
+            # query cut, since a hand-off's query is a secret; the app's own pages and the hand-off, each with its status)
+            cut = lambda u: re.sub(r"\?.*", "?…", u)
+            asked = [f"{e['status']} {e['method']} {cut(e['url'])}" for e in rec.events if e["t"] == "resp" and e["url"].startswith(origin(app))
+                     and (e["status"] >= 300 or "/.bn/sso" in e["url"])][-12:]
+            errs = [re.sub(r"https?://\S*\?\S*", "<url>", x)[:200] for x in rec.problems(host_filter=origin(app))][-8:]
+            # (the buttons on screen, as a screen reader would get them: a label, and "hidden" when a dialog or the
+            # like has hidden the rest of the page from it — what the marker, a button found by its name, needs)
+            try:
+                buttons = scope.locator("button:visible").evaluate_all(
+                    "els => els.slice(0, 30).map(e => ((e.getAttribute('aria-label') || e.textContent || '').trim()"
+                    ".slice(0, 40)) + (e.closest('[aria-hidden=true],[inert]') ? ' (hidden)' : ''))")
+            except Exception as e:  # noqa: BLE001
+                buttons = [f"(not read: {type(e).__name__})"]
+            raise AssertionError(f"[{where}] not signed in within 45 s (see shots/{label or app}-not-signed-in.png); "
+                                 f"its requests: {asked}; errors: {errs}; buttons on screen: {buttons}")
         page.wait_for_timeout(250)
     hops = [e for e in rec.responses("^" + re.escape(origin(app)) + r"/\.bn/sso\?") if e["method"] == "GET"]
     expect(not hops or hops[-1]["status"] in (200, 303), f"[{where}] the automatic sign-in on {origin(app)} answered {hops[-1:]}")

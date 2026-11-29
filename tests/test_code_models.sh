@@ -623,6 +623,54 @@ assert run({**kw, "messages": "x"}) == {**kw, "messages": "x"}
 }
 
 
+
+# the hook: a token count the provider refuses (LiteLLM 1.108 on: its error, Bedrock's 403 where the key may not call
+# CountTokens) is LiteLLM's local estimate again (its step answers None), as up to 1.106.3; a count, another error, a
+# refusal where LiteLLM allows no estimate: as they came; outside LiteLLM's proxy nothing is imported or wrapped (JON-1239)
+test_litellm_hook_counts_locally_when_the_provider_refuses_to_count() {
+  command -v python3 >/dev/null 2>&1 || return 77
+  mkdir -p "$TMP/h/litellm/integrations" "$TMP/h/litellm/proxy"
+  printf '' > "$TMP/h/litellm/__init__.py"; printf '' > "$TMP/h/litellm/integrations/__init__.py"
+  printf 'class CustomLogger:\n    pass\n' > "$TMP/h/litellm/integrations/custom_logger.py"
+  printf '' > "$TMP/h/litellm/proxy/__init__.py"
+  # a stand-in for LiteLLM's proxy: its count step answers what it is asked to (a count, or raises the error)
+  cat > "$TMP/h/litellm/proxy/proxy_server.py" <<'PY'
+class ProxyException(Exception):
+    def __init__(self, message, type, param, code):
+        super().__init__(message); self.message, self.type, self.param, self.code = message, type, param, str(code)
+async def _provider_token_count(count_with, model_to_use, request_model, settings, local_estimate_allowed,
+                                forwards_request_fields=False):
+    if isinstance(count_with, Exception):
+        raise count_with
+    return count_with
+PY
+  cp "$STACK_DIR/lib/litellm-hooks/bn_hooks.py" "$TMP/h/bn_hooks.py"
+  PYTHONPATH="$TMP/h" python3 -c '
+import asyncio, sys
+import litellm.proxy.proxy_server as ps     # (LiteLLM s proxy has loaded the hook: it is imported by then)
+import bn_hooks as h
+step = lambda answer, allowed=True: asyncio.run(ps._provider_token_count(count_with=answer, model_to_use="m",
+                                                request_model="m", settings=None, local_estimate_allowed=allowed))
+refused = lambda code: ps.ProxyException("User: x is not authorized to perform: bedrock-mantle:CountTokens",
+                                         "token_counting_error", "model", code)
+assert step(refused(403)) is None and step(refused(401)) is None     # refused: counted locally
+assert h.counts_locally_when_refused is True
+assert step({"total_tokens": 7}) == {"total_tokens": 7}                # the provider s count: as it came
+for e, allowed in ((refused(403), False), (refused(400), True), (refused(500), True),
+                   (ps.ProxyException("x", "invalid_request_error", None, 403), True), (ValueError("x"), True)):
+    try:
+        step(e, allowed); raise SystemExit(f"not raised: {e!r} {e.__dict__}")
+    except type(e) as got:
+        assert got is e
+assert h.count_locally_when_refused() is True                           # loaded twice: wrapped once
+assert ps._provider_token_count.__name__ == "provider_count_or_local"
+'
+  # outside LiteLLM's proxy (not imported): nothing imported, nothing wrapped
+  PYTHONPATH="$TMP/h" python3 -c '
+import sys, bn_hooks as h
+assert h.counts_locally_when_refused is False and "litellm.proxy.proxy_server" not in sys.modules'
+}
+
 # Names that YAML refuses or a terminal acts on (C1 controls such as U+009B, CSI; U+2028; bidi overrides; U+FFFE) never
 # reach LiteLLM's config, the model list or a terminal; a config that is not valid YAML is never put in place
 test_unsafe_model_names_never_reach_yaml_or_a_terminal() {

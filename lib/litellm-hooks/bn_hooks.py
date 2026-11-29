@@ -71,6 +71,12 @@ refuses, for Llama alone, a turn that holds tool results and text ("Conversation
 be provided in the same turn") — the turn LiteLLM makes of Claude Code's tool results and the reminders that follow
 them. Those reminders (a system one under LiteLLM's note, a user one as it came) go at the end of the last result
 instead (llama_tool_turns).
+A token count the provider refuses (count_locally_when_refused): from 1.108, LiteLLM answers its count route
+(/v1/messages/count_tokens: Claude Code asks it for /context and its own token counts) with the provider's error when
+the provider will not count. For Claude on Bedrock that is Bedrock's CountTokens (for the 5.5 models,
+bedrock-mantle:CountTokens with Claude Opus 5.5 in us-east-1), which the AWS policy the ADE documents does not grant: a
+403 for every count. Until 1.106.3 LiteLLM answered such a count with its own local estimate; a count the provider
+refuses (401, 403) is that estimate again. Where the key may ask for the provider's count, that count stays the answer.
 Nothing else is changed, and any problem here leaves the request exactly as it came: this must never be the reason a
 request fails.
 """
@@ -879,3 +885,43 @@ try:
     search_backend()   # (the backend's price, registered as LiteLLM loads this hook: before its first search)
 except Exception:  # noqa: BLE001
     pass
+
+
+def count_locally_when_refused() -> bool:
+    """LiteLLM's count step (proxy_server._provider_token_count), wrapped: a count the provider refused (LiteLLM's
+    token_counting_error with the provider's 401 or 403) becomes None, which is LiteLLM's own "count it locally" (the
+    estimate it gave before 1.108), where LiteLLM allows a local estimate at all. Any other answer or error stays as it
+    came. True when the step was found (in LiteLLM's proxy, which has loaded this hook); False elsewhere (nothing to do:
+    the proxy is not imported for it)."""
+    import sys
+
+    proxy = sys.modules.get("litellm.proxy.proxy_server")
+    count = getattr(proxy, "_provider_token_count", None)
+    if count is None or getattr(count, "_bn_counts_locally_when_refused", False):
+        return count is not None
+
+    async def provider_count_or_local(*args, **kwargs):
+        try:
+            return await count(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001 — only the refusal is answered here; everything else is raised as it was
+            if (getattr(e, "type", None) == "token_counting_error" and str(getattr(e, "code", "")) in ("401", "403")
+                    and kwargs.get("local_estimate_allowed") is True):
+                if not _refused_count_noted:
+                    _refused_count_noted.append(True)
+                    import logging
+                    logging.getLogger("LiteLLM Proxy").warning(
+                        "DevOS ADE: the provider refused to count tokens (%s): LiteLLM's local estimate answers the count "
+                        "(this note once per process)", e.code)
+                return None
+            raise
+
+    provider_count_or_local._bn_counts_locally_when_refused = True
+    proxy._provider_token_count = provider_count_or_local
+    return True
+
+
+_refused_count_noted: list = []
+try:
+    counts_locally_when_refused = count_locally_when_refused()   # (as LiteLLM loads this hook: before its first count)
+except Exception:  # noqa: BLE001 — LiteLLM's own answer then stands
+    counts_locally_when_refused = False

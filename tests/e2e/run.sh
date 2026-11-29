@@ -495,6 +495,10 @@ printf 'gateway-models\t%s\n' "$(code -H "Authorization: Bearer $ANTHROPIC_AUTH_
 # Claude Code's token count, within the key's routes (no model call)
 printf 'gateway-count-tokens\t%s\n' "$(code -X POST -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H 'Content-Type: application/json' \
   -d "{\"model\":\"$ANTHROPIC_DEFAULT_HAIKU_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" $g/v1/messages/count_tokens)"
+# (its answer when it is not a count, for the log: one line, with any ARN and account number cut out)
+printf 'gateway-count-tokens-said\t%s\n' "$(curl -s -m 20 -X POST -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"$ANTHROPIC_DEFAULT_HAIKU_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" $g/v1/messages/count_tokens 2>/dev/null \
+  | tr -d '\n' | sed -E 's/arn:[^" ]*/<arn>/g; s/[0-9]{12}/<acct>/g' | cut -c1-400)"
 # LiteLLM's admin UI and API, and the Bedrock pass-through that signs with the stack's AWS credentials: not here
 printf 'gateway-ui\t%s\n' "$(code $g/ui/)"
 printf 'gateway-key-generate\t%s\n' "$(code -X POST -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" $g/key/generate)"
