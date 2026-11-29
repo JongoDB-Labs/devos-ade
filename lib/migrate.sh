@@ -825,11 +825,14 @@ mg_step_record() {
   if declare -F rt_state >/dev/null; then
     for db in $(ls "$MG_DIR/.state/runtimes" 2>/dev/null); do [ "$(rt_state "$db" 2>/dev/null)" != running ] || mg_put "rt.$db" running; done
   fi
-  # which installed runtimes' programs run now (rtok.ID 1 or 0): after the move a 0 is said, not counted — one that did not
-  # run before is not the move's doing. Only a recorded 0 relaxes the check: no rtok.ID (a marker of an earlier build) is strict.
+  # which installed runtimes' programs run now (rtok.ID 1, 0, or t): after the move a 0 is said, not counted — one that did
+  # not run before is not the move's doing. Only a recorded 0 relaxes the check: no rtok.ID (a marker of an earlier build)
+  # is strict, and so is t — it only ran out of time (a busy Mac), so whether it ran is not known (JON-949)
+  local r
   for db in "$MG_DIR"/.state/runtimes/*/ "$MG_DIR/.state/mlx/"; do
     [ -d "$db" ] || continue; db="${db%/}"
-    if mg_rt_ok "${db##*/}" "$db"; then mg_put "rtok.${db##*/}" 1; else mg_put "rtok.${db##*/}" 0; fi
+    r=0; mg_rt_ok "${db##*/}" "$db" || r=$?
+    case "$r" in 0) mg_put "rtok.${db##*/}" 1 ;; 3) mg_put "rtok.${db##*/}" t ;; *) mg_put "rtok.${db##*/}" 0 ;; esac
   done
   for db in $(mg_pg_dbs "$MG_OLD_PROJECT"); do
     out="$(mg_pg_counts "$MG_OLD_PROJECT" "$db")" && [ -n "$out" ] || { n=-1; break; }
@@ -852,7 +855,8 @@ mg_rt_bin() {
 }
 # mg_run_limited SECONDS CMD… — a version command must not hang the update. Its status is the one its own subshell writes
 # down, never wait's answer: under load bash 3.2 once answered 0 for a program that exited 3, and that 0 let the old copy
-# go. Nothing written in time (it hung, or could not start) is a failure; one that hangs is stopped, with its subshell.
+# go. -> 0 it ran and exited 0; 1 it failed (another status, or it could not start); 3 it did not answer within the limit
+# (it hung, or the computer was too busy), and was stopped, with its subshell — said apart, JON-949.
 mg_run_limited() {
   local t="$1" pid end f st was; shift
   was="$(set +u; printf '%s' "$!")"   # (bash 3.2's set -u stops on a $! with no job before it)
@@ -866,7 +870,7 @@ mg_run_limited() {
     [ "$SECONDS" -lt "$end" ] || {
       # shellcheck disable=SC2046  # (the subshell's children, one pid a word)
       kill $(ps -A -o pid= -o ppid= | awk -v p="$pid" '$2 == p { print $1 }') "$pid" 2>/dev/null
-      wait "$pid" 2>/dev/null; rm -f "$f"; return 1
+      wait "$pid" 2>/dev/null; rm -f "$f"; return 3
     }
     sleep 0.2
   done
@@ -874,17 +878,22 @@ mg_run_limited() {
   [ "$st" = 0 ]
 }
 # mg_rt_ok ID DIR -> 0 when the runtime's program runs from DIR (its version command; MLX: mlx_lm imports), 1 when not
-# (MG_RT_WHY says why), 2 when there is nothing to run (no program found)
+# (MG_RT_WHY says why), 2 when there is nothing to run (no program found), 3 when it did not answer within the limit
+# (MG_RT_LIMIT seconds, 20)
 mg_rt_ok() {
-  local id="$1" d="$2" bin
+  local id="$1" d="$2" bin r=0 t="${MG_RT_LIMIT:-20}"
   bin="$(mg_rt_bin "$id" "$d")"; MG_RT_WHY=''
   [ -n "$bin" ] || return 2
   [ -x "$bin" ] || { MG_RT_WHY="runtime $id: its program $bin is not there or cannot run"; return 1; }
-  if [ "$id" = mlx ]; then
-    mg_run_limited 20 "$bin" -I -c 'import mlx_lm' || { MG_RT_WHY="runtime mlx: $bin cannot import mlx_lm from the moved folder"; return 1; }
-    return 0
-  fi
-  mg_run_limited 20 "$bin" --version || { MG_RT_WHY="runtime $id: $bin --version does not run from the moved folder"; return 1; }
+  if [ "$id" = mlx ]; then mg_run_limited "$t" "$bin" -I -c 'import mlx_lm' || r=$?
+  else mg_run_limited "$t" "$bin" --version || r=$?; fi
+  case "$r" in
+    0) return 0 ;;
+    3) MG_RT_WHY="runtime $id: $bin did not answer within $t s"; return 3 ;;
+  esac
+  if [ "$id" = mlx ]; then MG_RT_WHY="runtime mlx: $bin cannot import mlx_lm from the moved folder"
+  else MG_RT_WHY="runtime $id: $bin --version does not run from the moved folder"; fi
+  return 1
 }
 # mg_check_runtimes — each installed runtime's program that ran before the update (rtok.ID, step 'record') runs from the moved
 # folder, and a runtime that was running before the update is running after it. One that did not run before is said, not counted.
@@ -897,7 +906,13 @@ mg_check_runtimes() {
     case "$r" in
       2) # (nothing was checked: said, never counted as checked; an empty folder of a runtime that is not installed is nothing)
         [ -n "$(ls -A "$d" 2>/dev/null)" ] && { MG_VERIFY_NOTE="${MG_VERIFY_NOTE:+$MG_VERIFY_NOTE; }runtime $id: its program was not found, so it was not checked"; warn "migration: runtime $id: its program was not found, so it was not checked"; } ;;
-      1) [ "$(mg_get "rtok.$id")" = 0 ] || { MG_VERIFY_WHY="$MG_RT_WHY"; return 1; }
+      1|3)
+        case "$(mg_get "rtok.$id")" in
+          0) ;;
+          # (it only ran out of time before the update: whether it ran then is not known, so the move is not excused)
+          t) MG_VERIFY_WHY="$MG_RT_WHY (and it did not answer in time before the update: whether the move broke it cannot be told)"; return 1 ;;
+          *) MG_VERIFY_WHY="$MG_RT_WHY"; return 1 ;;
+        esac
         MG_VERIFY_NOTE="${MG_VERIFY_NOTE:+$MG_VERIFY_NOTE; }$MG_RT_WHY (it did not run before the update either)"
         warn "migration: $MG_RT_WHY — it did not run before the update either, so the move is not why" ;;
     esac

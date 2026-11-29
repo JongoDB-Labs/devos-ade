@@ -729,9 +729,9 @@ test_each_failed_check_keeps_the_old_copy_and_says_why() {
     migrate_update_finish > "$TMP/out" 2>&1
     { assert_contains "$(cat "$TMP/out")" "KEPT" && assert_contains "$(cat "$TMP/out")" "$why"; } || { echo "$case: the old copy was not kept for it" >&2; return 1; }
     [ -d "$DK/vol/${OLDP}_pgdata" ] && [ -d "$DK/vol/${OLDP}_owui" ] && grep -q "^$OLDP/portal:local" "$DK/images" || { echo "$case: the old copy was touched" >&2; return 1; }
-    assert_eq "$(_get old_copy)" kept
+    assert_eq "$(_get old_copy)" kept || { echo "$case: the marker does not say kept" >&2; return 1; }
     ! grep -E "^volume rm ${OLDP}_|^rmi " "$DK/log" || { echo "$case: something was deleted" >&2; return 1; }
-    assert_contains "$(migrate_backup_line)" "KEPT"
+    assert_contains "$(migrate_backup_line)" "KEPT" || { echo "$case: the backup line does not say KEPT" >&2; return 1; }
   done
 }
 test_a_runtimes_check_takes_the_programs_own_status_never_waits_answer() {
@@ -749,6 +749,36 @@ test_a_runtimes_check_takes_the_programs_own_status_never_waits_answer() {
   p="$(cat "$TMP/hung")"; i=0
   while mg_alive "$p" && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
   ! mg_alive "$p" || { kill "$p" 2>/dev/null; echo "the hung program was left running" >&2; return 1; }
+}
+test_a_runtimes_check_says_a_program_that_ran_out_of_time_apart_from_one_that_failed() {
+  # (JON-949: 3 = it did not answer within the limit, 1 = it failed — exited non-zero, or could not start)
+  local r
+  r=0; mg_run_limited 1 sh -c 'exec sleep 30' || r=$?; assert_eq "$r" 3
+  r=0; mg_run_limited 5 sh -c 'exit 3' || r=$?; assert_eq "$r" 1
+  r=0; mg_run_limited 5 "$TMP/not-there" || r=$?; assert_eq "$r" 1
+  r=0; mg_run_limited 5 sh -c 'exit 0' || r=$?; assert_eq "$r" 0
+}
+test_a_runtime_that_ran_out_of_time_before_the_move_never_excuses_a_failure_after_it() {
+  # (JON-949: under load a version check that only ran out of time was recorded as "did not run", and that excused a
+  # runtime the move really broke: the old copy went)
+  _mg_env; _mg_pg_setup
+  mkdir -p "$INST/.state/runtimes/llamacpp/bin"; printf '#!/bin/sh\nexec sleep 30\n' > "$INST/.state/runtimes/llamacpp/bin/llama-server"
+  chmod +x "$INST/.state/runtimes/llamacpp/bin/llama-server"
+  MG_RT_LIMIT=1 _mg_run 2>/dev/null; printf 'd1 %s postgres\n' "$NEWP" >> "$DK/containers"
+  assert_eq "$(_get rtok.llamacpp)" t
+  printf '#!/bin/sh\nexit 3\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
+  migrate_update_finish > "$TMP/out" 2>&1
+  assert_contains "$(cat "$TMP/out")" "KEPT"
+  assert_contains "$(cat "$TMP/out")" "did not answer in time before the update"
+  assert_eq "$(_get old_copy)" kept
+  ! grep -E "^volume rm ${OLDP}_|^rmi " "$DK/log"
+  # (one that answers after the move is fine, whatever it did before)
+  printf '#!/bin/sh\nexit 0\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
+  mg_init; MG_DIR="$NEW"; MG_VERIFY_WHY=''; mg_check_runtimes || { echo "a runtime that answers now: $MG_VERIFY_WHY" >&2; return 1; }
+  # (one that ran out of time after the move too: still not excused — whether the move broke it cannot be told)
+  printf '#!/bin/sh\nexec sleep 30\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
+  MG_VERIFY_WHY=''; ! MG_RT_LIMIT=1 mg_check_runtimes 2>/dev/null
+  assert_contains "$MG_VERIFY_WHY" "did not answer within 1 s"
 }
 test_a_runtimes_check_limit_is_wall_clock_time_even_when_each_look_is_slow() {
   # (JON-1377: the limit counted 0.2 s turns, so on a busy Mac, where each look took far longer, a 1 s limit took 23 s:
