@@ -391,6 +391,69 @@ test('Claude on your plan has its own plugin record: a plugin installed for Bedr
   assert.equal(d.plan.reason, 'plan-plugins'); assert.deepEqual(d.plan.sources, USER_SOURCES);
 });
 
+test('a trust is per Claude account (JON-1057): trust on claude:work holds on claude:work; the first account is judged on its own record, and one account\'s trust never makes another\'s', async () => {
+  const crypto = await import('node:crypto');
+  const { makeTrust, hashOf, ALL_SOURCES, USER_SOURCES } = await import('../server/trust.mjs');
+  const { TRUST_EPOCH } = await import('../server/projects.mjs');
+  const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+  const text = '{"enabledPlugins": {"fmt@acme": true}}';
+  const files = [{ name: '.claude/settings.json', type: 'file', size: text.length, sha256: sha(text), text, target: null, at: '', surface: '.claude' }];
+  const inst = (version) => ({ id: 'fmt@acme', installed: true, versions: [{ version, commit: null }] });
+  const bed = { list: [inst('1.0.0')], registry: 'ok' };
+  // each account's own plugin record (null: the first account's)
+  const plans = { null: { list: [inst('2.0.0')], registry: 'ok' }, work: { list: [inst('3.0.0')], registry: 'ok' }, spare: { list: [inst('3.0.0')], registry: 'ok' } };
+  const call = async (req) => {
+    const plan = plans[req.account ?? null];
+    return { result: { files: req.text === false ? files.map(({ text: _t, ...f }) => f) : files, hash: hashOf(files, bed), verifiable: true, over: null,
+      plugins: bed.list, registry: bed.registry, planPlugins: plan.list, planRegistry: plan.registry, planHash: hashOf(files, plan) } };
+  };
+  const rec = { id: 'p1', root: 'proj', name: 'proj', trust: null };
+  // (the store as projects.mjs keeps it: the first account's planHash, each named account's in planHashes)
+  const trust = makeTrust({ call, store: () => ({ list: () => [rec],
+    trust: (id, hash, planHash, _agent, { account = null } = {}) => {
+      if (!hash) { rec.trust = null; return; }
+      const prev = rec.trust && rec.trust.hash === hash ? rec.trust : {};
+      rec.trust = account ? { hash, at: 1, epoch: TRUST_EPOCH, ...(prev.planHash === undefined ? {} : { planHash: prev.planHash }),
+        planHashes: { ...(prev.planHashes ?? {}), [account]: planHash } }
+        : { hash, at: 1, epoch: TRUST_EPOCH, ...(planHash === undefined ? {} : { planHash }), ...(prev.planHashes ? { planHashes: prev.planHashes } : {}) };
+    } }) });
+  const cwd = '/workspace/proj';
+  // trusted from the dialog of claude:work
+  const vw = await trust.view(rec, 'work');
+  assert.notEqual(vw.hash, (await trust.view(rec)).hash, 'what the dialog confirms is for that account');
+  assert.match((await trust.trust(rec, (await trust.view(rec)).hash, 'work')).conflict, /changed since you looked/, 'the first account\'s dialog does not confirm for work');
+  assert.equal((await trust.trust(rec, vw.hash, 'work')).conflict, null);
+  assert.equal(rec.trust.planHashes.work, hashOf(files, plans.work));
+  let d = await trust.decide(cwd, 'work');
+  assert.equal(d.plan.state, 'trusted'); assert.deepEqual(d.plan.sources, ALL_SOURCES);
+  // the first account has its own record: not trusted by work's trust
+  d = await trust.decide(cwd);
+  assert.equal(d.plan.state, 'changed', 'judged on its own record (no hash of its own recorded)');
+  assert.deepEqual(d.plan.sources, USER_SOURCES);
+  // another named account with the very same plugins: not trusted either
+  d = await trust.decide(cwd, 'spare');
+  assert.notEqual(d.plan.state, 'trusted'); assert.deepEqual(d.plan.sources, USER_SOURCES);
+  // work's record changed: looked at again there
+  plans.work = { list: [inst('3.1.0')], registry: 'ok' };
+  d = await trust.decide(cwd, 'work'); assert.equal(d.plan.state, 'changed');
+  plans.work = { list: [inst('3.0.0')], registry: 'ok' };
+  // trusted on the first account: its own entry; work's stays; Bedrock's is not touched
+  const v1 = await trust.view(rec);
+  assert.equal((await trust.trust(rec, v1.hash)).conflict, null);
+  d = await trust.decide(cwd);
+  assert.equal(d.plan.state, 'trusted'); assert.equal(d.state, 'trusted');
+  assert.equal((await trust.decide(cwd, 'work')).plan.state, 'trusted');
+  assert.notEqual((await trust.decide(cwd, 'spare')).plan.state, 'trusted');
+  // a malformed or unknown account fails closed
+  d = await trust.decide(cwd, 'Work/..');
+  assert.equal(d.state, 'unchecked'); assert.deepEqual(d.plan.sources, USER_SOURCES);
+  assert.match((await trust.trust(rec, vw.hash, '../x')).conflict, /not an account name/);
+  // an old record (only the first account's planHash, no map): the first account stays trusted, a named one is not
+  rec.trust = { hash: rec.trust.hash, at: 1, epoch: TRUST_EPOCH, planHash: hashOf(files, plans.null) };
+  assert.equal((await trust.decide(cwd)).plan.state, 'trusted');
+  assert.notEqual((await trust.decide(cwd, 'work')).plan.state, 'trusted');
+});
+
 test('a row\'s place is fixed by its name: no other folder and surface fit it, so whose each file is (shown in the dialog) is covered by the names Trust confirms', async () => {
   const { placeOf } = await import('../server/trust.mjs');
   const ROOT = '/workspace/mono/app';

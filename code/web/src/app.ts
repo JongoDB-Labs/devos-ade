@@ -1610,7 +1610,7 @@ async function askThenOpen(id: string, opts: NewSessionOptions): Promise<string 
   if (opts.harness && opts.harness !== 'bedrock' && opts.harness !== 'claude') return (await settingsHold(opts.harness, id, opts)) ? null : openNew(opts);
   let state: SettingsState | null = null;
   try {
-    const v = await api.getProjectSettings(id);
+    const v = await api.getProjectSettings(id, opts.harness === 'claude' ? opts.account : undefined);
     noteProjectSettings(id, v.state);
     state = settingsStateFor(v, opts.harness);
   } catch {
@@ -2611,9 +2611,9 @@ function settingsHint(id: string): void {
 
 /** Trust a project's own Claude Code settings as shown (hash: what the dialog showed) — or, trust false, no longer.
  *  -> '' or why not */
-export async function setProjectTrust(id: string, hash: string | null, trust: boolean): Promise<Problem | null> {
+export async function setProjectTrust(id: string, hash: string | null, trust: boolean, account?: string): Promise<Problem | null> {
   try {
-    await api.trustProject(id, hash, trust);
+    await api.trustProject(id, hash, trust, account);
     await refreshProjects();
     const name = get().projects.find((p) => p.id === id)?.name ?? 'The project';
     toast(trust ? `${name}: its own Claude Code settings apply now — to new sessions there, and to open ones from their next prompt (Claude Code restarts for it).`

@@ -1064,16 +1064,18 @@ function SettingsDialog({ id, start, onClose }: { id: string; start?: NewSession
   const [busy, setBusy] = useState(false);
   // the entries that need a careful look, opened in full (Trust waits until every one was)
   const [opened, setOpened] = useState<Set<string>>(new Set());
+  // (a plan session on a named Claude account: the dialog and its trust are for that account's own plugin record)
+  const account = start?.harness === 'claude' ? start.account : undefined;
   useEffect(() => {
     let live = true;
-    api.getProjectSettings(id).then((x) => { if (live) { setV(x); noteProjectSettings(id, x.state); } }, (e) => live && setErr(api.problemOf(e)));
+    api.getProjectSettings(id, account).then((x) => { if (live) { setV(x); noteProjectSettings(id, x.state); } }, (e) => live && setErr(api.problemOf(e)));
     return () => { live = false; };
-  }, [id]);
+  }, [id, account]);
   if (!p) return null;
   const go = async (trust: boolean | null) => {
     setBusy(true);
     setErr(null);
-    const e = trust === null ? '' : await setProjectTrust(id, v?.hash ?? null, trust);
+    const e = trust === null ? '' : await setProjectTrust(id, v?.hash ?? null, trust, account);
     setBusy(false);
     if (e) return setErr(e);
     onClose();

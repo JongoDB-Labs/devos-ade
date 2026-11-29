@@ -26,7 +26,7 @@ import { makeTermLink, makeProjectAnswer } from './termlink.mjs';
 import { NEVER_ASKS, CLAUDE_SAID, sandboxWords } from './said.mjs';
 import { SandboxError } from './spawn-client.mjs';
 import { Titler, makeTitleMaker, notTitled } from './titles.mjs';
-import { Projects, ProjectError, projectIdOk, WS, absOf } from './projects.mjs';
+import { Projects, ProjectError, projectIdOk, WS, absOf, PLAN_ACCOUNT } from './projects.mjs';
 import { UserPrefs, PrefsError } from './userprefs.mjs';
 import { makeTrust } from './trust.mjs';
 import { Imports, ImportError } from './import-sessions.mjs';
@@ -566,18 +566,21 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
     if ((mm = /^\/api\/projects\/(ws|p_[0-9a-f]{8})(?:\/(sessions|terminal|git-init|settings|trust|export))?$/.exec(p))) {
       const id = mm[1], what = mm[2] || '';
       // its own Claude Code settings: what they set, and your trust in exactly these files (or no longer)
-      if (what === 'settings' && m === 'GET') return send(res, 200, await trust.view(recordOf(id)));
+      // (account: the named Claude account the page is for — the first account's when none)
+      const acct = (v) => { if (v === undefined || v === null || v === '') return null; if (typeof v !== 'string' || !PLAN_ACCOUNT.test(v)) throw new HttpError(400, 'not an account name'); return v; };
+      if (what === 'settings' && m === 'GET') return send(res, 200, await trust.view(recordOf(id), acct(q.get('account'))));
       if (what === 'trust' && (m === 'POST' || m === 'DELETE')) {
         const rec = recordOf(id);
         if (rec.id === 'ws') throw new HttpError(400, 'the Workspace\'s own settings always apply (as they did before projects)');
         // (its open sessions there restart at their next prompt, with the configuration decided anew)
         const dirty = () => { for (const s of mgr.sessions.values()) if (s.open && s.cwd === absOf(rec.root)) s.settingsDirty = true; };
-        if (m === 'DELETE') { await trust.untrust(rec); dirty(); return send(res, 200, await trust.view(proj().get(id))); }
+        if (m === 'DELETE') { await trust.untrust(rec); dirty(); return send(res, 200, await trust.view(proj().get(id), acct(q.get('account')))); }
         const b = await readJson(req);
-        const r = await trust.trust(rec, typeof b.hash === 'string' ? b.hash : '');
+        const account = acct(b.account);
+        const r = await trust.trust(rec, typeof b.hash === 'string' ? b.hash : '', account);
         if (r.conflict) throw new HttpError(409, r.conflict);
         dirty();
-        return send(res, 200, await trust.view(proj().get(id)));
+        return send(res, 200, await trust.view(proj().get(id), account));
       }
       if (!what && m === 'POST') return send(res, 200, api.renameProject(id, await readJson(req)));
       if (!what && m === 'DELETE') return send(res, 200, await api.removeProject(id, { trash: q.get('trash') === '1', confirm: q.get('confirm') }));

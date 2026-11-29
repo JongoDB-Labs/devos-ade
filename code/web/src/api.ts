@@ -1024,16 +1024,17 @@ export async function projectGitInit(id: string): Promise<void> {
   await request('POST', `/api/projects/${id}/git-init`);
 }
 /** A project's own Claude Code settings: what they set, and whether they apply. */
-export async function getProjectSettings(id: string): Promise<SettingsView> {
+export async function getProjectSettings(id: string, account?: string): Promise<SettingsView> {
   if (!projectIdOk(id)) throw new ApiError(400, 'bad project id');
-  const v = normSettingsView(await request('GET', `/api/projects/${id}/settings`));
+  const v = normSettingsView(await request('GET', `/api/projects/${id}/settings${account ? `?account=${encodeURIComponent(account)}` : ''}`));
   if (!v) throw new ApiError(502, 'the answer about its settings does not fit');
   return v;
 }
 /** Trust them as shown (hash: the view's) — or, trust false, no longer. */
-export async function trustProject(id: string, hash: string | null, trust = true): Promise<SettingsView> {
+export async function trustProject(id: string, hash: string | null, trust = true, account?: string): Promise<SettingsView> {
   if (!projectIdOk(id)) throw new ApiError(400, 'bad project id');
-  const v = normSettingsView(trust ? await request('POST', `/api/projects/${id}/trust`, { hash }) : await request('DELETE', `/api/projects/${id}/trust`));
+  const v = normSettingsView(trust ? await request('POST', `/api/projects/${id}/trust`, { hash, ...(account ? { account } : {}) })
+    : await request('DELETE', `/api/projects/${id}/trust${account ? `?account=${encodeURIComponent(account)}` : ''}`));
   if (!v) throw new ApiError(502, 'the answer about its settings does not fit');
   return v;
 }

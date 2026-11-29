@@ -139,6 +139,35 @@ test('trust: a project keeps the hash of its own settings you trusted (or none);
   assert.equal(s.get(a.id).trust, undefined, 'a trust that does not fit is dropped');
 });
 
+test('trust per account (JON-1057): a named account has its own plan hash; an old record keeps working; a bad entry on load is dropped; re-trusting on other files resets them', () => {
+  const s = store();
+  const a = s.add({ root: 'cloned' });
+  const H = 'c'.repeat(64), P1 = 'd'.repeat(64), PW = 'e'.repeat(64), PO = 'f'.repeat(64);
+  assert.deepEqual(s.trust(a.id, H, P1).trust, { hash: H, at: 1_700_000_000_000, epoch: TRUST_EPOCH, planHash: P1 }, 'the first account: the record as before');
+  // trust on claude:work: its own entry, the first account's left as it was while the files are the same
+  assert.deepEqual(s.trust(a.id, H, PW, undefined, { account: 'work' }).trust, { hash: H, at: 1_700_000_000_000, epoch: TRUST_EPOCH, planHash: P1, planHashes: { work: PW } });
+  assert.deepEqual(s.trust(a.id, H, null, undefined, { account: 'other' }).trust.planHashes, { work: PW, other: null });
+  assert.equal(s.trust(a.id, H, P1).trust.planHashes.work, PW, 'trusting again on the first account keeps the others (same files)');
+  // the files changed: nothing of the others carries over
+  const H2 = 'a'.repeat(64);
+  assert.deepEqual(s.trust(a.id, H2, PO, undefined, { account: 'work' }).trust, { hash: H2, at: 1_700_000_000_000, epoch: TRUST_EPOCH, planHashes: { work: PO } });
+  assert.equal(s.trust(a.id, H2, undefined, undefined, { account: 'work' }).trust.planHashes, undefined, 'no plugin for it: no entry');
+  for (const bad of ['', 'Work', 'a b', 7, '../x']) assert.throws(() => s.trust(a.id, H, PW, undefined, { account: bad }), (e) => e.status === 400, String(bad));
+  assert.throws(() => s.trust(a.id, H, 'x', undefined, { account: 'work' }), (e) => e.status === 400);
+  // on load: each entry checked; a name or hash that does not fit, or more than the cap, dropped
+  s.trust(a.id, H, P1);
+  const v = JSON.parse(fs.readFileSync(s.jsonFile, 'utf8'));
+  const many = Object.fromEntries(Array.from({ length: 12 }, (_, k) => [`a${k}`, PW]));
+  v.projects[0].trust.planHashes = { work: PW, Bad: PW, evil: 'nope', nul: null, ...many };
+  fs.writeFileSync(s.jsonFile, JSON.stringify(v));
+  const got = s.get(a.id).trust.planHashes;
+  assert.equal(got.work, PW); assert.equal(got.nul, null); assert.ok(!('Bad' in got) && !('evil' in got));
+  assert.ok(Object.keys(got).length <= 8);
+  v.projects[0].trust.planHashes = 'nope';
+  fs.writeFileSync(s.jsonFile, JSON.stringify(v));
+  assert.deepEqual(s.get(a.id).trust, { hash: H, at: 1_700_000_000_000, epoch: TRUST_EPOCH, planHash: P1 }, 'a malformed map: dropped, the rest as it was (old records have none)');
+});
+
 test('carryTrust: v0.23.0\'s trust (epoch 2) carried over only while it is still the one stored — compared and written at once', () => {
   const s = store();
   const a = s.add({ root: 'old' });

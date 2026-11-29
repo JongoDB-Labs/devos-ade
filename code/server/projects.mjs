@@ -32,6 +32,20 @@ const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const NAME_MAX = 80, ROOT_BYTES = 160, ROOT_DEPTH = 4, SEGMENT_MAX = 100;
 const ID = /^p_[0-9a-f]{8}$/;
 const SHA = /^[0-9a-f]{64}$/;
+// a named Claude account's name (the one sessions.mjs checks), and how many of them a trust keeps a plan hash for
+export const PLAN_ACCOUNT = /^[a-z0-9][a-z0-9-]{0,19}$/;
+export const PLAN_ACCOUNTS_MAX = 8;
+// planHashesOf(v) -> {NAME: sha|null} as stored (each name and hash checked, at most PLAN_ACCOUNTS_MAX: one that does
+// not fit is dropped — that account is judged on the trust's own hash then, never on another's), or undefined
+const planHashesOf = (v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out = {};
+  for (const [k, h] of Object.entries(v)) {
+    if (Object.keys(out).length >= PLAN_ACCOUNTS_MAX) break;
+    if (PLAN_ACCOUNT.test(k) && (h === null || (typeof h === 'string' && SHA.test(h)))) out[k] = h;
+  }
+  return Object.keys(out).length ? out : undefined;
+};
 // (names and folders are shown as text; these would turn the text around, break its line or hide in it: controls,
 // direction marks and isolates, zero-width and invisible operators, line and paragraph separators, tag characters)
 // eslint-disable-next-line no-control-regex
@@ -186,6 +200,7 @@ export class Projects {
       if (p.trust && SHA.test(p.trust.hash) && Number.isInteger(p.trust.at) && p.trust.at > 0) {
         rec.trust = { hash: p.trust.hash, at: p.trust.at, ...(Number.isInteger(p.trust.epoch) ? { epoch: p.trust.epoch } : {}),
           ...(p.trust.planHash === null || SHA.test(p.trust.planHash ?? '') ? { planHash: p.trust.planHash } : {}),
+          ...(planHashesOf(p.trust.planHashes) ? { planHashes: planHashesOf(p.trust.planHashes) } : {}),
           ...(p.trust.agentHash === null || SHA.test(p.trust.agentHash ?? '') ? { agentHash: p.trust.agentHash } : {}) };
       }
       projects.push(rec);
@@ -197,6 +212,7 @@ export class Projects {
       if (ID.test(k) && t && SHA.test(t.hash) && Number.isInteger(t.at) && t.at > 0) {
         hostTrust[k] = { hash: t.hash, at: t.at, ...(Number.isInteger(t.epoch) ? { epoch: t.epoch } : {}),
           ...(t.planHash === null || SHA.test(t.planHash ?? '') ? { planHash: t.planHash } : {}),
+          ...(planHashesOf(t.planHashes) ? { planHashes: planHashesOf(t.planHashes) } : {}),
           ...(t.agentHash === null || SHA.test(t.agentHash ?? '') ? { agentHash: t.agentHash } : {}) };
       }
     }
@@ -381,26 +397,38 @@ export class Projects {
    *  with the plugins Claude on your plan has installed (its own record), or null — the plugins they turn on are not
    *  all installed there: its sessions start with your own settings only; undefined: the same as hash (no plugin).
    *  agentHash: the other tools' part (what your subscriptions' agents read besides), or null — not trusted with it:
-   *  agents do not start there */
-  trust(id, hash, planHash = undefined, agentHash = undefined, { at = null } = {}) {
+   *  agents do not start there. account: a named Claude account (not the first) the plan hash was read on — kept
+   *  beside the first account's (planHashes), the first's left as it was while the files' hash is the same */
+  trust(id, hash, planHash = undefined, agentHash = undefined, { at = null, account = null } = {}) {
+    if (account !== null && !(typeof account === 'string' && PLAN_ACCOUNT.test(account))) throw new ProjectError(400, 'bad account');
     if (id === WORKSPACE_ID) throw new ProjectError(400, 'the Workspace\'s own settings always apply (as they did before projects)');
     if (hash !== null && !SHA.test(hash ?? '')) throw new ProjectError(400, 'bad hash');
     if (planHash !== undefined && planHash !== null && !SHA.test(planHash)) throw new ProjectError(400, 'bad hash');
     if (agentHash !== undefined && agentHash !== null && !SHA.test(agentHash)) throw new ProjectError(400, 'bad hash');
-    const plan = { ...(planHash === undefined ? {} : { planHash }), ...(agentHash === undefined ? {} : { agentHash }) };
+    // (before: the trust this one replaces — its plan hashes carry over only while the files' hash is the same)
+    const planOf = (before) => {
+      const same = !!before && before.hash === hash && before.epoch === TRUST_EPOCH;
+      if (account === null) return { ...(planHash === undefined ? {} : { planHash }), ...(same && before.planHashes ? { planHashes: before.planHashes } : {}),
+        ...(agentHash === undefined ? {} : { agentHash }) };
+      const kept = same ? { ...(before.planHashes ?? {}) } : {};
+      if (planHash === undefined) delete kept[account]; else kept[account] = planHash;
+      const hashes = planHashesOf(kept);
+      return { ...(same && before.planHash !== undefined ? { planHash: before.planHash } : {}), ...(hashes ? { planHashes: hashes } : {}),
+        ...(agentHash === undefined ? {} : { agentHash }) };
+    };
     // (when: now — or, for a trust carried over from an earlier reading as it was, the time it was given)
     const when = Number.isFinite(at) && at > 0 ? at : this.now();
     const h = this.hostRecords().find((x) => x.id === id && !x.gone);
     if (h) {
       return this.update((v) => {
-        if (hash === null) delete v.hostTrust[id]; else v.hostTrust[id] = { hash, at: when, epoch: TRUST_EPOCH, ...plan };
+        if (hash === null) delete v.hostTrust[id]; else v.hostTrust[id] = { hash, at: when, epoch: TRUST_EPOCH, ...planOf(v.hostTrust[id]) };
         return { ...h, ...(hash === null ? { trust: undefined } : { trust: { ...v.hostTrust[id] } }) };
       });
     }
     return this.update((v) => {
       const p = v.projects.find((x) => x.id === id);
       if (!p) throw new ProjectError(404, 'no such project (it was removed?)');
-      if (hash === null) delete p.trust; else p.trust = { hash, at: when, epoch: TRUST_EPOCH, ...plan };
+      if (hash === null) delete p.trust; else p.trust = { hash, at: when, epoch: TRUST_EPOCH, ...planOf(p.trust) };
       return { ...p };
     });
   }

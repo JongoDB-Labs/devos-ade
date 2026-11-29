@@ -17,7 +17,7 @@
 // agent session starts in a project's folder only while that trust holds (SessionManager.agentSettingsCheck).
 import crypto from 'node:crypto';
 import { short, str } from './validate.mjs';
-import { WS, WORKSPACE_ID, absOf, TRUST_EPOCH } from './projects.mjs';
+import { WS, WORKSPACE_ID, absOf, TRUST_EPOCH, PLAN_ACCOUNT } from './projects.mjs';
 
 export const ALL_SOURCES = Object.freeze(['user', 'project', 'local']);
 export const USER_SOURCES = Object.freeze(['user']);
@@ -785,8 +785,9 @@ export const EMPTY_HASH = sha256('');
 // so a change to any between it and Trust is a change
 // (agents: whether the other tools' part is confirmed too — said apart, so the two never match, even when that part
 // has nothing of its own but Claude Code's plugins)
-const confirmOf = (rec, r, agentsTrusted) => sha256(JSON.stringify({ project: rec.id, epoch: TRUST_EPOCH, hash: r.hash, planHash: r.planHash,
-  agentHash: agentsTrusted ? r.agentHash : null, agents: agentsTrusted === true }));
+// (account: the named Claude account the dialog is for — said in it only then, so the first account's is as it was)
+const confirmOf = (rec, r, agentsTrusted, account = null) => sha256(JSON.stringify({ project: rec.id, epoch: TRUST_EPOCH, hash: r.hash, planHash: r.planHash,
+  agentHash: agentsTrusted ? r.agentHash : null, agents: agentsTrusted === true, ...(account ? { account } : {}) }));
 
 export function makeTrust({ call, store, log = () => {} }) {
   // each project's state as last looked at (a start's decision, the dialog, a trust) — for the list only; a decision is
@@ -841,11 +842,14 @@ export function makeTrust({ call, store, log = () => {} }) {
   // the states of a reading against a record: Claude Code's (state), Claude on your plan's (planState, reason
   // plan-plugins when its own record lacks a plugin they turn on), the other tools' part alone (agentPart), and an
   // agent's (agentState: both parts — Claude Code's first)
-  const statesOf = (rec, r, workspace = false) => {
+  // (account: a named Claude account's plan hash is its own entry — never the first account's, never another's; none
+  // recorded for it: the trust's own hash, as for a project with no plugin)
+  const statesOf = (rec, r, workspace = false, account = null) => {
     const t = rec?.trust;
     const state = stateOf({ workspace, present: r.present, hash: r.hash, trust: t, verifiable: r.verifiable });
     // Claude on your plan: the trust's own plan hash (none recorded: the same as its hash — no plugin then)
-    const planTrust = t ? { ...t, hash: t.planHash === undefined ? t.hash : t.planHash } : t;
+    const own = !account ? t?.planHash : t?.planHashes && Object.hasOwn(t.planHashes, account) ? t.planHashes[account] : undefined;
+    const planTrust = t ? { ...t, hash: own === undefined ? t.hash : own } : t;
     let planState = stateOf({ workspace, present: r.present, hash: r.planHash, trust: planTrust, verifiable: r.verifiable });
     const missing = planMissing(r.planPlugins);
     // (a plugin turned on that it has not installed: never applied for it, whatever the trust — said why)
@@ -897,6 +901,10 @@ export function makeTrust({ call, store, log = () => {} }) {
     } catch { return rec; }
   }
   async function decide(cwd, account = null) {
+    if (account !== null && !(typeof account === 'string' && PLAN_ACCOUNT.test(account))) {
+      const no = { state: 'unchecked', project: null, sources: USER_SOURCES, strictMcp: true, hash: null };
+      return { ...no, plan: { ...no }, agents: { state: 'unchecked', part: 'claude' } };
+    }
     if (cwd === WS) {
       const ws = { state: 'workspace', sources: ALL_SOURCES, strictMcp: false, project: WORKSPACE_ID, hash: null };
       return { ...ws, plan: { ...ws }, agents: { state: 'workspace', part: null } };
@@ -908,7 +916,7 @@ export function makeTrust({ call, store, log = () => {} }) {
       rec = recordAt(cwd);
       const r = await read(cwd, { text: false, account });
       rec = await carryOver(rec, r);
-      const st = statesOf(rec, r);
+      const st = statesOf(rec, r, false, account);
       note(rec?.id, st.state);
       // (not applied: your own settings, and of MCP servers only the stack's own — whatever Claude Code would read)
       return { ...of(st.state, r.hash), plan: of(st.planState, r.planHash, st.planReason ? { reason: st.planReason } : {}),
@@ -937,22 +945,22 @@ export function makeTrust({ call, store, log = () => {} }) {
    *  showing them all is not one of its own (OVER), the sandbox's words apart (said). The summary is Claude Code's part
    *  with the other tools' files beside it (tools); complete: Claude Code's part shown whole; agentsComplete: the other
    *  tools' too (else Trust covers Claude Code's part alone, and agents do not start there) */
-  async function view(rec0) {
+  async function view(rec0, account = null) {
     const abs = absOf(rec0.root);
-    const r = await read(abs);
+    const r = await read(abs, { account });
     const rec = rec0.id === WORKSPACE_ID ? rec0 : await carryOver(rec0, r, r);
     const ws = rec.id === WORKSPACE_ID;
-    const st = statesOf(rec, r, ws);
+    const st = statesOf(rec, r, ws, account);
     const { summary, agents, said } = summaries(r);
     note(rec.id, st.state);
     const claudeOk = !r.present || (r.verifiable && summary.complete);
     const othersOk = agentsOk(r, agents);
     // (a hash to trust only for what the summary shows whole: nothing you were not shown can apply)
     // (nothing to trust: Claude Code's part has nothing, and the other tools' part cannot be trusted either)
-    const hash = ws || !claudeOk || (!r.present && !(agentsJudged(r).present && othersOk)) ? null : confirmOf(rec, r, othersOk);
+    const hash = ws || !claudeOk || (!r.present && !(agentsJudged(r).present && othersOk)) ? null : confirmOf(rec, r, othersOk, account);
     // (and the one for Claude Code's part alone, while the other covers both: what the page sends when it could not show
     // the other tools' part whole — a Trust of what was shown, theirs not trusted)
-    const claudeHash = hash !== null && othersOk && r.present ? confirmOf(rec, r, false) : null;
+    const claudeHash = hash !== null && othersOk && r.present ? confirmOf(rec, r, false, account) : null;
     return {
       project: rec.id, path: abs, state: st.state, planState: st.planState, planReason: st.planReason, agentState: st.agentState, hash,
       ...(claudeHash ? { claudeHash } : {}),
@@ -967,8 +975,9 @@ export function makeTrust({ call, store, log = () => {} }) {
   /** trust(rec, hash) — only what the page showed, exactly (a conflict when it changed since, when there is nothing, or
    *  when Claude Code's part cannot be verified or shown whole); the other tools' part with it when it can be (else
    *  agents do not start there: Claude Code's part is trusted alone) */
-  async function trust(rec, hash) {
-    const r = await read(absOf(rec.root));
+  async function trust(rec, hash, account = null) {
+    if (account !== null && !(typeof account === 'string' && PLAN_ACCOUNT.test(account))) return { conflict: 'not an account name' };
+    const r = await read(absOf(rec.root), { account });
     if (!r.present && !r.agentPresent) return { conflict: 'this project has no settings of its own (nothing to trust)' };
     if (r.present && !r.verifiable) return { conflict: 'its settings cannot be checked (a file there is a link out of the workspace, too large to show, or not a file): they are never trusted' };
     const { summary, agents } = summaries(r);
@@ -978,13 +987,13 @@ export function makeTrust({ call, store, log = () => {} }) {
     if (!r.present && !othersOk) return { conflict: 'the other tools\' settings here cannot all be checked or shown: there is nothing else to trust' };
     // (what the page confirmed: both parts — or Claude Code's alone, when the page could not show the other tools' part
     // whole, though here it can be; never both when it could not)
-    const alone = r.present && othersOk && hash === confirmOf(rec, r, false);
-    if (!alone && hash !== confirmOf(rec, r, othersOk)) return { conflict: 'its settings changed since you looked: review them again' };
+    const alone = r.present && othersOk && hash === confirmOf(rec, r, false, account);
+    if (!alone && hash !== confirmOf(rec, r, othersOk, account)) return { conflict: 'its settings changed since you looked: review them again' };
     const withOthers = othersOk && !alone;
     // (Claude on your plan: the same trust while its own record has every plugin they turn on — else none for it; the
     // other tools' part: its hash, or none when it cannot be trusted or was not shown whole)
     store().trust(rec.id, r.hash ?? EMPTY_HASH, r.planPlugins ? (planMissing(r.planPlugins) ? null : r.planHash) : undefined,
-      withOthers ? (agentsJudged(r).hash ?? EMPTY_HASH) : null);
+      withOthers ? (agentsJudged(r).hash ?? EMPTY_HASH) : null, { account });
     note(rec.id, 'trusted');
     // (Claude Code's part alone: said, so an agent's start there is no surprise)
     return { conflict: null, ...(withOthers ? {} : { agents: 'not trusted' }) };
