@@ -351,11 +351,25 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     return ms.length > 0;
   }
 
+  // branchRecorded(name, branch) -> whether Forgejo's list of the repository's branches (read from its database, unlike the one-branch call,
+  // which reads git and answers as soon as the push lands) has the branch: its own record of a push is made a moment after the push
+  // returns, and a repository page opened before that makes Forgejo record the branch itself, alongside the push's (JON-1421). Forgejo
+  // 17.0.1's list is the only API call that reads the table; with 0 rows on a non-empty repository it records them itself, so a call that
+  // loses that race answers 500 to us (an error here is "not yet"), never to a page. Any error, a 404 included, is false.
+  async function branchRecorded(name, branch) {
+    const { owner: o } = local();
+    if (typeof name !== 'string' || !NAME.test(name) || typeof branch !== 'string') return false;
+    try {
+      const bs = await api('GET', `/repos/${o}/${name}/branches?limit=50`);
+      return Array.isArray(bs) && bs.some((b) => b?.name === branch);
+    } catch { return false; }
+  }
+
   // hosts() -> the host names the mirrors reach (the egress the git server gets is limited to them)
   async function hosts() {
     const set = new Set();
     for (const m of await list()) { try { set.add(new URL(m.remote).hostname); } catch { /* not a URL */ } }
     return [...set].sort();
   }
-  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror, snapshotRefs, dropSnapshots };
+  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, branchRecorded, hasPushMirror, snapshotRefs, dropSnapshots };
 }

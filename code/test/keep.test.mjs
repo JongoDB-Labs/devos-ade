@@ -84,7 +84,7 @@ function sandbox() {
 
 let n = 0;
 // a whole setup: records, Git hosts (the built-in one connected), a stand-in Forgejo, the Git panel's remote operations, keep
-function setup({ connected = true, badDefault = null, existsName = null, createFails = null, protectFails = null, defaultBranch = 'main', looks = true } = {}) {
+function setup({ connected = true, badDefault = null, existsName = null, createFails = null, protectFails = null, defaultBranch = 'main', looks = true, branch404s = 0, branchWait = { ms: 2000, every: 5 } } = {}) {
   const dir = path.join(ROOT, `s${++n}`);
   const hosts = new GitHosts({ dir });
   if (connected) hosts.addLocalGit({ ca: CA, token: LTOK, account: 'devos' });
@@ -94,6 +94,7 @@ function setup({ connected = true, badDefault = null, existsName = null, createF
   const made = new Set();
   const rules = new Set();
   const state = { def: defaultBranch };
+  let branchCalls = 0;   // (Forgejo's branch list: not there yet for the first branch404s asks; Infinity: never)
   const fetchImpl = async (url, opts = {}) => {
     const u = new URL(url);
     api.push({ method: opts.method || 'GET', path: u.pathname, headers: opts.headers, body: opts.body ?? null });
@@ -103,6 +104,11 @@ function setup({ connected = true, badDefault = null, existsName = null, createF
       if (createFails) return { ok: false, status: createFails, text: async () => 'no' };
       made.add(u.pathname.split('/')[2].replace(/\.git$/, ''));
       return { ok: true, status: 200, text: async () => '' };
+    }
+    if ((opts.method || 'GET') === 'GET' && /^\/api\/v1\/repos\/devos\/[^/]+\/branches$/.test(u.pathname)) {
+      state.branchAsks = ++branchCalls;
+      if (branchCalls <= branch404s) return { ok: false, status: 404, text: async () => '{"message":"not found"}' };
+      return { ok: true, status: 200, text: async () => JSON.stringify([{ name: 'main' }]) };
     }
     // (the protection rule of a kept repository's default branch: 201 the first time, 403 "already exist" after; protectFails: the status instead)
     if ((opts.method || 'GET') === 'POST' && /^\/api\/v1\/repos\/devos\/[^/]+\/branch_protections$/.test(u.pathname)) {
@@ -122,7 +128,7 @@ function setup({ connected = true, badDefault = null, existsName = null, createF
   const mirrors = makeMirrors({ store: hosts, fetchImpl, base: 'http://caddy:8099' });
   const remote = makeGitRemote({ call: sb.call, store: hosts });
   const logs = [];
-  const keep = makeKeep({ store: () => projects, remote: () => remote, mirrors, log: (m) => logs.push(m), ...(looks ? { heads: async (repos) => (await sb.call({ op: 'git.heads', repos })).result } : {}) });
+  const keep = makeKeep({ store: () => projects, remote: () => remote, mirrors, log: (m) => logs.push(m), branchWait, ...(looks ? { heads: async (repos) => (await sb.call({ op: 'git.heads', repos })).result } : {}) });
   return { dir, hosts, projects, sb, api, keep, logs, mirrors, rules, made, state };
 }
 const project = (s, name = 'My App', root = 'app', git = {}) => { s.sb.make(root, git); return s.projects.add({ name, root }).id; };
@@ -152,8 +158,8 @@ test('Keep it there: the name is checked, the empty private repository made at o
   const id = project(s);
   const v = await s.keep.keep(id, {});
   assert.deepEqual(s.api.map((c) => [c.method, c.path]), [['GET', '/api/v1/repos/devos/My-App'], ['POST', '/devos/My-App.git/git-receive-pack'], ['GET', '/api/v1/repos/devos/My-App'],
-    ['GET', '/api/v1/repos/devos/My-App'], ['POST', '/api/v1/repos/devos/My-App/branch_protections'], ['GET', '/api/v1/repos/devos/My-App'], ['POST', '/api/v1/repos/devos/My-App/branch_protections']],
-    'a look at the name, then the repository made (a receive-pack request with no commands: private and empty by the server\'s own push-to-create), then a look that it is there, then its default branch protected (before the first push, and again after it)');
+    ['GET', '/api/v1/repos/devos/My-App'], ['POST', '/api/v1/repos/devos/My-App/branch_protections'], ['GET', '/api/v1/repos/devos/My-App/branches'], ['GET', '/api/v1/repos/devos/My-App'], ['POST', '/api/v1/repos/devos/My-App/branch_protections']],
+    'a look at the name, then the repository made (a receive-pack request with no commands: private and empty by the server\'s own push-to-create), then a look that it is there, then its default branch protected, the first push, the wait for the branch list (JON-1421), the default branch asked again');
   assert.equal(s.api[0].headers.Authorization, `token ${LTOK}`);
   assert.equal(s.api[1].body, '0000');
   assert.equal(s.api[1].headers.Authorization, `Basic ${Buffer.from(`devos:${LTOK}`).toString('base64')}`);
@@ -790,4 +796,37 @@ test('the look: a push it started that failed is not tried again every look (the
   await s.keep.look();
   await sleepUntil(() => s.projects.localgit(id).heads.main === sha('c'));
   assert.equal(s.projects.localgit(id).heads.main, sha('c'), 'the look pushed it after the new keep');
+});
+
+// JON-1421: the first push of a repository is not reported until Forgejo's branch list has the branch (a page opened before that races the
+// push's own record and can show a 500), bounded, and only the first push waits
+test('the first push waits for the branch list: kept is reported after the server lists the branch (404 twice, then 200)', async () => {
+  const s = setup({ branch404s: 2 });
+  const id = project(s);
+  const v = await s.keep.keep(id, {});
+  assert.equal(s.state.branchAsks, 3, 'asked until the third answer listed the branch');
+  assert.ok(v.pushedAt, 'reported as pushed once the branch was listed');
+  assert.deepEqual(Object.keys(s.projects.localgit(id).heads), ['main']);
+});
+test('a branch list that never has it: the flow goes on after the bound, no throw', async () => {
+  const s = setup({ branch404s: Infinity, branchWait: { ms: 80, every: 10 } });
+  const id = project(s);
+  const t0 = Date.now();
+  const v = await s.keep.keep(id, {});
+  assert.ok(Date.now() - t0 < 2000);
+  assert.ok(s.state.branchAsks >= 2 && s.state.branchAsks < 20, `polled at the interval: ${s.state.branchAsks}`);
+  assert.equal(v.state, 'kept');
+  assert.ok(v.pushedAt, 'the push still counts');
+  assert.ok(s.logs.some((m) => /had not listed main/.test(m)));
+});
+test('a later push makes no branch poll at all', async () => {
+  const s = setup();
+  const id = project(s);
+  await s.keep.keep(id, {});
+  const asks = s.state.branchAsks;
+  assert.equal(asks, 1);
+  s.sb.repos.get('app').branches.main = sha('b');
+  const r = await s.keep.sync(id, { manual: true });
+  assert.deepEqual(r.pushed, ['main']);
+  assert.equal(s.state.branchAsks, asks, 'no branch poll after the first push');
 });

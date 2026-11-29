@@ -54,10 +54,10 @@ http://:8099 {
 		}
 		@unclean vars_regexp {http.request.uri.path} `(^|/)\.\.?(/|$)|//`
 		respond @unclean 404
-		# (reads of the owner's repository list and of one repository's record; never a change or a delete of the repository)
+		# (reads of the owner's repository list, of one repository's record and of its branch list (keep.mjs waits for the first push's branch, JON-1421); never a change or a delete of the repository)
 		@read {
 			method GET
-			path_regexp ^/api/v1/(user/repos|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/refs/devos/snapshots)$
+			path_regexp ^/api/v1/(user/repos|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/branches|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/refs/devos/snapshots)$
 		}
 		# (the one list of refs: the snapshots of uncommitted work (code/server/keep.mjs, JON-1014), which mirrors.mjs takes off the server before
 		# a mirror is made — the request that deletes them is the receive-pack one below)

@@ -62,7 +62,7 @@ export const rejectedText = (branch) => `${branch}: the local git server has com
 // heads(repos) -> bn-coded's git.heads answer {heads: [{repo, branch, head} | {repo, error}]} (the look; none: no look);
 // git — the Git panel's calls (status, file …, the auto-commit's); snap — {build(repo, {branch, paths, since}), restore(repo, branch)}, the sandbox's
 // snapshot of uncommitted work (none: no snapshots)
-export function makeKeep({ store, remote, mirrors, git = null, snap = null, heads = null, now = () => Date.now(), log = () => {} }) {
+export function makeKeep({ store, remote, mirrors, git = null, snap = null, heads = null, now = () => Date.now(), log = () => {}, branchWait = { ms: 10000, every: 400 }, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const running = new Map();   // project id -> the run in progress
   const complained = new Set();   // repositories whose failed protection was logged already
   const guarded = new Map();   // 'owner/name' -> the branches known to be protected on the server (this start's memory: a restart looks again)
@@ -249,6 +249,10 @@ export function makeKeep({ store, remote, mirrors, git = null, snap = null, head
         break;
       }
     }
+    // (the repository's first push only, JON-1421: Forgejo records the pushed branch in its database a moment after the push returns, and a
+    // page opened before that races the record and can show its 500 page; so the project is not reported as pushed until the list of
+    // branches has it. Bounded: after branchWait.ms the flow goes on as it always did. A later push waits for nothing.)
+    if (pushed.length && !rec.pushedAt && !Object.keys(rec.heads).length) await branchRecorded(name, pushed[0]);
     const here = new Map(st.branches.map((b) => [b.name, b.head]));
     store().setLocalgit(id, (cur) => {
       if (cur?.state !== 'kept' || cur.repo !== rec.repo) return cur;
@@ -259,6 +263,16 @@ export function makeKeep({ store, remote, mirrors, git = null, snap = null, head
       return { ...cur, heads: keepHeads, rejected: refused, pushedAt: pushed.length ? now() : cur.pushedAt, lastError: error };
     });
     return error ? { pushed, error } : { pushed };
+  }
+
+  async function branchRecorded(name, branch) {
+    if (typeof mirrors.branchRecorded !== 'function') return;
+    const end = now() + branchWait.ms;
+    for (;;) {
+      try { if (await mirrors.branchRecorded(name, branch)) return; } catch { /* not yet */ }
+      if (now() >= end) { log(`keep: the git server had not listed ${branch} of ${name} after ${branchWait.ms / 1000} s; going on`); return; }
+      await sleep(branchWait.every);
+    }
   }
 
   // --- the snapshot of uncommitted work (JON-1014; snapshot.mjs) ---
