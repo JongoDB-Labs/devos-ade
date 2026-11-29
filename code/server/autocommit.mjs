@@ -61,14 +61,27 @@ export function textKind(text) {
   }
   return ok / s.length >= WIDE ? 'wide' : 'binary';
 }
+// the printable runs of at least 16 characters anywhere in a text, joined: a text region inside binary data (a database row, a config)
+// (ASCII only: with the 0xa0-0xff of a latin1 reading, 1 MiB of random bytes holds runs of 16 that the heuristic kinds then take for secrets)
+const RUN = /[\t\r\n\x20-\x7e]{16,}/g;
+const printableRuns = (t) => (t.match(RUN) ?? []).join('\n');
 /** scanText(text) -> the findings: text without a NUL, and wide text (UTF-16), are scanned in full, as it is and with its NULs taken out
- *  (never more lenient than before); real binary data is scanned for the fixed-shape kinds only. */
+ *  (never more lenient than before). Real binary data: the fixed-shape kinds over all of it, and every kind over its printable runs of 16
+ *  characters or more (as it is and with NULs out, so UTF-16 regions count): a text region later in a database is checked as text. */
 export function scanText(text) {
   const kind = textKind(text);
-  const opts = kind === 'binary' ? { kinds: FIXED } : {};
-  const found = scan(text, opts);
-  return found.length || kind === 'text' ? found : scan(text.replaceAll('\0', ''), opts);
-};
+  if (kind !== 'binary') {
+    const found = scan(text);
+    return found.length || kind === 'text' ? found : scan(text.replaceAll('\0', ''));
+  }
+  const s = text.replaceAll('\0', '');
+  const fixed = scan(text, { kinds: FIXED });
+  if (fixed.length) return fixed;
+  const fixed2 = scan(s, { kinds: FIXED });
+  if (fixed2.length) return fixed2;
+  const runs = scan(printableRuns(text));
+  return runs.length ? runs : scan(printableRuns(s));
+}
 const scanAdded = (f) => scanText(addedText(f));
 const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} could not be checked for secrets`) });
 /** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
@@ -100,7 +113,8 @@ function secretIn(answer, want = []) {
 // checkedFile(git, repo, req, want) -> null when what git.file answered for req is fine, else the pause. A file the answer calls binary (not a
 // link, not a deletion) is asked for again on its own as text (git.file {scope, path, text: true}: git hands over its bytes as lines) and
 // that answer is vetted too: a secret is a pause naming the file; one still binary, or text (or wide text) not read whole, could not be checked;
-// real binary data not read whole is scanned as far as it was read and committed.
+// real binary data not read whole is scanned as far as it was read, and committed only when media (git.file's, from the file's own first bytes) says it is an image, font, audio or video.
+const MEDIA = ['image', 'font', 'audio', 'video'];
 const isBinary = (f) => f.binary && !f.symlink && f.status !== 'deleted';
 async function checkedFile(git, repo, req, want = [], first = null) {
   const answer = first ?? await git.file(repo, req);
@@ -120,7 +134,9 @@ async function checkedFile(git, repo, req, want = [], first = null) {
     if (!got || got.bad) return unchecked(ascii(f.path));
     const found = scanAdded(got);
     if (found.length) return hit(ascii(f.path), found[0].kind);
-    if (textKind(addedText(got)) !== 'binary') return unchecked(ascii(f.path));
+    // (its unread part is never scanned: only a file whose own first bytes say it is media is committed so — an image, a font, audio, video;
+    // not a database, an archive or a dump. bn-coded reads those bytes from the real content, as a patch's decoded text cannot say them)
+    if (textKind(addedText(got)) !== 'binary' || !MEDIA.includes(text.media)) return unchecked(ascii(f.path));
   }
   return null;
 }

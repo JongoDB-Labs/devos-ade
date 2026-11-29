@@ -2846,8 +2846,29 @@ export async function gitLog({ git = GIT, deadlineMs = GIT_PANEL_DEADLINE, root 
   return { repo: true, commits };
 }
 
+// mediaOf(head) -> 'image' | 'font' | 'audio' | 'video' | null: what a file is by its first bytes (magic numbers; pure). Only media is
+// committed by the Code page's auto-commit when it could not be read whole (JON-1149): a database or an archive is not.
+export function mediaOf(h) {
+  if (!Buffer.isBuffer(h) || h.length < 4) return null;
+  const at = (o, str) => h.length >= o + str.length && h.toString('latin1', o, o + str.length) === str;
+  const b = (...v) => v.every((x, i) => h[i] === x);
+  if (b(0x89, 0x50, 0x4e, 0x47) || b(0xff, 0xd8, 0xff) || at(0, 'GIF8') || (at(0, 'RIFF') && at(8, 'WEBP')) || at(0, 'BM') || b(0, 0, 1, 0)
+    || at(0, 'II*\0') || at(0, 'MM\0*')) return 'image';
+  if (at(0, 'wOFF') || at(0, 'wOF2') || b(0, 1, 0, 0) || at(0, 'OTTO')) return 'font';
+  if (at(4, 'ftyp')) return 'video';
+  if (b(0x1a, 0x45, 0xdf, 0xa3)) return 'video';
+  if (at(0, 'ID3') || b(0xff, 0xfb) || b(0xff, 0xf3) || b(0xff, 0xf2) || (at(0, 'RIFF') && at(8, 'WAVE')) || at(0, 'OggS') || at(0, 'fLaC')) return 'audio';
+  return null;
+}
+// the first 16 bytes of the working file (never through a link), or null
+function fileHead(abs) {
+  let fd;
+  try { fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return null; }
+  try { if (!fs.fstatSync(fd).isFile()) return null; const b = Buffer.alloc(16); const n = fs.readSync(fd, b, 0, 16, 0); return b.subarray(0, n); } catch { return null; } finally { fs.closeSync(fd); }
+}
 // git.file {scope: staged|unstaged|untracked|snapshot, path?, commit?} -> STDOUT: the patch (one file's; or every staged change, for a
-// commit message), RESULT {repo, scope, path, mtimeMs, truncated}. scope snapshot (JON-1014): what the snapshot commit `commit` changes
+// commit message), RESULT {repo, scope, path, mtimeMs, truncated, media?}. text: true also says media (mediaOf of the file's own first 16 bytes:
+// the working file, or the index's blob for staged), as a file's patch cannot give them. scope snapshot (JON-1014): what the snapshot commit `commit` changes
 // in `path` against the commit it was made on — the content that is pushed, read from the git objects, which nothing can change.
 export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEADLINE, max = GIT_FILE_PATCH_MAX, root } = {}) {
   const scope = req?.scope;
@@ -2864,7 +2885,8 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
     const budget = { left: GIT_UNTRACKED_TOTAL, cut: false };
     const d = st ? untrackedDiff(p, st, budget, g.ws(p), asText) : null;
     if (d !== null) send(T.STDOUT, Buffer.from(d));
-    return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: (!!st && d === null) || budget.cut };
+    const media = asText ? mediaOf(fileHead(pageJoin(g.ws(p)) ?? '') ?? Buffer.alloc(0)) : undefined;
+    return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: (!!st && d === null) || budget.cut, ...(asText ? { media } : {}) };
   }
   let sent = 0;
   let args;
@@ -2879,7 +2901,18 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
     return true;
   } });
   if (!r.stopped && (r.timedOut || r.code !== 0)) return { repo: false, reason: r.timedOut ? GIT_REASONS.diffNoAnswer : `git diff: ${gitWhy(r)}` };
-  return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: r.stopped === true };
+  let media;
+  if (asText) {
+    let head = null;
+    if (scope === 'staged') {
+      const parts = [];
+      let n = 0;
+      await g.run(['cat-file', 'blob', `:0:${p}`], { maxOut: 4096, onData: (d) => { parts.push(d); n += d.length; return n < 16; } });
+      head = Buffer.concat(parts).subarray(0, 16);
+    } else head = fileHead(pageJoin(g.ws(p)) ?? '');
+    media = mediaOf(head ?? Buffer.alloc(0));
+  }
+  return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: r.stopped === true, ...(asText ? { media } : {}) };
 }
 
 // gitRunning(procDir) -> whether any git process runs in the sandbox now (true when that cannot be known)

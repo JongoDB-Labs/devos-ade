@@ -647,3 +647,36 @@ test('git.file {text: true}: an untracked file over the cap gives its first GIT_
   const r2 = await coded.gitFile((t, b) => c2.push(b), { scope: 'untracked', path: 'big.bin' }, O);
   assert.deepEqual([r2.truncated, Buffer.concat(c2).length], [true, 0], 'without text: unchanged');
 });
+
+test('mediaOf: magic numbers; git.file {text: true} says media from the real content (the index blob when staged, not the working file)', async () => {
+  const B = (...v) => Buffer.from(v);
+  const T = (x) => Buffer.concat([Buffer.from(x, 'latin1'), Buffer.alloc(16)]);
+  assert.equal(coded.mediaOf(B(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10)), 'image');
+  assert.equal(coded.mediaOf(B(0xff, 0xd8, 0xff, 0xe0)), 'image');
+  assert.equal(coded.mediaOf(T('GIF89a')), 'image');
+  assert.equal(coded.mediaOf(Buffer.concat([T('RIFF'), Buffer.alloc(0)]).fill(0, 4, 8).fill('WEBP', 8, 12)), 'image');
+  assert.equal(coded.mediaOf(T('BM')), 'image');
+  assert.equal(coded.mediaOf(B(0, 0, 1, 0, 1, 0)), 'image');
+  assert.equal(coded.mediaOf(T('II*\0')), 'image');
+  assert.equal(coded.mediaOf(T('wOF2')), 'font');
+  assert.equal(coded.mediaOf(B(0, 1, 0, 0, 0)), 'font');
+  assert.equal(coded.mediaOf(T('OTTO')), 'font');
+  assert.equal(coded.mediaOf(Buffer.concat([Buffer.alloc(4), Buffer.from('ftypisom')])), 'video');
+  assert.equal(coded.mediaOf(B(0x1a, 0x45, 0xdf, 0xa3)), 'video');
+  assert.equal(coded.mediaOf(T('ID3')), 'audio');
+  assert.equal(coded.mediaOf(T('OggS')), 'audio');
+  assert.equal(coded.mediaOf(T('fLaC')), 'audio');
+  assert.equal(coded.mediaOf(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE')])), 'audio');
+  for (const x of ['%PDF-1.7', 'PK\x03\x04', 'SQLite format 3\0', 'RIFF\0\0\0\0AVI ', '']) assert.equal(coded.mediaOf(T(x)), null, x);
+  baseRepo();
+  const png = Buffer.concat([B(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0), Buffer.alloc(40, 7)]);
+  const ask = async (req) => { const r = await coded.gitFile(noop, req, O); return r.media; };
+  write('i.dat', png);
+  assert.equal(await ask({ scope: 'untracked', path: 'i.dat', text: true }), 'image');
+  assert.equal(await ask({ scope: 'untracked', path: 'i.dat' }), undefined, 'without text: no media');
+  // staged as an image, then the working file is made a database: the index blob is what is committed
+  git(WS, 'add', 'i.dat');
+  write('i.dat', Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(40, 1)]));
+  assert.equal(await ask({ scope: 'staged', path: 'i.dat', text: true }), 'image', 'the index blob');
+  assert.equal(await ask({ scope: 'unstaged', path: 'i.dat', text: true }), null, 'the working file');
+});

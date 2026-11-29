@@ -694,7 +694,8 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (p === null && scope !== 'staged') throw new HttpError(400, 'a path, please');
     try {
       const { result, stdout } = await gitRead({ op: 'git.file', repo: repoOf(params.repo), scope, ...(p ? { path: p } : {}), ...(p && params.text === true ? { text: true } : {}) }, { maxBytes: 3 << 20 });
-      return gitFileOf(result, stdout.toString('utf8'), p, scope);
+      const out = gitFileOf(result, stdout.toString('utf8'), p, scope);
+      return params.text === true && p ? { ...out, media: ['image', 'font', 'audio', 'video'].includes(result?.media) ? result.media : null } : out;
     } catch (e) { if (gitGone(e)) return gitFileOf({ repo: false, reason: 'not a git repository' }, '', p, scope); throw e; }
   }
   const gitStage = async (body) => ({ ok: (await gitCall({ op: 'git.stage', repo: repoOf(body?.repo), ...gitTargets(body) }, { timeoutMs: 60000 })).result?.ok === true });

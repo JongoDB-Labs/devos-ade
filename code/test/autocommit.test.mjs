@@ -387,7 +387,7 @@ test('wide text is scanned in full: a UTF-16 password line is found (a heuristic
 
 test('a real-binary image whose text answer is cut: committed; with a token in its head: paused', async () => {
   const head = pngLike().toString('latin1');
-  const cutAns = (extra = '') => (o) => (o.text === true ? { files: [entry('pic.png', [head + extra], { cut: true })], truncated: true } : undefined);
+  const cutAns = (extra = '', media = 'image') => (o) => (o.text === true ? { files: [entry('pic.png', [head + extra], { cut: true })], truncated: true, media } : undefined);
   const ok = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: cutAns() });
   assert.equal((await autoCommit({ git: ok, repo: '' })).committed, true);
   const bad = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: cutAns(` ${GHT} `) });
@@ -410,4 +410,31 @@ test('wide text cut, nothing read, a bad file, or a text answer still marked bin
     assert.equal(out.committed, false, name);
     assert.match(out.paused, /w\.cfg could not be checked for secrets/, name);
   }
+});
+
+test('a real binary not read whole is committed only when its own first bytes say it is media', async () => {
+  const head = pngLike().toString('latin1');
+  for (const [media, committed] of [['image', true], ['font', true], ['audio', true], ['video', true], [null, false], [undefined, false], ['database', false]]) {
+    const git = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: (o) => (o.text === true ? { files: [entry('pic.png', [head], { cut: true })], truncated: true, media } : undefined) });
+    const out = await autoCommit({ git, repo: '' });
+    assert.equal(out.committed, committed, String(media));
+    if (!committed) assert.match(out.paused, /pic\.png could not be checked for secrets/);
+  }
+});
+
+test('printable runs: probe images and random bytes give no finding; a database with text past 64 Ki, and a UTF-16 one, do', () => {
+  let x = 0x9e3779b9;
+  const rnd = Buffer.alloc(1 << 20);
+  for (let i = 0; i < rnd.length; i++) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; rnd[i] = x & 255; }
+  for (const enc of ['latin1', 'utf8']) {
+    assert.deepEqual(scanText(pngLike().toString(enc)), [], `png ${enc}`);
+    assert.deepEqual(scanText(rnd.toString(enc)), [], `random ${enc}`);
+  }
+  const pw = ['Zx9', 'Qw8', 'Er7', 'Ty6', 'Ui5', 'Op4'].join('') + '!kL3';
+  const rows = `row: password = ${pw}\nlink https://user:pass${'w'}ord@db.example.invalid/x\n`;
+  const db = (mid) => Buffer.concat([Buffer.from('SQLite format 3\0'), rnd.subarray(0, 70000), mid, rnd.subarray(70000, 90000)]);
+  const found = scanText(db(Buffer.from(rows)).toString('latin1'));
+  assert.ok(found.length > 0 && found.every((f) => f.kind !== 'url-password' || true));
+  assert.ok(found.some((f) => f.kind === 'url-password') || found.some((f) => f.kind === 'assignment' || f.kind === 'named'), JSON.stringify(found.map((f) => f.kind)));
+  assert.ok(scanText(db(u16le(rows)).toString('latin1')).length > 0, 'UTF-16 region');
 });
