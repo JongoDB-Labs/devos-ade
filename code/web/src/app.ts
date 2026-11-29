@@ -2107,6 +2107,12 @@ export function showSessions(): void {
   else revealWidget('sessions');
 }
 
+/** The harness (and account) a session was in, for the one that takes its place: none for Claude Code on Bedrock. */
+function sameTool(v: SessionView): { harness?: Harness; account?: string } {
+  if (!v.harness || v.harness === 'bedrock') return {};
+  return { harness: v.harness, ...(v.account ? { account: v.account } : {}) };
+}
+
 export async function sendPrompt(text: string, images: ImageBlock[]): Promise<boolean> {
   if (opening) await opening.catch(() => undefined);
   // a link's draft: a new session in Manual mode (never the one shown, never your remembered mode), as a prompt for
@@ -2120,7 +2126,8 @@ export async function sendPrompt(text: string, images: ImageBlock[]): Promise<bo
   if (CLEAR.test(t)) {
     // a fresh conversation, with this one's model, mode and effort (the old one stays in the list)
     const cur = activeView();
-    return (await newSession(cur ? { model: cur.model || undefined, mode: startMode(cur.mode, get().prefs.mode, autoOk(get())), effort: cur.effort, noAsk: true } : { noAsk: true })) !== null;
+    // (by the same harness and account: an agent's session never turns into a Bedrock one — JON-449)
+    return (await newSession(cur ? { model: cur.model || undefined, mode: startMode(cur.mode, get().prefs.mode, autoOk(get())), effort: cur.effort, ...sameTool(cur), noAsk: true } : { noAsk: true })) !== null;
   }
   if (RESUME.test(t)) {
     showSessions();
@@ -2140,7 +2147,8 @@ export async function sendPrompt(text: string, images: ImageBlock[]): Promise<bo
     // a session that never got a prompt has no transcript to resume: a new one takes its place
     if (!v.items.some((it) => it.t === 'user')) {
       const old = id;
-      id = await newSession({ model: v.model || undefined, mode: startMode(v.mode, get().prefs.mode, autoOk(get())), effort: v.effort, noAsk: true });
+      // (by the same harness and account — an agent that cannot start says so: never a start on Bedrock instead, JON-449)
+      id = await newSession({ model: v.model || undefined, mode: startMode(v.mode, get().prefs.mode, autoOk(get())), effort: v.effort, ...sameTool(v), noAsk: true });
       if (id) set((s) => {
         const views = { ...s.views };
         delete views[old];
