@@ -6,9 +6,15 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-11-29
+
 ### Added
 
 - **Code: Copilot, Grok and Gemini CLI sessions from the Terminal are in its history.** A session that GitHub Copilot CLI, Grok or Gemini CLI ran in the Terminal now shows in the Code page's history, as Codex's do. It sits under the project of the folder it ran in, tagged with its tool. Opening one shows its conversation: your prompts, the tool calls with their results, and the answers. Taking one up continues it on the account it ran on. A session the Terminal is still running is not taken up for Copilot or Grok; Gemini CLI gives no sign of that. Chat's own sessions stay out of the list, and a session you delete stays gone. Each tool's own files are read as it writes them, bounded, without following links. Cursor's sessions are not listed yet (JON-1524). (JON-1499)
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.81.3] - 2026-11-29
 
