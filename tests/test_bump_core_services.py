@@ -410,6 +410,68 @@ class PipTests(unittest.TestCase):
         self.assertEqual(fs.flush(), [])
 
 
+    def test_the_dev_lock_is_relocked_against_the_new_main_lock(self):
+        # (JON-1054: the dev lock is compiled with -c requirements.txt; a bump that moved only requirements.txt left
+        # the image's test stage on older certifi, anyio and boto3 than the image ships)
+        dev_old = "#    uv pip compile --generate-hashes --python-version 3.12 requirements-dev.in -o requirements-dev.txt\nanyio==4.15.1 \\\n    --hash=sha256:aa\npytest==8.4.0 \\\n    --hash=sha256:dd\n"
+        d = tree({"portal/requirements.txt": self.OLD, "portal/requirements.in": "starlette\n",
+                  "portal/requirements-dev.in": "-c requirements.txt\npytest\n", "portal/requirements-dev.txt": dev_old})
+        seen = []
+
+        def runner(cmd, cwd):
+            out = cmd[cmd.index("-o") + 1]
+            seen.append((cmd, cwd, Path(cwd, "requirements.txt").read_text() if out.endswith("requirements-dev.txt") else None))
+            if out.endswith("requirements-dev.txt"):
+                Path(out).write_text(dev_old.replace("4.15.1", "4.16.0").replace("sha256:aa", "sha256:ee").replace("-o requirements-dev.txt", "-o " + out))
+            else:
+                Path(out).write_text(self.OLD.replace("4.15.1", "4.16.0").replace("sha256:aa", "sha256:ee").replace("requirements.txt", out))
+
+        fs = bump.Files(d)
+        m = bump.PipLock("pip-portal", "portal").run(FakeNet(), fs, now(), 3, runner)
+        fs.flush()
+        self.assertEqual(len(seen), 2, "the dev lock was not relocked")
+        cmd, cwd, constraint = seen[1]
+        self.assertIn("requirements-dev.in", cmd)
+        self.assertIn("--generate-hashes", cmd)
+        self.assertEqual(cmd[cmd.index("--exclude-newer") + 1], "2026-10-24T12:00:00Z")
+        self.assertIn("anyio==4.16.0", constraint, "the dev lock was compiled against the old main lock")
+        t = read(d, "portal/requirements-dev.txt")
+        self.assertIn("anyio==4.16.0", t)
+        self.assertIn("-o requirements-dev.txt", t)   # not the temporary file's path
+        self.assertIn("dev: anyio 4.15.1 -> 4.16.0", m.why)
+
+    def test_a_folder_without_a_dev_lock_compiles_only_the_main_lock(self):
+        d = tree({"portal/requirements.txt": self.OLD, "portal/requirements.in": "starlette\n"})
+        seen = []
+
+        def runner(cmd, cwd):
+            seen.append(cmd)
+            Path(cmd[cmd.index("-o") + 1]).write_text(self.OLD)
+
+        fs = bump.Files(d)
+        bump.PipLock("pip-portal", "portal").run(FakeNet(), fs, now(), 3, runner)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(fs.flush(), [])
+
+
+class RepoLockTests(unittest.TestCase):
+    """The repository's own locks (no network): a dev lock compiled with -c requirements.txt pins every package the
+    two share at the main lock's version, so an image's tests run on what the image ships (JON-1054)."""
+
+    def test_every_dev_lock_matches_its_main_lock(self):
+        found = 0
+        for dev_in in sorted(ROOT.glob("*/requirements-dev.in")):
+            if "-c requirements.txt" not in dev_in.read_text().splitlines():
+                continue
+            found += 1
+            main = bump.PipLock.pins((dev_in.parent / "requirements.txt").read_text())
+            dev = bump.PipLock.pins((dev_in.parent / "requirements-dev.txt").read_text())
+            off = [f"{n} {dev[n]} (main lock: {main[n]})" for n in sorted(dev) if n in main and dev[n] != main[n]]
+            self.assertEqual(off, [], f"{dev_in.parent.name}/requirements-dev.txt is behind requirements.txt: "
+                             f"relock it (uv pip compile --generate-hashes --python-version 3.12 requirements-dev.in -o requirements-dev.txt)")
+        self.assertGreater(found, 0)
+
+
 class HoldAndRetryTests(unittest.TestCase):
     def test_a_held_pin_is_reported_and_never_rewritten(self):
         d = tree({"compose.tailscale.yaml": "    image: tailscale/tailscale:v1.102.5@%s\n" % D(1)})

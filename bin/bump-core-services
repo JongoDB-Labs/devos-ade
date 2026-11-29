@@ -610,7 +610,8 @@ class ToolTarget:
 
 class PipLock:
     """requirements.in -> requirements.txt with hashes (uv pip compile --generate-hashes), nothing newer than the
-    cooldown (--exclude-newer). Reports the packages that moved."""
+    cooldown (--exclude-newer). Reports the packages that moved. A requirements-dev.in beside it (-c requirements.txt)
+    is relocked too, against the new requirements.txt: the image's tests then run on what it ships (JON-1054)."""
 
     def __init__(self, name, directory):
         self.name, self.dir = name, directory
@@ -618,6 +619,36 @@ class PipLock:
     @staticmethod
     def pins(text: str) -> dict:
         return {m.group(1).lower(): m.group(2) for m in re.finditer(r"^([A-Za-z0-9_.\-]+)==(\S+)", text, re.M)}
+
+    @staticmethod
+    def changes(old: dict, new: dict) -> list:
+        return ([f"{n} {old[n]} -> {new[n]}" for n in sorted(new) if n in old and old[n] != new[n]]
+                + [f"{n} {new[n]} (new)" for n in sorted(new) if n not in old]
+                + [f"{n} (removed)" for n in sorted(old) if n not in new])
+
+    def relock_dev(self, fs: Files, main_text, cutoff, runner) -> list:
+        """requirements-dev.in -> requirements-dev.txt, compiled in a folder of its own beside the NEW requirements.txt
+        (its -c line reads that one, not the file on disk). Nothing to do without a requirements-dev.in."""
+        rel_in, rel = f"{self.dir}/requirements-dev.in", f"{self.dir}/requirements-dev.txt"
+        dev_in = fs.get(rel_in)
+        if not dev_in:
+            return []
+        old_text = fs.get(rel)
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in (("requirements-dev.in", dev_in), ("requirements.txt", main_text), ("requirements-dev.txt", old_text)):
+                with open(os.path.join(td, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            out = os.path.join(td, "requirements-dev.txt")
+            cmd = ["uv", "pip", "compile", "--quiet", "--generate-hashes", "--python-version", "3.12", "--upgrade",
+                   "--exclude-newer", cutoff, "requirements-dev.in", "-o", out]
+            (runner or run_cmd)(cmd, td)
+            with open(out, encoding="utf-8") as f:
+                new_text = f.read()
+        new_text = re.sub(r"(-o )\S+requirements-dev\.txt", r"\1requirements-dev.txt", new_text)
+        ch = self.changes(self.pins(old_text), self.pins(new_text))
+        if ch:
+            fs.put(rel, new_text)
+        return ch
 
     def run(self, net, fs: Files, now, cooldown, runner=None, apply=True) -> Move:
         rel = f"{self.dir}/requirements.txt"
@@ -635,12 +666,10 @@ class PipLock:
         # uv writes the -o path into its header: keep the file's own header
         new_text = re.sub(r"(-o )\S+requirements\.txt", r"\1requirements.txt", new_text)
         new = self.pins(new_text)
-        moved = [f"{n} {old[n]} -> {new[n]}" for n in sorted(new) if n in old and old[n] != new[n]]
-        added = [f"{n} {new[n]} (new)" for n in sorted(new) if n not in old]
-        gone = [f"{n} (removed)" for n in sorted(old) if n not in new]
-        if moved or added or gone:
+        ch = self.changes(old, new)
+        if ch:
             fs.put(rel, new_text)
-        ch = moved + added + gone
+        ch += [f"dev: {c}" for c in self.relock_dev(fs, new_text, cutoff, runner)]
         return Move(self.name, f"{len(old)} pins", f"{len(old)} pins, {len(ch)} moved" if ch else f"{len(old)} pins",
                     "", "https://pypi.org/", "; ".join(ch[:12]) + (" …" if len(ch) > 12 else ""))
 
