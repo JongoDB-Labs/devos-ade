@@ -5,8 +5,7 @@
 # processor is downloaded from lmstudio.ai (about 1 GB; --archive-dir serves one you already have), checked against its
 # pinned SHA-512, the image that runs it is built, LM Studio's own installer runs in it with no network, and the service
 # starts. One throwaway LiteLLM container (compose.yaml's image, no database; named bne2e-lmstudio-litellm, labelled
-# io.devos-ade.e2e=lmstudio) joins its internal network. LM Studio's bundled embedding model is the model: no download
-# from Hugging Face. LM Studio is not open source: running this accepts its terms (lmstudio.ai/app-terms), so it asks for
+# io.devos-ade.e2e=lmstudio) joins its internal network. LM Studio's bundled embedding model serves checks 4 and 5. LM Studio is not open source: running this accepts its terms (lmstudio.ai/app-terms), so it asks for
 # --accept-terms. Checks:
 #   1  install builds the image, runs the installer, starts the container: running, the version pinned, healthy
 #   2  its container: no published port, a read-only root, every capability dropped, no-new-privileges, run as you, on
@@ -17,11 +16,17 @@
 #   5  the same through LiteLLM, on a config of the shape lib/local_models.sh writes for it
 #   6  the log Settings shows never has the key
 #   7  it reaches nothing outside its network (a name, an address, from inside its container)
-#   8  Stop: no running container; Start: it answers through the gate again, with no new install
-#   9  Uninstall deletes its folder and the image built for it
+#   8  a model (bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M, about 100 MB), downloaded the way Settings does (unless --no-model):
+#      LM Studio gave it a key; in its container its models folder holds the .gguf as a link, not a copy, resolving into
+#      /lmstudio/hub (read-only: if `lms import --symbolic-link` needed to write there, this check says so); LOCAL_MODELS has
+#      it; the gateway's entry names it by that key, with the gate's key and api_base http://lmstudio:8080/v1; a chat
+#      completion (max_tokens 4) through the gate and through LiteLLM (restarted on a config with that entry); it is listed
+#      as loaded; Remove deletes its files, LM Studio no longer lists it, models.tsv is empty
+#   9  Stop: no running container; Start: it answers through the gate again, with no new install
+#   10 Uninstall deletes its folder and the image built for it
 # What the host needs: Linux, Docker with Compose 2.24.4 or newer, x86-64 with AVX2 or arm64, about 5 GB of disk (the
 # archive 1 GB, unpacked 2 GB, installed 3 GB: the archive and the unpacked copy go before the end), 2 GB of free memory,
-# outbound access to lmstudio.ai (and Docker Hub for the base image and LiteLLM's). No AWS, no Claude model, nothing on
+# outbound access to lmstudio.ai, Docker Hub (the base image and LiteLLM's) and huggingface.co (check 8, about 100 MB). No AWS, no Claude model, nothing on
 # Opus. It makes a Docker network: never run it while another end-to-end run uses this Docker (a browser check fails on a
 # network change).
 #   --accept-terms    required: LM Studio's terms (lmstudio.ai/app-terms) apply to what this downloads
@@ -29,19 +34,22 @@
 #                     https://llmster.lmstudio.ai/download/: served to the install from 127.0.0.1 (still checked against the
 #                     pinned SHA-512), so a rerun does not download 1 GB again
 #   --keep-image      leave LM Studio's image (Uninstall deletes it)
+#   --no-model        skip check 8 (no download from huggingface.co)
 #   --out DIR         results (default tests/e2e/out, gitignored): lmstudio-linux.json
 # Docker runs it: on a machine that shares a heavy-job lock, run the whole script inside that lock.
 set -uo pipefail
 umask 077
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
-OUT="$ROOT/tests/e2e/out"; KEEP_IMAGE=0; TERMS=0; ARCHIVES=''
+OUT="$ROOT/tests/e2e/out"; KEEP_IMAGE=0; TERMS=0; ARCHIVES=''; MODEL=1
+REPO=bartowski/SmolLM2-135M-Instruct-GGUF; QUANT=Q4_K_M
 while [ $# -gt 0 ]; do
   case "$1" in
     --accept-terms) TERMS=1; shift ;;
     --archive-dir) ARCHIVES="${2:?--archive-dir DIR}"; shift 2 ;;
     --keep-image) KEEP_IMAGE=1; shift ;;
+    --no-model) MODEL=0; shift ;;
     --out) OUT="${2:?--out DIR}"; shift 2 ;;
-    -h | --help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (tests/e2e/lmstudio-linux.sh --help)" >&2; exit 2 ;;
   esac
 done
@@ -112,7 +120,7 @@ SH
   say "serving $ARCHIVES to the install on 127.0.0.1:$SPORT"
 fi
 
-# gate_ask HOST AUTH PATH [BODY] -> the HTTP status, then the body's first 200 bytes (HOST: the Host header, empty: the default; AUTH:
+# gate_ask HOST AUTH PATH [BODY] -> the HTTP status, then the whole body (HOST: the Host header, empty: the default; AUTH:
 # the key, or empty for none; the key goes in on stdin, never an argument)
 gate_ask() {
   printf '%s' "$2" | docker exec -i "$LL" python3 -I -c '
@@ -124,10 +132,10 @@ if k:
     h["Authorization"] = "Bearer " + k
 if host:
     h["Host"] = host
-c = http.client.HTTPConnection("lmstudio", 8080, timeout=120)
+c = http.client.HTTPConnection("lmstudio", 8080, timeout=300)
 c.request("POST" if body else "GET", path, body or None, h)
 r = c.getresponse()
-print(r.status); print(r.read(200).decode("utf-8", "replace"))' "$1" "$3" "${4:-}" 2>&1
+print(r.status); print(r.read().decode("utf-8", "replace"))' "$1" "$3" "${4:-}" 2>&1
 }
 
 say "installing LM Studio $VER ($(rt_size lmstudio))"
@@ -192,11 +200,16 @@ else fail "3 its gate: no key $A1, a wrong key $A2, another Host $A3, its key $(
 # --- an embedding with the bundled model ---
 EQ="$(printf '{"model":"%s","input":"hello"}' "$EMB")"
 E1="$(gate_ask '' "$K" /v1/embeddings "$EQ")"
-N1="$(printf '%s\n' "$E1" | sed -n 2p | grep -o '"embedding"' | head -n 1)"
-if [ "$(printf '%s\n' "$E1" | head -n 1)" = 200 ] && [ -n "$N1" ]; then ok "4 an embedding with $EMB through the gate: $(printf '%s' "$E1" | sed -n 2p | cut -c1-60)"
+# (its body is LM Studio's, pretty-printed over many lines: read whole, as JSON)
+N1="$(printf '%s\n' "$E1" | sed 1d | python3 -I -c 'import json, sys
+try:
+    print(len(json.load(sys.stdin)["data"][0]["embedding"]))
+except Exception:
+    print(0)' 2>/dev/null)"
+if [ "$(printf '%s\n' "$E1" | head -n 1)" = 200 ] && [ "${N1:-0}" -gt 0 ]; then ok "4 an embedding with $EMB through the gate: $N1 numbers"
 else fail "4 embedding through the gate: $(printf '%s' "$E1" | head -c 300 | tr '\n' ' ')"; fi
-ask_litellm() {   # -> the number of values in the embedding LiteLLM returns (the master key and the request on stdin)
-  python3 -I -c 'import json, sys; print(json.dumps({"key": sys.argv[1], "body": {"model": "lmstudio-embed", "input": "hello"}}))' "$MK" \
+ask_litellm() {   # ask_litellm ENDPOINT BODY_JSON -> LiteLLM's answer, whole (the master key and the request on stdin)
+  python3 -I -c 'import json, sys; print(json.dumps({"key": sys.argv[1], "path": sys.argv[2], "body": json.loads(sys.argv[3])}))' "$MK" "$1" "$2" \
   | docker exec -i "$LL" python3 -I -c '
 import json, sys, time, urllib.request, urllib.error
 q = json.load(sys.stdin)
@@ -205,16 +218,28 @@ for _ in range(90):
         urllib.request.urlopen("http://127.0.0.1:4000/health/liveliness", timeout=3); break
     except Exception:
         time.sleep(2)
-r = urllib.request.Request("http://127.0.0.1:4000/v1/embeddings", json.dumps(q["body"]).encode(),
+r = urllib.request.Request("http://127.0.0.1:4000" + q["path"], json.dumps(q["body"]).encode(),
                            {"Authorization": "Bearer " + q["key"], "Content-Type": "application/json"})
 try:
     with urllib.request.urlopen(r, timeout=300) as f:
-        print(len(json.load(f)["data"][0]["embedding"]))
+        print(f.read().decode("utf-8", "replace"))
 except urllib.error.HTTPError as e:
     print("HTTP %d: %s" % (e.code, e.read(300).decode("utf-8", "replace"))); sys.exit(1)' 2>&1
 }
-if ANS="$(ask_litellm)" && [ "${ANS:-0}" -gt 100 ] 2>/dev/null; then ok "5 an embedding through LiteLLM (api_base $(local_lmstudio_base)): $ANS numbers"
-else fail "5 no embedding through LiteLLM: $ANS $(docker logs --tail 5 "$LL" 2>&1 | rt_key_redact | tr '\n' ' ' | cut -c1-300)"; fi
+# json_len < JSON -> how many numbers the first embedding has (0: not one)
+json_len() { python3 -I -c 'import json, sys
+try:
+    print(len(json.load(sys.stdin)["data"][0]["embedding"]))
+except Exception:
+    print(0)'; }
+# json_chat < JSON -> the first message's content, or "-" when there is a message with none; nothing: not a completion
+json_chat() { python3 -I -c 'import json, sys
+try:
+    print(json.load(sys.stdin)["choices"][0]["message"].get("content") or "-")
+except Exception:
+    pass'; }
+if ANS="$(ask_litellm /v1/embeddings '{"model":"lmstudio-embed","input":"hello"}')" && N5="$(printf '%s' "$ANS" | json_len)" && [ "${N5:-0}" -gt 100 ]; then ok "5 an embedding through LiteLLM (api_base $(local_lmstudio_base)): $N5 numbers"
+else fail "5 no embedding through LiteLLM: $(printf '%s' "$ANS" | head -c 300 | tr '\n' ' ') $(docker logs --tail 5 "$LL" 2>&1 | rt_key_redact | tr '\n' ' ' | cut -c1-300)"; fi
 
 # --- its log ---
 RAW="$(docker logs "$C" 2>&1 | grep -cF "$K" || true)"
@@ -231,24 +256,70 @@ for target in (("one.one.one.one", 443), ("1.1.1.1", 443)):
         print("refused %s: %s" % (target[0], e.__class__.__name__))' 2>&1)"
 case "$OUTSIDE" in *reached*) fail "7 from its container: $OUTSIDE" ;; *refused*) ok "7 from its container nothing outside is reachable ($(printf '%s' "$OUTSIDE" | tr '\n' ' '))" ;; *) fail "7 from its container: $OUTSIDE" ;; esac
 
+# --- a model, downloaded the way Settings does it ---
+if [ "$MODEL" = 1 ]; then
+  say "downloading $REPO $QUANT (about 100 MB) the way Settings does"
+  ID="$REPO:$QUANT"
+  if ( local_pull "$REPO" "$QUANT" --context 8192 --tools no ) > "$WORK/pull.log" 2>&1; then
+    ok "8 the download finished and LM Studio took it"
+    KEY="$(rt_lmstudio_key "$ID")"
+    if [ -n "$KEY" ]; then ok "8 LM Studio gave it a key ($KEY)"; else fail "8 LM Studio gave it no key (models.tsv: $(cat "$(rt_lmstudio_models)" 2>/dev/null | cut -c1-200))"; fi
+    MD=/lmstudio/home/.lmstudio/models
+    LINKS="$(docker exec "$C" find "$MD" -type l -name '*.gguf' 2>/dev/null)"
+    FILES="$(docker exec "$C" find "$MD" -type f -name '*.gguf' 2>/dev/null)"
+    GOOD="$(docker exec "$C" find "$MD" -type l -xtype f -name '*.gguf' -lname '/lmstudio/hub/*' 2>/dev/null)"
+    if [ -n "$LINKS" ] && [ -z "$FILES" ] && [ -n "$GOOD" ]; then ok "8 in its container the .gguf is a link, not a copy, and resolves into /lmstudio/hub: $(printf '%s' "$GOOD" | head -n 1 | cut -c1-100)"
+    else fail "8 its models folder in the container: links '$LINKS', copies '$FILES', links that resolve into /lmstudio/hub '$GOOD'"; fi
+    if docker exec "$C" touch /lmstudio/hub/.write-test >/dev/null 2>&1; then fail "8 hub/ is writable in its container"; docker exec "$C" rm -f /lmstudio/hub/.write-test >/dev/null 2>&1
+    else ok "8 hub/ stays read-only in its container (the link needed no write access to it)"; fi
+    if grep -F "lmstudio:$ID" "$ENV_FILE" >/dev/null; then ok "8 LOCAL_MODELS has it"; else fail "8 LOCAL_MODELS: '$(get_env LOCAL_MODELS)'"; fi
+    GY="$(local_models_yaml)"
+    if printf '%s' "$GY" | grep -F "model: \"openai/$KEY\"" >/dev/null && printf '%s' "$GY" | grep -F "api_key: \"$K\"" >/dev/null \
+       && printf '%s' "$GY" | grep -F 'api_base: "http://lmstudio:8080/v1"' >/dev/null; then ok "8 the gateway's entry names it by its key, carries the gate's key, and its api_base is http://lmstudio:8080/v1"
+    else fail "8 the gateway's entry: $(printf '%s' "$GY" | grep -v api_key | tr '\n' ' ' | cut -c1-300)"; fi
+    CQ="$(printf '{"model":"%s","messages":[{"role":"user","content":"Hi"}],"max_tokens":4}' "$KEY")"
+    G1="$(gate_ask '' "$K" /v1/chat/completions "$CQ")"; G1C="$(printf '%s\n' "$G1" | sed 1d | json_chat)"
+    if [ "$(printf '%s\n' "$G1" | head -n 1)" = 200 ] && [ -n "$G1C" ]; then ok "8 a chat completion through the gate (loaded on its first request): '$(printf '%s' "$G1C" | cut -c1-40)'"
+    else fail "8 chat through the gate: $(printf '%s' "$G1" | head -c 300 | tr '\n' ' ')"; fi
+    # (LiteLLM reads its config at its start: restarted on one with the model's entry beside the embedding's)
+    { sed '/^litellm_settings:/,$d' "$WORK/litellm/config.yaml"; printf '%s\n' "$GY"; printf 'litellm_settings:\n  drop_params: true\n'; } > "$WORK/litellm/config.new" \
+      && cat "$WORK/litellm/config.new" > "$WORK/litellm/config.yaml" && rm -f "$WORK/litellm/config.new" && docker restart "$LL" >/dev/null
+    MN="$(local_model_name "lmstudio:$ID")"
+    if ANS="$(ask_litellm /v1/chat/completions "$(printf '{"model":"%s","messages":[{"role":"user","content":"Hi"}],"max_tokens":4}' "$MN")")" && [ -n "$(printf '%s' "$ANS" | json_chat)" ]; then
+      ok "8 a chat completion through LiteLLM on $MN: '$(printf '%s' "$ANS" | json_chat | cut -c1-40)'"
+    else fail "8 chat through LiteLLM on $MN: $(printf '%s' "$ANS" | head -c 300 | tr '\n' ' ') $(docker logs --tail 5 "$LL" 2>&1 | rt_key_redact | tr '\n' ' ' | cut -c1-300)"; fi
+    if _rt_ps lmstudio | grep -F "$KEY" >/dev/null && cmd_runtimes status 2>&1 | grep -F "loaded: $KEY" >/dev/null; then ok "8 it is listed as loaded (./stack runtimes status)"
+    else fail "8 not listed as loaded: $(_rt_ps lmstudio | tr '\n' ' ')"; fi
+    ( local_rm "$REPO" "$QUANT" ) > "$WORK/rm.log" 2>&1 || fail "8 Remove: $(tail -n 3 "$WORK/rm.log" | tr '\n' ' ')"
+    if [ -z "$(find "$D/hub" -mindepth 1 2>/dev/null)" ] && ! _rt_lms ls --json 2>/dev/null | grep -F "\"$KEY\"" >/dev/null && [ ! -s "$(rt_lmstudio_models)" ]; then ok "8 Remove: its files are gone from hub/, LM Studio no longer lists it, models.tsv is empty"
+    else fail "8 after Remove: hub/ holds '$(find "$D/hub" -mindepth 1 2>/dev/null | head -n 3 | tr '\n' ' ')', models.tsv '$(cat "$(rt_lmstudio_models)" 2>/dev/null | cut -c1-100)'"; fi
+  else
+    WHYP="$(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"
+    case "$WHYP" in
+      *"did not take it"*) fail "8 LM Studio did not take the download (lms import --symbolic-link): if it needs write access to the source, hub/ must not be mounted read-only. $WHYP | its log: $(rt_logs_text lmstudio 8 | tr '\n' ' ' | cut -c1-400)" ;;
+      *) fail "8 the download: $WHYP" ;;
+    esac
+  fi
+fi
+
 # --- Stop, Start ---
 say "stopping and starting it"
 REC1="$(cksum < "$D/home/.lmstudio/.internal/llmster-install-location.json")"
-( rt_stop lmstudio ) > "$WORK/stop.log" 2>&1 || fail "8 Stop: $(tail -n 3 "$WORK/stop.log" | tr '\n' ' ')"
+( rt_stop lmstudio ) > "$WORK/stop.log" 2>&1 || fail "9 Stop: $(tail -n 3 "$WORK/stop.log" | tr '\n' ' ')"
 S1="$(rt_state lmstudio)"; R1="$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)"
-( rt_start lmstudio ) > "$WORK/start.log" 2>&1 || fail "8 Start: $(tail -n 3 "$WORK/start.log" | tr '\n' ' ')"
+( rt_start lmstudio ) > "$WORK/start.log" 2>&1 || fail "9 Start: $(tail -n 3 "$WORK/start.log" | tr '\n' ' ')"
 S2="$(rt_state lmstudio)"; A6="$(gate_ask '' "$K" /v1/models | head -n 1)"
 if [ "$S1" = stopped ] && [ "$R1" = false ] && [ "$S2" = running ] && [ "$A6" = 200 ] && [ "$(cksum < "$D/home/.lmstudio/.internal/llmster-install-location.json")" = "$REC1" ] && [ ! -e "$D/pkg" ]; then
-  ok "8 Stop: $S1, the container not running; Start: $S2, the gate answers 200 again, nothing installed again"
-else fail "8 stop/start: after Stop state $S1 (running: $R1); after Start state $S2, gate $A6"; fi
+  ok "9 Stop: $S1, the container not running; Start: $S2, the gate answers 200 again, nothing installed again"
+else fail "9 stop/start: after Stop state $S1 (running: $R1); after Start state $S2, gate $A6"; fi
 
 # --- Uninstall ---
 say "uninstalling it"
 IMG="$(_rt_lmstudio_image)"
 ( if [ "$KEEP_IMAGE" = 1 ]; then docker() { [ "${1:-} ${2:-}" != "image rm" ] || return 0; command docker "$@"; }; fi   # (--keep-image: all of Uninstall but that)
-  rt_uninstall lmstudio ) > "$WORK/uninstall.log" 2>&1 || fail "9 Uninstall: $(tail -n 3 "$WORK/uninstall.log" | tr '\n' ' ')"
+  rt_uninstall lmstudio ) > "$WORK/uninstall.log" 2>&1 || fail "10 Uninstall: $(tail -n 3 "$WORK/uninstall.log" | tr '\n' ' ')"
 if docker image inspect "$IMG" >/dev/null 2>&1; then LEFT=1; else LEFT=0; fi
 if [ ! -e "$D" ] && [ "$(rt_state lmstudio)" = not-installed ] && [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$P")" ] && [ "$LEFT" = "$KEEP_IMAGE" ]; then
-  ok "9 Uninstall deleted its folder and its container$([ "$KEEP_IMAGE" = 1 ] && echo " (its image kept: --keep-image)" || echo " and its image ($IMG)")"
-else fail "9 after Uninstall: folder $([ -e "$D" ] && echo left || echo gone), state $(rt_state lmstudio), image '$IMG' $([ "$LEFT" = 1 ] && echo left || echo gone)"; fi
+  ok "10 Uninstall deleted its folder and its container$([ "$KEEP_IMAGE" = 1 ] && echo " (its image kept: --keep-image)" || echo " and its image ($IMG)")"
+else fail "10 after Uninstall: folder $([ -e "$D" ] && echo left || echo gone), state $(rt_state lmstudio), image '$IMG' $([ "$LEFT" = 1 ] && echo left || echo gone)"; fi
 [ "$FAILS" -eq 0 ] && { echo "LM Studio: all checks passed" >&2; exit 0; } || exit 1

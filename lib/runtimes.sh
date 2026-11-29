@@ -563,7 +563,7 @@ _rt_download() {
   fi
   _rt_job running "$id" install "$total" "$total" "Checking it against the $alg this release pins"
   if [ "$(if [ "$alg" = SHA-512 ]; then _rt_sha512 "$part"; else _rt_sha256 "$part"; fi)" != "$sha" ]; then
-    rm -f "$part"
+    rm -f "$part" "$d/install.log"
     _rt_fail "$id" install "What arrived does not match the $alg DevOS ADE pins for $what, so it was deleted and nothing was installed."
   fi
   _RT_TOTAL="$total"
@@ -676,25 +676,41 @@ _rt_install_lmstudio_linux() {
   _rt_unpack_bundle "$part" "$d/pkg" || { rm -rf "$d/pkg"; _rt_fail "$id" install "The archive holds something other than LM Studio's files (a path out of its folder): nothing was installed."; }
   [ -f "$d/pkg/llmster" ] && [ ! -L "$d/pkg/llmster" ] && [ -x "$d/pkg/llmster" ] || { rm -rf "$d/pkg"; _rt_fail "$id" install "The archive has no llmster program: nothing was installed."; }
   { _rt_llamacpp_user > "$d/user" && mkdir -p "$d/home" "$d/hub" && chmod 700 "$d/home" "$d/hub"; } \
-    || { rm -rf "$d/pkg"; _rt_fail "$id" install "Could not write LM Studio's settings (.state/runtimes/$id): nothing was installed."; }
+    || { _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Could not write LM Studio's settings (.state/runtimes/$id): nothing was installed."; }
+  # (a reinstall writes over home/ in place: until it has passed the record check the stack must not call it installed)
+  [ "$first" = 1 ] || rm -f "$d/installed"
   _rt_job running "$id" install "$_RT_TOTAL" "$_RT_TOTAL" "Building the image that runs it (Python and two libraries; no LM Studio code is in it)"
   _RT_PROFILE="$id" dc build -q "$id" </dev/null > "$d/install.log" 2>&1 \
-    || { rm -rf "$d/pkg"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Docker could not build LM Studio's image: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-200)"; }
+    || { x="$(_rt_lmstudio_words 200)"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Docker could not build LM Studio's image: $x"; }
   _rt_job running "$id" install "$_RT_TOTAL" "$_RT_TOTAL" "Installing it into the stack's folder (with no network)"
   # (never with LMS_DAEMON_DISABLE_UPDATES: with it its installer installs nothing and still exits 0; the container has no network
   # and no capability, and the archive is the one checked above)
   docker run --rm --network none --user "$(cat "$d/user")" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 2048 -e HOME=/lmstudio/home -v "$d/home:/lmstudio/home:z" -v "$d/pkg:/lmstudio/pkg:ro,z" "$img" bootstrap </dev/null > "$d/install.log" 2>&1 \
-    || { rm -rf "$d/pkg"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer did not finish: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-200)"; }
+    || { x="$(_rt_lmstudio_words 200)"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer did not finish: $x"; }
   rm -rf "$d/pkg" "$part"
   _rt_key_make "$id" || { _rt_lmstudio_undo "$first"; _rt_fail "$id" install "Could not make LM Studio's key (.state/runtimes/$id/etc): nothing was installed."; }
   x="$(_rt_lmstudio_record "$ver")"
-  [ "$x" = ok ] || { _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer $x. Its last words: $(tail -n 2 "$d/install.log" | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-160)"; }
+  [ "$x" = ok ] || { x="$x. Its last words: $(_rt_lmstudio_words 160)"; _rt_lmstudio_undo "$first"; _rt_fail "$id" install "LM Studio's installer $x"; }
   rm -f "$d/install.log"
   printf '%s\n' "$ver" > "$d/installed"
 }
-# _rt_lmstudio_undo FIRST — a first install that failed after its home/ was written leaves no home/ (about 3 GB), nor a key
-_rt_lmstudio_undo() { local d; [ "${1:-0}" = 1 ] || return 0; d="$(rt_dir lmstudio)"; rm -rf "${d:?}/home" "${d:?}/etc"; }
+# _rt_lmstudio_words N -> the last two lines of the install log, printable only, cut to N characters
+_rt_lmstudio_words() { tail -n 2 "$(rt_dir lmstudio)/install.log" 2>/dev/null | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | cut -c1-"$1"; }
+# _rt_lmstudio_undo FIRST — a first install that failed leaves nothing it made: no pkg/, home/ (about 3 GB), key, user,
+# install.log and the archive (its last words are in the message; Settings shows no log file), nor the image built for it (as Uninstall).
+# hub/ goes only when empty (a model there is the user's). The vendor installer may make read-only folders: made writable first.
+# A failed REinstall (FIRST 0) has had its `installed` file removed before its bootstrap wrote over home/, so it reads as not
+# installed and the next try is a first install (home/ cannot be built beside the old one: its paths are /lmstudio/home's).
+_rt_lmstudio_undo() {
+  local d; d="$(rt_dir lmstudio)"
+  [ -d "$d/pkg" ] && { chmod -R u+w "${d:?}/pkg" 2>/dev/null; rm -rf "${d:?}/pkg"; }
+  [ "${1:-0}" = 1 ] || return 0
+  [ -d "$d/home" ] && chmod -R u+w "${d:?}/home" 2>/dev/null
+  [ -d "$d/etc" ] && chmod -R u+w "${d:?}/etc" 2>/dev/null
+  rm -rf "${d:?}/home" "${d:?}/etc"; rm -f "$d/user" "$d/install.log" "$d"/llmster-*.tar.gz.part; rmdir "$d/hub" 2>/dev/null || true
+  docker image rm "$(_rt_lmstudio_image)" >/dev/null 2>&1 || true
+}
 # _rt_lmstudio_record VERSION -> "ok" when LM Studio's installer (Linux, in its container) left lms and a record that puts
 # llmster at llmster/VERSION of its HOME there (/lmstudio/home: the paths are the container's), with the program on this side
 # too; else why not, in words, printable only

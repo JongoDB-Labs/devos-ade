@@ -555,6 +555,7 @@ _ls_linux() {
           prev="$x"
         done
         [ -f "$TMP/ls-image" ] && [ -x "$pkg/llmster" ] || return 3   # (the image is built, the archive is unpacked)
+        [ ! -f "$TMP/boot-ro" ] || { mkdir -p "$home/.lmstudio/ro/sub"; : > "$home/.lmstudio/ro/sub/f"; chmod -R a-w "$home/.lmstudio/ro"; }   # (as the vendor's installer may)
         [ ! -f "$TMP/boot-fails" ] || { echo "bootstrap: no space left on device" >&2; return 1; }
         h="$home/.lmstudio"; v="$h/llmster/$VER"; [ ! -f "$TMP/boot-newer" ] || v="$h/llmster/0.0.99-1"
         mkdir -p "$h/bin" "$h/.internal" "$v" && cp "$pkg/llmster" "$v/llmster" && chmod +x "$v/llmster"
@@ -697,7 +698,7 @@ test_on_linux_an_arm64_install_downloads_the_arm64_archive() {
 test_on_linux_an_install_that_fails_at_any_step_installs_nothing_and_leaves_no_home() {
   local why
   for why in sha build boot newer nolms; do
-    _ls_linux; rm -rf "$(rt_dir lmstudio)" "$(rt_root)"; rm -f "$TMP"/build-fails "$TMP"/boot-fails "$TMP"/boot-newer "$TMP"/boot-no-lms "$TMP/ls-image" "$TMP/ls-up"
+    _ls_linux; rm -rf "$(rt_dir lmstudio)" "$(rt_root)"; rm -f "$TMP"/boot-ro "$TMP"/build-fails "$TMP"/boot-fails "$TMP"/boot-newer "$TMP"/boot-no-lms "$TMP/ls-image" "$TMP/ls-up"
     case "$why" in
       sha) rt_pin() { case "$1" in LMSTUDIO_VERSION) echo "$VER" ;; LMSTUDIO_SHA512_LINUX_X64) printf 'f%.0s' $(seq 128) ;; LMSTUDIO_BYTES_LINUX_X64) wc -c < "$TMP/llmster.tgz" | tr -d ' ' ;; esac; } ;;
       build) : > "$TMP/build-fails" ;;
@@ -715,10 +716,31 @@ test_on_linux_an_install_that_fails_at_any_step_installs_nothing_and_leaves_no_h
     esac
     [ ! -e "$(rt_dir lmstudio)/installed" ] && [ ! -e "$(rt_dir lmstudio)/pkg" ] && [ ! -e "$(rt_dir lmstudio)/home" ] \
       || { echo "$why: left $(ls -A "$(rt_dir lmstudio)" | tr '\n' ' ')" >&2; return 1; }
+    # (nothing the install made stays: no user, hub/, install.log, nor the image built for it, as Uninstall)
+    [ ! -e "$(rt_dir lmstudio)/user" ] && [ ! -e "$(rt_dir lmstudio)/hub" ] && [ ! -e "$(rt_dir lmstudio)/install.log" ] \
+      || { echo "$why: left $(ls -A "$(rt_dir lmstudio)" | tr '\n' ' ')" >&2; return 1; }
+    case "$why" in sha) ;; *) assert_contains "$(cat "$TMP/docker")" "image rm $(_rt_lmstudio_image)" ;; esac
     assert_eq "$(rt_state lmstudio)" not-installed
     assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$(rt_job_file)")" failed
     assert_not_contains "$(cat "$TMP/docker")" " up -d"
   done
+}
+
+test_on_linux_a_failed_first_install_removes_folders_the_installer_made_read_only() {
+  _ls_linux; rm -rf "$(rt_dir lmstudio)" "$(rt_root)"; : > "$TMP/boot-fails"; : > "$TMP/boot-ro"
+  ( rt_install lmstudio ) > "$TMP/out" 2>&1 && return 1
+  assert_eq "$(ls -A "$(rt_dir lmstudio)" 2>/dev/null | tr '\n' ' ')" ""
+}
+
+test_on_linux_a_failed_reinstall_is_not_called_installed() {
+  _ls_linux
+  rt_install lmstudio > /dev/null 2>&1 || return 1
+  assert_eq "$(rt_state lmstudio)" running
+  : > "$TMP/boot-fails"
+  ( rt_install lmstudio ) > "$TMP/out" 2>&1 && { echo "it installed" >&2; return 1; }
+  assert_contains "$(cat "$TMP/out")" "LM Studio's installer did not finish"
+  [ ! -e "$(rt_dir lmstudio)/installed" ] || { echo "installed record stays over a half-written home/" >&2; return 1; }
+  assert_eq "$(rt_state lmstudio)" not-installed
 }
 
 test_on_linux_a_download_is_given_to_lm_studio_inside_its_container_as_a_link_to_its_own_hub() {
