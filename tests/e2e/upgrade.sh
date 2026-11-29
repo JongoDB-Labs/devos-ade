@@ -47,8 +47,8 @@
 # 4. update: the throwaway's own update helper (its bin/bedrock-now-helper, in the foreground as tests/e2e/lib.sh runs
 #    it) picks up an Update now request (.state/requests/req-<nonce>.json, as the portal writes it).
 # 5. check: the release updated to; every step the update's log says is done on Home's card (the helper's status), in
-#    order with its time; the folder where it was; no container lost (one the new release adds is said), the same
-#    volumes and mount points; every key recorded still there; .env with nothing removed or changed; the same ports;
+#    order with its time; the folder where it was; no container lost (one the new release adds is said), every old
+#    volume kept at its mount point (one the new release adds is said); every key recorded still there; .env with nothing removed or changed; the same ports;
 #    the session from before still signed in; the chat, the shared file, the workspace file and the sandbox's home file there, by content; the Code page
 #    project's record and its trust (state, hash, when) as before; the login page, Home and the manifest say DevOS ADE
 #    and have no bedrock-now outside the internal names (tests/brand_check.py --stdin); the manifest's id and link
@@ -919,9 +919,13 @@ fi
 lost="$(comm -23 "$OUT/before/services" "$OUT/after/services" | tr '\n' ' ')"; new="$(comm -13 "$OUT/before/services" "$OUT/after/services" | tr '\n' ' ')"
 check same-services "$([ -z "$lost" ] && echo 0 || echo 1)" "lost: ${lost:-none}; added by the new release: ${new:-none}"
 if [ "$MIGRATE" = 0 ]; then
-for f in volumes mounts addresses; do
-  check "same-$f" "$(cmp -s "$OUT/before/$f" "$OUT/after/$f" && echo 0 || echo 1)" "$(diff "$OUT/before/$f" "$OUT/after/$f" | head -5 | tr '\n' ' ')"
+# (every old volume kept, at the same mount point; one the new release adds — v0.39.0's gitdata — is allowed and said, JON-858)
+for f in volumes mounts; do
+  lost="$(comm -23 <(LC_ALL=C sort "$OUT/before/$f") <(LC_ALL=C sort "$OUT/after/$f") | tr '\n' ' ' | cut -c1-300)"
+  added="$(comm -13 <(LC_ALL=C sort "$OUT/before/$f") <(LC_ALL=C sort "$OUT/after/$f") | tr '\n' ' ' | cut -c1-300)"
+  check "same-$f" "$([ -z "$lost" ] && echo 0 || echo 1)" "lost or moved: ${lost:-none}; added by the new release: ${added:-none}"
 done
+check same-addresses "$(cmp -s "$OUT/before/addresses" "$OUT/after/addresses" && echo 0 || echo 1)" "$(diff "$OUT/before/addresses" "$OUT/after/addresses" | head -5 | tr '\n' ' ')"
 else
   # the volumes carry the new project's name (the sockets' and the owner marker's too); the mount points follow; the ports stay
   norm() { sed "s/^${OLD_PROJECT}_/${PROJECT}_/; s#/${OLD_PROJECT}_#/${PROJECT}_#g; s/bedrock-now-owner/devos-ade-owner/" "$1" | LC_ALL=C sort; }
