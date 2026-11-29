@@ -2574,7 +2574,7 @@ export const GIT_PANEL_ARGS = {
   applyTree: (head, snap) => ['read-tree', '-m', '-u', head, snap],
   unstageAll: ['reset', '-q'],
   // what a snapshot commit changes (its content is what the code container scans — the very blobs that are pushed — and then trusts)
-  snapPatch: (base, commit, paths) => ['diff', base, commit, ...DIFF_OPTS, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--', ...paths],
+  snapPatch: (range, paths) => ['diff', ...range, ...DIFF_OPTS, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--', ...paths],
   changedBlobs: (base, tree) => ['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-ext-diff', base, tree],
   newBranch: (name, sha) => ['branch', '--no-track', name, sha],
 };
@@ -2858,7 +2858,7 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
   let args;
   if (scope === 'snapshot') {
     if ((await revParse(g, req.commit)) !== req.commit) throw new Error('no such snapshot commit');
-    args = GIT_PANEL_ARGS.snapPatch((await revParse(g, `${req.commit}^`)) ?? EMPTY_TREE[g.format === 'sha256' ? 'sha256' : 'sha1'], req.commit, [p]);
+    args = GIT_PANEL_ARGS.snapPatch([(await revParse(g, `${req.commit}^`)) ?? EMPTY_TREE[g.format === 'sha256' ? 'sha256' : 'sha1'], req.commit], [p]);
   } else args = GIT_PANEL_ARGS.patch(scope === 'staged' ? g.base : null, p ? [p] : []);
   const r = await g.run(args, { onData: (d) => {
     const room = max - sent;
