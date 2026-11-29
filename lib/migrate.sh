@@ -854,18 +854,21 @@ mg_rt_bin() {
 # down, never wait's answer: under load bash 3.2 once answered 0 for a program that exited 3, and that 0 let the old copy
 # go. Nothing written in time (it hung, or could not start) is a failure; one that hangs is stopped, with its subshell.
 mg_run_limited() {
-  local t="$1" pid i=0 f st was; shift
+  local t="$1" pid end f st was; shift
   was="$(set +u; printf '%s' "$!")"   # (bash 3.2's set -u stops on a $! with no job before it)
   f="$(mktemp "${TMPDIR:-/tmp}/mg-run.XXXXXX")" || return 1
   ( "$@" >/dev/null 2>&1; echo "$?" > "$f" ) & pid=$!
+  # (the limit in wall-clock seconds, JON-1377: counting 0.2 s turns let a 1 s limit take 23 s on a busy Mac, where each
+  # look took far longer; SECONDS counts whole seconds, so one more keeps the limit from ending early)
+  end=$((SECONDS + t + 1))
   [ "$pid" != "$was" ] || { rm -f "$f"; return 1; }   # (no new process: $! is still the last one's)
   while [ ! -s "$f" ] && mg_alive "$pid"; do
-    [ "$i" -lt "$((t * 5))" ] || {
+    [ "$SECONDS" -lt "$end" ] || {
       # shellcheck disable=SC2046  # (the subshell's children, one pid a word)
       kill $(ps -A -o pid= -o ppid= | awk -v p="$pid" '$2 == p { print $1 }') "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null; rm -f "$f"; return 1
     }
-    sleep 0.2; i=$((i + 1))
+    sleep 0.2
   done
   wait "$pid" 2>/dev/null; st="$(cat "$f" 2>/dev/null)"; rm -f "$f"
   [ "$st" = 0 ]

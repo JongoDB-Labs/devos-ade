@@ -750,6 +750,19 @@ test_a_runtimes_check_takes_the_programs_own_status_never_waits_answer() {
   while mg_alive "$p" && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
   ! mg_alive "$p" || { kill "$p" 2>/dev/null; echo "the hung program was left running" >&2; return 1; }
 }
+test_a_runtimes_check_limit_is_wall_clock_time_even_when_each_look_is_slow() {
+  # (JON-1377: the limit counted 0.2 s turns, so on a busy Mac, where each look took far longer, a 1 s limit took 23 s:
+  # a look that takes 1 s stands in for that; 5 turns of it took about 6 s)
+  local t0=$SECONDS p i real
+  real="$(declare -f mg_alive)"
+  mg_alive() { sleep 1; kill -0 "$1" 2>/dev/null; }
+  ! mg_run_limited 1 sh -c 'echo $$ > "$1"; exec sleep 30' sh "$TMP/slow" || { eval "$real"; echo "a hung program passed" >&2; return 1; }
+  eval "$real"
+  [ $((SECONDS - t0)) -le 4 ] || { echo "it waited $((SECONDS - t0)) s for a 1 s limit with slow looks" >&2; return 1; }
+  p="$(cat "$TMP/slow")"; i=0
+  while mg_alive "$p" && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  ! mg_alive "$p" || { kill "$p" 2>/dev/null; echo "the hung program was left running" >&2; return 1; }
+}
 test_verify_tries_again_and_removes_the_old_copy_once_the_check_passes() {
   _mg_env; _mg_pg_setup; _mg_run 2>/dev/null; printf 'd1 %s postgres\n' "$NEWP" >> "$DK/containers"; echo d1 > "$DK/unhealthy"
   migrate_update_finish 2>/dev/null; [ -d "$DK/vol/${OLDP}_pgdata" ]
