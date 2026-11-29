@@ -1058,9 +1058,10 @@ export class SessionManager {
       : a.state === 'unverifiable' ? `one of ${what} cannot be checked (a link out of the workspace, too large to show, not a file, or a folder that cannot be listed), so they cannot be trusted`
         : a.state === 'unchecked' ? `the sandbox did not say what ${what} hold`
           : a.part === 'agents' ? `${what} are not trusted (the project's Claude Code settings may be, alone: its dialog says why)` : `${what} are not trusted`;
-    // (a folder that is no project's own — a session taken up again where it ran: no project's dialog can trust it)
-    const how = d.project ? 'Review and trust them first: the project\'s ⋯ › Claude Code settings…'
-      : `This session runs in ${cwd}, which is no project's own folder: add that folder as a project to review and trust them.`;
+    // (a folder that is no project's own — a session taken up again where it ran: no project's dialog can trust it; not
+    // said when they could not be checked at all, which says nothing of whose folder it is)
+    const how = d.project || a.state === 'unchecked' ? 'Review and trust them first: the project\'s ⋯ › Claude Code settings…'
+      : `This session runs in ${short(cwd, 300)}, which is no project's own folder: add that folder as a project to review and trust them.`;
     throw new SessionError(`${name} does not start here: ${why} — it would read them as they are (hooks, MCP servers, rules that approve by themselves). ${how}`, 409);
   }
   // gitNoteNow({strict, cwd}) -> the Git note for a process starting now in that working folder, or null (no gitHosts; strict: not

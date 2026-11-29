@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cwdOk, hostPathOk, inProject, liveHostTops, mentionPath, nameOk, needsLook, newProjectFrom, normAdded, normProjects, readOnlyTops, normSessionSettings, normSettingsView, projectFor, projectOfCwd, rootOk, sessionsByProject, settingsApplied, settingsStateFor, shownIn, visibleWs, workspacePath, WORKSPACE_ID } from '../src/projects';
+import { settingsProjectOf } from '../src/projects';
 import { parseDeepLink, withoutDeepLink } from '../src/deeplink';
 import { normSessionInfo } from '../src/api';
 import type { SessionInfo } from '../src/types';
@@ -403,4 +404,16 @@ test('added notices: only project ids, a repository name of one line or none, at
   assert.deepEqual(normAdded(null), []);
   assert.deepEqual(normAdded({ added: [] }), []);
   assert.equal(normAdded(Array.from({ length: 100 }, (_, i) => ({ id: `p_${String(i).padStart(8, '0')}` }))).length, 64);
+});
+
+// JON-449: the project whose settings decide a resumed session's start is the one whose own folder it runs in (the
+// backend's rule), the Workspace for the workspace, none for a folder that is no project's own; not known: the filed one
+test('settingsProjectOf: the folder a session runs in decides, as the backend decides', () => {
+  const ps = normProjects([{ id: 'p_0000aaaa', name: 'A', root: 'a' }, { id: 'p_0000bbbb', name: 'B', root: 'a/b' }]);
+  assert.equal(settingsProjectOf('/workspace/a/b', 'p_0000aaaa', ps), 'p_0000bbbb');
+  assert.equal(settingsProjectOf('/workspace/a', 'p_0000bbbb', ps), 'p_0000aaaa');
+  assert.equal(settingsProjectOf('/workspace', 'p_0000aaaa', ps), 'ws');
+  assert.equal(settingsProjectOf('/workspace/a/c', 'p_0000aaaa', ps), null, 'inside A but not its own folder: none');
+  assert.equal(settingsProjectOf(undefined, 'p_0000aaaa', ps), 'p_0000aaaa', 'not known: the filed one');
+  assert.equal(settingsProjectOf('', 'p_0000bbbb', ps), 'p_0000bbbb');
 });

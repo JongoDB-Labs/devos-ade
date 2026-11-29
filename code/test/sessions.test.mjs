@@ -489,4 +489,11 @@ test('an agent refused in a folder that is no project\'s own says which folder, 
   await assert.rejects(filed.agentSettingsCheck('/workspace/a', 'Codex'), (e) => e.status === 409
     && /Review and trust them first: the project's ⋯ › Claude Code settings…/.test(e.message) && !/no project's own folder/.test(e.message));
   filed.closeAll();
+  // (not checked at all: nothing said of whose folder it is; a folder's name is shown without control characters)
+  const unchecked = manager({ decideSettings: async () => ({ state: 'unchecked', project: null, agents: { state: 'unchecked', part: 'claude' } }) }).mgr;
+  await assert.rejects(unchecked.agentSettingsCheck('/workspace/a', 'Codex'), (e) => e.status === 409 && !/no project's own folder/.test(e.message));
+  unchecked.closeAll();
+  const odd = manager({ decideSettings: untrusted(null) }).mgr;
+  await assert.rejects(odd.agentSettingsCheck('/workspace/a\nb', 'Codex'), (e) => e.status === 409 && /runs in \/workspace\/a b,/.test(e.message));
+  odd.closeAll();
 });
