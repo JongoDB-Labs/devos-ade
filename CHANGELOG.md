@@ -8,7 +8,7 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ### Changed
 
-- **LiteLLM 1.106.3 → 1.111.0.** Among its changes: a new look for its admin dashboard (a sidebar, a top bar with search and notifications), newer models in its price list, and token counts asked of the provider where it can count them. The Admin tab still signs you in by itself. This update checks your models again with the new LiteLLM, so it takes about a minute longer, once. (JON-1239)
+- **LiteLLM 1.106.3 → 1.111.0.** Among its changes: a new look for its admin dashboard (a sidebar, a top bar with search and notifications), newer models in its price list, and token counts asked of the provider where it can count them. It now runs as a user without root rights inside its container, which makes its image about 1.4 GB larger. The Admin tab still signs you in by itself. This update checks your models again with the new LiteLLM, so it takes about a minute longer, once. (JON-1239)
 
 ### Fixed
 
