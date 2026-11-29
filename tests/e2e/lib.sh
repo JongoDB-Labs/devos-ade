@@ -372,7 +372,8 @@ reuse_check() {
 CHOSEN=' '
 # (throwaways set up at once — the release lanes — each choose their ports minutes before their stacks listen there: a
 # port chosen is also held, by an entry of PORT_HELD named for the project (mkdir: only one of them gets it); an entry
-# over an hour old is no longer needed — its stack listens by then, or never will — and may be taken over)
+# over an hour old may be taken over once its project has nothing left in Docker — a stack that outlives the hour and
+# restarts frees its ports for a moment, and a lane set up then must not take them, JON-1379)
 PORT_HELD="${E2E_PORT_HELD:-${TMPDIR:-/tmp}/devos-ade-e2e-ports}"
 hold_port() { # hold_port P -> 0 when project PROJECT holds P now (a new entry, its own, or an old one taken over)
   local d="$PORT_HELD/$1"
@@ -382,8 +383,15 @@ hold_port() { # hold_port P -> 0 when project PROJECT holds P now (a new entry, 
   # earlier run, over an hour old, that a lane set up minutes later takes over: two stacks on one port)
   [ "$(cat "$d/project" 2>/dev/null)" = "$PROJECT" ] && { touch "$d" 2>/dev/null || true; return 0; }
   [ -n "$(find "$d" -maxdepth 0 -mmin +60 2>/dev/null)" ] || return 1
+  port_holder_gone "$(cat "$d/project" 2>/dev/null)" || return 1
   rm -f "$d/project"; rmdir "$d" 2>/dev/null; mkdir "$d" 2>/dev/null || return 1
   printf '%s\n' "$PROJECT" > "$d/project"
+}
+port_holder_gone() { # port_holder_gone PROJECT -> 0 when Docker has no container of that project (none named: gone)
+  local ids
+  [ -n "$1" ] || return 0
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$1" 2>/dev/null)" || return 1   # (cannot say: kept)
+  [ -z "$ids" ]
 }
 pick_port() { # pick_port VAR START — sets VAR (no subshell, so CHOSEN is kept)
   local p="$2"

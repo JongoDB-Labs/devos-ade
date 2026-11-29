@@ -293,6 +293,7 @@ test_e2e_ports_skip_reserved_busy_and_chosen() {
 test_e2e_ports_two_throwaways_set_up_at_once_never_choose_the_same_one() {
   AVOID_PORTS=" "; PORT_HELD="$(mktemp -d)/held"
   port_in_use() { return 1; }   # (neither stack listens yet)
+  docker() { :; }   # (no project of an old hold is left in Docker)
   CHOSEN=' '; PROJECT=bne2e-rel1; a=""; pick_port a 18480
   CHOSEN=' '; PROJECT=bne2e-hf1; b=""; pick_port b 18480
   assert_eq "$a $b" "18480 18481"
@@ -313,6 +314,43 @@ test_e2e_ports_two_throwaways_set_up_at_once_never_choose_the_same_one() {
   # nowhere to hold them (a file where the folder would be): the first free port, as before
   PORT_HELD="$(mktemp)"; CHOSEN=' '; PROJECT=bne2e-x; e=""; pick_port e 18480
   assert_eq "$e" 18480
+}
+
+test_e2e_ports_an_old_hold_of_a_stack_still_there_is_never_taken_over() {
+  # (JON-1379: a lane's stack outlives the hour, and restarts — its ports free for a moment; a lane set up then must not
+  # take them: the "port is already allocated" of the v0.67.1 matrix)
+  AVOID_PORTS=" "; PORT_HELD="$(mktemp -d)/held"
+  port_in_use() { return 1; }   # (the old lane's stack is between down and up)
+  asked="$(mktemp)"   # (docker runs in a command substitution: what it was asked goes to a file)
+  docker() { printf '%s\n' "$*" >> "$asked"; case "$*" in "ps -aq --filter label=com.docker.compose.project=bne2e-full30671a") echo c0ffee ;; esac; }
+  CHOSEN=' '; PROJECT=bne2e-full30671a; a=""; pick_port a 18865
+  touch -t 2001010000 "$PORT_HELD/18865"
+  CHOSEN=' '; PROJECT=bne2e-git0671a; b=""; pick_port b 18865
+  assert_eq "$a $b $(cat "$PORT_HELD/18865/project")" "18865 18866 bne2e-full30671a"
+  grep -qx "ps -aq --filter label=com.docker.compose.project=bne2e-full30671a" "$asked" || { echo "docker was not asked: $(cat "$asked")"; return 1; }
+  # (once that project is gone from Docker, its old hold is taken over)
+  docker() { :; }
+  CHOSEN=' '; PROJECT=bne2e-hs0671a; c=""; pick_port c 18865
+  assert_eq "$c $(cat "$PORT_HELD/18865/project")" "18865 bne2e-hs0671a"
+  # (Docker cannot say: the hold is kept, never taken over on a guess)
+  touch -t 2001010000 "$PORT_HELD/18865"
+  docker() { return 1; }
+  CHOSEN=' '; PROJECT=bne2e-hc0671a; d=""; pick_port d 18865
+  assert_eq "$d $(cat "$PORT_HELD/18865/project")" "18867 bne2e-hs0671a"
+}
+
+test_e2e_ports_eight_lanes_set_up_at_once_hold_disjoint_port_sets() {
+  AVOID_PORTS=" 80 443 4000 8765 "; PORT_HELD="$(mktemp -d)/held"
+  port_in_use() { return 1; }
+  docker() { echo c0ffee; }   # (every lane's stack is there)
+  all=""
+  for lane in rel1 rel2 rel3 relx relm hf hs git; do
+    CHOSEN=' '; PROJECT="bne2e-$lane"; pp=""; lp=""; mp=""
+    pick_port pp 18480; pick_port lp 14480; pick_port mp 18865
+    all="$all $pp $lp $mp"
+  done
+  assert_eq "$(printf '%s\n' $all | sort | uniq -d | tr '\n' ' ')" ""
+  assert_eq "$(printf '%s\n' $all | wc -l | tr -d ' ')" 24
 }
 
 test_e2e_git_subnet_is_a_free_slash_28_in_10_254_and_skips_taken_ones() {
