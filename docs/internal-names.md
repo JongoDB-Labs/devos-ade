@@ -29,12 +29,17 @@ made before the rename, or an identifier that data on disk or in someone else's 
   `~/devos-ade-workspace`.
 - **The update helper's shim:** `bin/bedrock-now-helper` is a one-release shim: the launchd plists of existing
   installs point at it.
-- **Stored ids, kept for v0.45.0 (a follow-up is planned to migrate them):**
-  - the Open WebUI model records' `meta.bedrock_now` and `meta.bedrock_now_hidden` (which models the stack added or
-    hid), stored in the Open WebUI database;
-  - LiteLLM's admin user id `bedrock-now-admin` and the id prefix `bedrock-now-budget` of the budget banners in Open
-    WebUI's settings;
-  - the import source `'bedrock-now'` stored with a copied devos-claude session, in the Code page's records.
+- **Stored ids, moved to `devos-ade` in the release after v0.84.0** (the update moves what is stored; nothing of the old
+  spelling is written any more, and one release reads both, so a store the update could not reach still works):
+  - the Open WebUI model records' `meta.bedrock_now` and `meta.bedrock_now_hidden` are now `meta.devos_ade` and
+    `meta.devos_ade_hidden`, and the budget banners' id prefix `bedrock-now-budget` is `devos-ade-budget`: each sync pass
+    that writes the record or the banner moves it, and only records that carry the stack's own mark or prefix;
+  - LiteLLM's admin user id `bedrock-now-admin` is `devos-ade-admin`: setup renames the user in LiteLLM's database in one
+    transaction; the id used at run time is the one that exists, the new one first;
+  - the Code page's import source `'bedrock-now'` is `'devos-ade'` (read as such everywhere); its stored list of sessions
+    still has the old spelling, because `./stack backup` does not copy the Code page's volume (`code-state`).
+
+  The read of each old spelling goes in a later release; the rows below name the only lines that still have one.
 - **A byte-exact fixture:** `tests/fixtures/legacy-icons/openai.svg` is a generic badge older installs stored in Open
   WebUI; the stack recognises it by its hash, so its text cannot change.
 
@@ -67,9 +72,10 @@ check too, unless none of its files exist (the migration's, before they are merg
 | An app or install named for the old name | `bedrock-now` | tests/test_open.sh, tests/test_lifecycle.sh | `./stack open` finds the app, uninstall takes the name |
 | The installed app's old name | `named \x60bedrock-now\x60` | README.md | the browser keeps an installed app's name until you accept the new one |
 | The workspace folder | `bedrock-now[\w<>%${}:-]*?-workspace` | * | an install that has it keeps it |
-| LiteLLM's admin user and Open WebUI's budget banners | `bedrock-now-(?:admin\|budget)\b` | lib/owui.sh, tests/test_owui.sh | their ids are stored in LiteLLM's and Open WebUI's databases |
-| Open WebUI metadata keys | `(?<![\w])bedrock_now(?:_hidden)?(?![\w])` | lib/openrouter.sh, lib/owui.sh, tests/test_explabs.sh, tests/test_openrouter.sh, tests/test_owui.sh, tests/test_settings.sh | stored with your models |
-| The stored import source | `'bedrock-now'` | code/server/harness/claude.mjs, code/server/import-plan.mjs, code/server/import-sessions.mjs, code/test/harness-claude.test.mjs, code/web/dev/mock-server.mjs, code/web/src/api.ts, code/web/src/types.ts | stored with a copied session |
+| The old ids of LiteLLM's admin user and Open WebUI's budget banners | `(?:LITELLM_DB_ADMIN_ID_OLD\|BUDGET_BANNER_PREFIX_OLD)=bedrock-now-(?:admin\|budget)\b` | lib/owui.sh | read for one release: a store the update did not reach still has them (litellm_admin_id picks the id that exists; a banner under the old prefix is replaced) |
+| The same ids, in the tests | `bedrock-now-(?:admin\|budget)\b` | tests/test_owui.sh, tests/test_settings.sh | the tests that give the sync a store with the old ids |
+| The old Open WebUI metadata keys | `(?<![\w])bedrock_now(?:_hidden)?(?![\w])` | lib/openrouter.sh, lib/owui.sh, tests/test_explabs.sh, tests/test_openrouter.sh, tests/test_owui.sh, tests/test_settings.sh | read for one release: a record that has one is ours, and the pass that writes it moves the mark to `meta.devos_ade` / `meta.devos_ade_hidden` |
+| The old import source | `'bedrock-now'` | code/server/harness/claude.mjs, code/server/import-plan.mjs, code/server/import-sessions.mjs, code/test/import-sessions.test.mjs, code/web/src/api.ts, code/web/test/imports.test.ts | read for one release (shown as `devos-ade`); the stored list keeps writing it while `./stack backup` leaves out the Code page's volume |
 | The old Tailscale names, as documented | `bedrock-now(?:-node\|-chat)?\b\|tag:bedrock-now` | docs/remote.md | installs from before v0.45.0 keep them: the page says how to switch |
 | The settings request's old header | `bedrock-now-settings 1` | lib/settings_helper.sh, tests/test_settings.sh | one release: a settings change queued by the portal just before the update to v0.45.0 still runs |
 | The byte-exact fixture | `bedrock-now-icon` | tests/fixtures/legacy-icons/openai.svg | recognised by its hash |

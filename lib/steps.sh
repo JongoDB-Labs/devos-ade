@@ -518,7 +518,7 @@ upd_in_stt_service() {
 upd_in_keys() {
   _upd_env_early; _upd_keys 'LITELLM_KEY_CLAUDE_CODE LITELLM_KEY_OPENWEBUI LITELLM_KEY_SETUP LITELLM_DB_ADMIN_READY'; _upd_compose_early
   printf 'pgdata=%s\n' "$(docker volume inspect --format '{{.CreatedAt}}' "$(project_name)_pgdata" 2>/dev/null || echo missing)"
-  _upd_fn _setup_litellm_keys ensure_virtual_key setup_litellm_admin ensure_litellm_db_admin alert_pct_mark
+  _upd_fn _setup_litellm_keys ensure_virtual_key setup_litellm_admin ensure_litellm_db_admin litellm_admin_id litellm_admin_id_migrate litellm_admin_rename_sql alert_pct_mark
 }
 # The portal sign-in and Chat's API key, and the Open WebUI syncs (models, prices, banner; the banner lives in Open WebUI's
 # memory): the same Open WebUI container, and what the syncs send it
@@ -529,7 +529,7 @@ upd_in_signin() {
 upd_in_syncs() {
   _upd_env_early; _upd_keys; _upd_container_of open-webui; _upd_local_ids | grep '/open-webui:local'
   catalog_rows 2>/dev/null | cksum; prices_identity 2>/dev/null
-  _upd_files "$STACK_DIR/litellm/enabled-models.txt" "$STATE_DIR/openrouter-owui-synced" "$STATE_DIR/explabs-owui-synced" "$STACK_DIR"/lib/owui.sh
+  _upd_files "$STACK_DIR/litellm/enabled-models.txt" "$STATE_DIR/openrouter-owui-synced" "$STATE_DIR/explabs-owui-synced" "$STACK_DIR"/lib/owui.sh "$STACK_DIR"/lib/openrouter.sh
   _upd_tree "$STACK_DIR/owui"
   _upd_fn _setup_owui_syncs sync_openwebui_models owui_install_cost_filter owui_install_handoff_action sync_budget_banner openrouter_sync_owui explabs_sync_owui stt_sync_owui
 }

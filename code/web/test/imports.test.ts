@@ -35,7 +35,7 @@ test('the list of a look: rows checked one by one; markup and direction marks sh
   await assert.rejects(getImports('../x'), /bad project id/);
 });
 
-test('a row\'s source: devos-ade, and bedrock-now from a list written before (shown as devos-ade), Bedrock, Anthropic; anything else unknown', async () => {
+test('a row\'s source: devos-ade, and the old spelling from a list written before (shown as devos-ade), Bedrock, Anthropic; anything else unknown', async () => {
   const row = (n: number, source: unknown) => ({ n, tool: 'claude-bedrock', id: S, source });
   answer({ local: true, helper: { running: true, actions: [], screen: true },
     index: { scan: 'a'.repeat(32), at: 1, consent: 'always', fetchable: true, head: { tools: {} },

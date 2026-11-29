@@ -350,7 +350,7 @@ test_budget_banner_thresholds() {
   out="$(printf 'open-webui\t39.9\t50\t2026-11-01\nclaude-code\t10\t200\t2026-11-03\n' | budget_banner_json 1700000000)"
   assert_eq "$out" "[]"
   out="$(printf 'open-webui\t42.10\t50\t2026-11-01\n' | budget_banner_json 1700000000)"
-  assert_contains "$out" '"id":"bedrock-now-budget-open-webui-warning","type":"warning","title":"Budget"'
+  assert_contains "$out" '"id":"devos-ade-budget-open-webui-warning","type":"warning","title":"Budget"'
   assert_contains "$out" 'used 84% of its monthly budget (resets 2026-11-01): $42.10 of $50.00. To raise it: Settings in the web app, or ./stack config set BUDGET_OPENWEBUI'
   assert_contains "$out" '"dismissible":true,"timestamp":1700000000}'
   out="$(printf 'claude-code\t201\t200\t\nopen-webui\t5\t0\t\n' | budget_banner_json 1)"
@@ -372,13 +372,38 @@ test_budget_key_lines_reads_key_info() {
 test_merge_banners_keeps_others_and_timestamps() {
   _need_python || return 77
   _stub_owui
-  new='[{"id":"bedrock-now-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":2}]'
-  out="$(printf '%s' '[{"id":"mine","type":"info","content":"hi","dismissible":true,"timestamp":1},{"id":"bedrock-now-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":1}]' | owui_merge_banners "$new")"
+  new='[{"id":"devos-ade-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":2}]'
+  out="$(printf '%s' '[{"id":"mine","type":"info","content":"hi","dismissible":true,"timestamp":1},{"id":"devos-ade-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":1}]' | owui_merge_banners "$new")"
   assert_eq "$out" ""   # unchanged (same content keeps its timestamp)
-  out="$(printf '%s' '[{"id":"mine","type":"info","content":"hi","dismissible":true,"timestamp":1},{"id":"bedrock-now-budget-claude-code-error","type":"error","content":"x","dismissible":true,"timestamp":1}]' | owui_merge_banners '[]')"
+  out="$(printf '%s' '[{"id":"mine","type":"info","content":"hi","dismissible":true,"timestamp":1},{"id":"devos-ade-budget-claude-code-error","type":"error","content":"x","dismissible":true,"timestamp":1}]' | owui_merge_banners '[]')"
   assert_eq "$out" '{"banners": [{"id": "mine", "type": "info", "content": "hi", "dismissible": true, "timestamp": 1}]}'
   out="$(printf '%s' 'null' | owui_merge_banners "$new")"
-  assert_contains "$out" '"id": "bedrock-now-budget-open-webui-warning"'
+  assert_contains "$out" '"id": "devos-ade-budget-open-webui-warning"'
+}
+
+# The old prefix of the budget banners (bedrock-now-budget, up to v0.84.0): a banner under it is ours, replaced by the new one
+# (never kept next to it, its timestamp kept when its text did not change); a banner of the user's is left alone.
+test_merge_banners_replaces_the_old_prefix() {
+  _need_python || return 77
+  _stub_owui
+  new='[{"id":"devos-ade-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":9}]'
+  out="$(printf '%s' '[{"id":"mine","type":"info","content":"hi","dismissible":true,"timestamp":1},{"id":"bedrock-now-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":1}]' | owui_merge_banners "$new")"
+  assert_eq "$out" '{"banners": [{"id": "mine", "type": "info", "content": "hi", "dismissible": true, "timestamp": 1}, {"id": "devos-ade-budget-open-webui-warning", "type": "warning", "title": "Budget", "content": "c", "dismissible": true, "timestamp": 1}]}'
+  # none to show any more: the old one goes too
+  out="$(printf '%s' '[{"id":"bedrock-now-budget-claude-code-error","type":"error","content":"x","dismissible":true,"timestamp":1}]' | owui_merge_banners '[]')"
+  assert_not_contains "$out" 'claude-code-error'
+  # both prefixes of one banner: the new one is the one kept, and shown once
+  out="$(printf '%s' '[{"id":"bedrock-now-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":1},{"id":"devos-ade-budget-open-webui-warning","type":"warning","title":"Budget","content":"c","dismissible":true,"timestamp":5}]' | owui_merge_banners "$new")"
+  assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; b = json.load(sys.stdin)["banners"]; print(len(b), b[0]["id"], b[0]["timestamp"])')" "1 devos-ade-budget-open-webui-warning 5"
+}
+
+test_sync_budget_banner_looks_at_the_old_prefix_too() {
+  _need_python || return 77
+  _stub_owui
+  budget_key_lines() { :; }
+  get_reply() { echo '200 [{"id":"bedrock-now-budget-open-webui-warning","type":"warning","content":"c","dismissible":true,"timestamp":1}]'; }
+  sync_budget_banner 2> "$TMP/err"
+  assert_eq "$(cat "$TMP/posts")" '/api/v1/configs/banners {"banners": []}'
 }
 
 test_sync_budget_banner_posts_only_on_change() {
@@ -387,7 +412,7 @@ test_sync_budget_banner_posts_only_on_change() {
   budget_key_lines() { printf 'open-webui\t45\t50\t2026-11-01\n'; }
   get_reply() { echo '200 []'; }
   sync_budget_banner 2> "$TMP/err"
-  assert_contains "$(cat "$TMP/posts")" '/api/v1/configs/banners {"banners": [{"id": "bedrock-now-budget-open-webui-warning"'
+  assert_contains "$(cat "$TMP/posts")" '/api/v1/configs/banners {"banners": [{"id": "devos-ade-budget-open-webui-warning"'
   assert_contains "$(cat "$TMP/err")" "80% or more"
   : > "$TMP/posts"
   budget_key_lines() { :; }
@@ -440,7 +465,7 @@ test_db_admin_four_call_flow() {
   _stub_litellm
   ensure_litellm_db_admin 2> "$TMP/err" || { cat "$TMP/err"; return 1; }
   c="$(cat "$TMP/calls")"
-  assert_contains "$c" 'POST /user/new {"user_id":"bedrock-now-admin","user_email":"me@x.io","user_role":"proxy_admin","auto_create_key":false,"send_invite_email":false}'
+  assert_contains "$c" 'POST /user/new {"user_id":"devos-ade-admin","user_email":"me@x.io","user_role":"proxy_admin","auto_create_key":false,"send_invite_email":false}'
   assert_contains "$c" 'POST /user/update {"user_email":"me@x.io","user_role":"proxy_admin","password":"Tmp-9'
   assert_contains "$c" 'call sk-session POST /user/password/change {"current_password":"Tmp-9'
   assert_contains "$c" '"new_password":"Bn9-0123456789ab"}'
@@ -504,7 +529,100 @@ test_db_admin_failure_reports_step() {
   assert_contains "$LITELLM_ADMIN_ERR" "setting LITELLM_UI_PASSWORD failed (HTTP 400)"
 }
 
+# The admin's user id: devos-ade-admin; a store the rename has not reached still has bedrock-now-admin (litellm_admin_id picks
+# the one that exists, the new one first, the new one when none does).
+_stub_admin_users() {  # ADMIN_NEW and ADMIN_OLD: 200 or 404, what LiteLLM answers for each id
+  litellm_api() {
+    printf '%s %s %s\n' "$1" "$2" "${3:-}" >> "$TMP/calls"; printf '{}' > "${4:-/dev/null}"
+    case "$2" in
+      "/user/info?user_id=devos-ade-admin") echo "${ADMIN_NEW:-404}" ;;
+      "/user/info?user_id=bedrock-now-admin") echo "${ADMIN_OLD:-404}" ;;
+      *) echo 200 ;;
+    esac
+  }
+  : > "$TMP/calls"
+}
+
+test_litellm_admin_id_is_the_one_that_exists() {
+  _stub_admin_users
+  assert_eq "$(ADMIN_NEW=200 ADMIN_OLD=200 litellm_admin_id)" devos-ade-admin
+  assert_eq "$(ADMIN_NEW=200 litellm_admin_id)" devos-ade-admin
+  assert_eq "$(ADMIN_OLD=200 litellm_admin_id)" bedrock-now-admin
+  assert_eq "$(litellm_admin_id)" devos-ade-admin
+}
+
+test_db_admin_creates_the_new_id_and_follows_the_old_one_when_that_is_all_there_is() {
+  _stub_litellm; _stub_admin_users
+  ensure_litellm_db_admin 2>/dev/null
+  assert_contains "$(cat "$TMP/calls")" '"user_id":"devos-ade-admin"'
+  assert_not_contains "$(cat "$TMP/calls")" 'bedrock-now-admin"'
+  # only the old user exists (a store the rename did not reach), set up before: left as it is, not created again
+  : > "$TMP/calls"; set_env LITELLM_DB_ADMIN_READY true
+  ADMIN_OLD=200 ensure_litellm_db_admin 2>"$TMP/err"
+  assert_not_contains "$(cat "$TMP/calls")" 'POST /user/new'
+  assert_contains "$(cat "$TMP/err")" "exists but LITELLM_UI_PASSWORD"
+}
+
+test_litellm_admin_rename_sql_is_one_guarded_transaction() {
+  sql="$(litellm_admin_rename_sql bedrock-now-admin devos-ade-admin)"
+  assert_contains "$sql" "BEGIN;"; assert_contains "$sql" "COMMIT;"
+  assert_eq "$(printf '%s\n' "$sql" | grep -c -E '^(BEGIN|COMMIT);$')" 2
+  # only when the old user is there and the new one is not (checked inside the transaction)
+  assert_contains "$sql" "IF NOT EXISTS (SELECT 1 FROM \"LiteLLM_UserTable\" WHERE user_id = 'bedrock-now-admin') THEN"
+  assert_contains "$sql" "IF EXISTS (SELECT 1 FROM \"LiteLLM_UserTable\" WHERE user_id = 'devos-ade-admin') THEN"
+  # the user row first (its foreign keys cascade), then every plain user id column, only where it equals the old id
+  assert_contains "$sql" "UPDATE \"LiteLLM_UserTable\" SET user_id = 'devos-ade-admin' WHERE user_id = 'bedrock-now-admin';"
+  assert_contains "$sql" "c.column_name IN ('user_id', 'created_by', 'updated_by')"
+  assert_contains "$sql" "WHERE %I = %L"
+  assert_not_contains "$sql" "DELETE"; assert_not_contains "$sql" "DROP"; assert_not_contains "$sql" "TRUNCATE"
+}
+
+# the migration's one call: through Postgres's container, only when the old user exists and the new one does not
+_stub_admin_psql() {
+  _compose_cid() { [ -z "${NO_PG:-}" ] && echo pgcid || true; }
+  docker() { printf 'docker %s\n' "$*" >> "$TMP/calls"; cat > "$TMP/sql"; printf '%s' "${PSQL_OUT:-}"; return "${PSQL_RC:-0}"; }
+}
+
+test_litellm_admin_id_migrate_runs_once_when_only_the_old_user_exists() {
+  _stub_admin_users; _stub_admin_psql
+  ADMIN_NEW=404 ADMIN_OLD=200 PSQL_OUT='NOTICE:  ADMIN_RENAME done' litellm_admin_id_migrate 2> "$TMP/err" || return 1
+  assert_contains "$(cat "$TMP/calls")" 'docker exec -i pgcid psql -U postgres -d litellm -v ON_ERROR_STOP=1 -q'
+  assert_eq "$(grep -c '^docker ' "$TMP/calls")" 1
+  assert_contains "$(cat "$TMP/sql")" "SET user_id = 'devos-ade-admin' WHERE user_id = 'bedrock-now-admin'"
+  assert_contains "$(cat "$TMP/err")" "LiteLLM's admin user is now devos-ade-admin"
+}
+
+test_litellm_admin_id_migrate_does_nothing_otherwise() {
+  _stub_admin_users; _stub_admin_psql
+  litellm_admin_id_migrate                                 # neither exists (a new install)
+  ADMIN_NEW=200 litellm_admin_id_migrate                   # only the new one (done before)
+  ADMIN_NEW=200 ADMIN_OLD=200 litellm_admin_id_migrate     # both: left alone
+  NO_PG=1 ADMIN_OLD=200 litellm_admin_id_migrate           # Postgres is not running: the old id stays
+  assert_eq "$(grep -c '^docker ' "$TMP/calls")" 0
+}
+
+test_litellm_admin_id_migrate_failure_keeps_the_old_id() {
+  _stub_admin_users; _stub_admin_psql
+  ADMIN_OLD=200 PSQL_RC=3 PSQL_OUT='ERROR:  update or delete on table violates foreign key constraint' litellm_admin_id_migrate 2> "$TMP/err" || return 1   # never fatal
+  assert_contains "$(cat "$TMP/err")" "could not rename LiteLLM's admin user to devos-ade-admin (ERROR:  update or delete on table violates foreign key constraint) — it keeps bedrock-now-admin"
+  # nothing was renamed: the next call still finds the old one
+  assert_eq "$(ADMIN_OLD=200 litellm_admin_id)" bedrock-now-admin
+  # the SQL's own refusal (a user appeared meanwhile) is not an error
+  ADMIN_OLD=200 PSQL_OUT='NOTICE:  ADMIN_RENAME new id exists' litellm_admin_id_migrate 2> "$TMP/err"
+  assert_eq "$(cat "$TMP/err")" ""
+}
+
+test_setup_litellm_admin_moves_the_old_user_first() {
+  printf 'LITELLM_UI_PASSWORD=Bn9-0123456789ab\nOPENWEBUI_ADMIN_EMAIL=me@x.io\n' > "$ENV_FILE"
+  litellm_admin_id_migrate() { echo migrate >> "$TMP/calls"; }
+  ensure_litellm_db_admin() { echo ensure >> "$TMP/calls"; }
+  render_config() { :; }; run_phase() { :; }
+  : > "$TMP/calls"; setup_litellm_admin 2>/dev/null
+  assert_eq "$(head -n 2 "$TMP/calls" | tr '\n' ' ')" "migrate ensure "
+}
+
 test_setup_litellm_admin_turns_env_login_off_once() {
+  litellm_admin_id_migrate() { :; }
   printf 'LITELLM_UI_PASSWORD=Bn9-0123456789ab\nOPENWEBUI_ADMIN_EMAIL=me@x.io\n' > "$ENV_FILE"
   ensure_litellm_db_admin() { echo "admin with $(get_env LITELLM_UI_PASSWORD)" >> "$TMP/calls"; }
   render_config() { echo "render $(get_env LITELLM_DB_ADMIN_READY)" >> "$TMP/calls"; }
@@ -518,6 +636,7 @@ test_setup_litellm_admin_turns_env_login_off_once() {
 }
 
 test_setup_litellm_admin_failure_keeps_env_login() {
+  litellm_admin_id_migrate() { :; }
   printf 'LITELLM_UI_PASSWORD=Bn9-0123456789ab\n' > "$ENV_FILE"
   ensure_litellm_db_admin() { LITELLM_ADMIN_ERR="boom"; return 1; }
   render_config() { echo render >> "$TMP/calls"; }
@@ -528,6 +647,7 @@ test_setup_litellm_admin_failure_keeps_env_login() {
 }
 
 test_setup_litellm_admin_failure_after_ready_does_not_claim_env_login() {
+  litellm_admin_id_migrate() { :; }
   printf 'LITELLM_UI_PASSWORD=Bn9-0123456789ab\nLITELLM_DB_ADMIN_READY=true\n' > "$ENV_FILE"
   ensure_litellm_db_admin() { LITELLM_ADMIN_ERR="creating the user failed (HTTP 000)"; return 1; }
   setup_litellm_admin 2> "$TMP/err"
@@ -807,7 +927,7 @@ test_sync_models_honours_models_hidden_and_shows_them_again() {
   set_env MODELS_HIDDEN small
   sync_openwebui_models >/dev/null 2>&1
   assert_eq "$(grep -c . "$TMP/posts")" 1
-  assert_contains "$(cat "$TMP/posts")" '"hidden": true, "bedrock_now_hidden": true'
+  assert_contains "$(cat "$TMP/posts")" '"hidden": true, "devos_ade_hidden": true'
   # what Open WebUI now holds
   p="$(sed 's/^[^ ]* //' "$TMP/posts")"
   python3 -c 'import json,sys
@@ -819,7 +939,48 @@ json.dump(d + [b], open(sys.argv[2], "w"))' "$p" "$TMP/store.json"
   set_env MODELS_HIDDEN ""
   sync_openwebui_models >/dev/null 2>&1
   assert_contains "$(cat "$TMP/posts")" '"hidden": false'
+  assert_not_contains "$(cat "$TMP/posts")" _hidden\"
+}
+
+# meta.bedrock_now_hidden (up to v0.84.0) is the stack's mark too: the pass that writes the model moves it to
+# meta.devos_ade_hidden; a model hidden in Chat's own settings (no mark) is never shown again by the stack.
+test_sync_models_moves_the_old_hidden_marker() {
+  _need_python || return 77
+  _stub_store; _seed_store
+  _store_edit 'm["meta"]["hidden"] = True; m["meta"]["bedrock_now_hidden"] = True' small
+  set_env MODELS_HIDDEN small
+  sync_openwebui_models >/dev/null 2>&1
+  assert_eq "$(grep -c . "$TMP/posts")" 1
+  assert_contains "$(cat "$TMP/posts")" '"hidden": true, "devos_ade_hidden": true'
   assert_not_contains "$(cat "$TMP/posts")" bedrock_now_hidden
+  # (the same, kept: nothing is posted again)
+  p="$(sed 's/^[^ ]* //' "$TMP/posts")"
+  python3 -c 'import json,sys
+b = json.loads(sys.argv[1]); d = [m for m in json.load(open(sys.argv[2])) if m["id"] != "small"]
+json.dump(d + [b], open(sys.argv[2], "w"))' "$p" "$TMP/store.json"
+  : > "$TMP/posts"; sync_openwebui_models >/dev/null 2>&1
+  assert_eq "$(cat "$TMP/posts")" ""
+  # not asked to hide it any more: shown again, no mark of either name left
+  _store_edit 'm["meta"].pop("devos_ade_hidden", None); m["meta"]["bedrock_now_hidden"] = True' small
+  set_env MODELS_HIDDEN ""
+  sync_openwebui_models >/dev/null 2>&1
+  assert_contains "$(cat "$TMP/posts")" '"hidden": false'
+  assert_not_contains "$(cat "$TMP/posts")" _hidden\"
+}
+
+test_hidden_merge_reads_both_marks_and_never_shows_the_users_own() {
+  _need_python || return 77
+  _stub_owui
+  # the old mark alone, still wanted hidden: moved
+  out="$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true}}' | owui_hidden_merge true)"
+  assert_contains "$out" '"devos_ade_hidden": true'; assert_not_contains "$out" bedrock_now_hidden
+  # both marks: the new one kept, the old one dropped
+  out="$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true,"devos_ade_hidden":true}}' | owui_hidden_merge true)"
+  assert_contains "$out" '"devos_ade_hidden": true'; assert_not_contains "$out" bedrock_now_hidden
+  out="$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true}}' | owui_hidden_merge false)"
+  assert_contains "$out" '"hidden": false'; assert_not_contains "$out" _hidden\"
+  # hidden by the user, no mark: left hidden
+  assert_eq "$(printf '{"id":"m","meta":{"hidden":true}}' | owui_hidden_merge false)" ""
 }
 
 test_sync_models_keeps_the_users_edits() {

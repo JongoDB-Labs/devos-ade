@@ -1461,7 +1461,7 @@ litellm_admin_password() {
   tmp="$(mktemp)"
   code="$(_litellm_login "$1" "$2" "$tmp")"
   if [ "$code" != 200 ]; then
-    code="$(litellm_api POST /user/update "{\"user_id\":\"$LITELLM_DB_ADMIN_ID\",\"password\":\"$temp\"}" "$tmp")"
+    code="$(litellm_api POST /user/update "{\"user_id\":\"$(litellm_admin_id)\",\"password\":\"$temp\"}" "$tmp")"
     [ "$code" = 200 ] || { rm -f "$tmp"; die "LiteLLM did not take a temporary password (HTTP $code)"; }
     set -- "$1" "$temp" "$3"
     code="$(_litellm_login "$1" "$2" "$tmp")"
@@ -1530,7 +1530,7 @@ _owner_email_move() {
   code="$(_owui_post "$OWUI_USERS_API/$1/update" "{\"email\":\"$2\"}" "$tmp")"
   if [ "$code" != 200 ]; then OWNER_ERR="Chat answered HTTP $code: $(head -c 120 "$tmp" | tr -d '"\n')"; rm -f "$tmp"; return 1; fi
   if [ "$(get_env LITELLM_DB_ADMIN_READY)" = true ]; then
-    code="$(litellm_api POST /user/update "{\"user_id\":\"$LITELLM_DB_ADMIN_ID\",\"user_email\":\"$2\"}" "$tmp")"
+    code="$(litellm_api POST /user/update "{\"user_id\":\"$(litellm_admin_id)\",\"user_email\":\"$2\"}" "$tmp")"
     if [ "$code" != 200 ]; then OWNER_ERR="LiteLLM answered HTTP $code"; rm -f "$tmp"; return 1; fi
   fi
   rm -f "$tmp"
@@ -1650,7 +1650,7 @@ settings_reconcile_with_session() {
 _owner_email_litellm() {
   local tmp code
   tmp="$(mktemp)"
-  code="$(litellm_api POST /user/update "{\"user_id\":\"$LITELLM_DB_ADMIN_ID\",\"user_email\":\"$1\"}" "$tmp")"
+  code="$(litellm_api POST /user/update "{\"user_id\":\"$(litellm_admin_id)\",\"user_email\":\"$1\"}" "$tmp")"
   rm -f "$tmp"; [ "$code" = 200 ]
 }
 

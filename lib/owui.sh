@@ -10,7 +10,10 @@ COST_FILTER_ID=bedrock_cost
 COST_FILTER_FILE="${COST_FILTER_FILE:-$STACK_DIR/owui/functions/bedrock_cost.py}"
 HANDOFF_ACTION_ID=make_project
 HANDOFF_ACTION_FILE="${HANDOFF_ACTION_FILE:-$STACK_DIR/owui/functions/make_project.py}"
-LITELLM_DB_ADMIN_ID=bedrock-now-admin
+LITELLM_DB_ADMIN_ID=devos-ade-admin
+# The admin's user id up to v0.84.0. A store the rename did not reach (the update could not run it) still has this one:
+# litellm_admin_id picks whichever exists, the new id first. Dropping this one is for a later release.
+LITELLM_DB_ADMIN_ID_OLD=bedrock-now-admin
 
 
 # --- friendly names and tiers (catalog/display.tsv) ---
@@ -243,6 +246,10 @@ for line in want_txt.splitlines():
     before = json.dumps(d, sort_keys=True)
     meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
     d["meta"] = meta
+    if "bedrock_now_hidden" in meta:
+        old_hidden = meta.pop("bedrock_now_hidden")
+        if "devos_ade_hidden" not in meta and old_hidden:
+            meta["devos_ade_hidden"] = old_hidden
     meta["description"] = desc
     cur = d.get("name") or ""
     if cur in ("", d.get("id"), display) or cur.startswith(display + " \u00b7 "):
@@ -258,10 +265,10 @@ for line in want_txt.splitlines():
     mid_state = json.dumps(d, sort_keys=True)
     if wish == "true":
         meta["hidden"] = True
-        meta["bedrock_now_hidden"] = True
-    elif wish == "false" and meta.get("bedrock_now_hidden"):
+        meta["devos_ade_hidden"] = True
+    elif wish == "false" and meta.get("devos_ade_hidden"):
         meta["hidden"] = False
-        meta.pop("bedrock_now_hidden", None)
+        meta.pop("devos_ade_hidden", None)
     after = json.dumps(d, sort_keys=True)
     if after == before:
         unchanged += 1
@@ -356,6 +363,7 @@ _owui_models_wanted() {
   return 0
 }
 
+# (The sync's Python below also moves a record's old meta.bedrock_now_hidden to meta.devos_ade_hidden; a record with both keeps the new.)
 # sync_openwebui_models — friendly names ("Claude Sonnet 5.5 · $$"), exact prices in the description and
 # tier/vendor tags for every enabled chat model; embedding, rerank and image models (and aliases) are
 # hidden from the picker but stay callable (meta.hidden, never is_active:false). MODELS_HIDDEN is applied in
@@ -435,8 +443,8 @@ _sync_openwebui_models_each() {
 }
 
 # owui_hidden_merge WANT(true|false) < model JSON -> the updated JSON, or nothing when nothing changes. MODELS_HIDDEN
-# hides a model and marks it (meta.bedrock_now_hidden); a model it no longer lists is shown again only if it carries
-# that mark, so a model you hid in Chat's own settings stays hidden.
+# hides a model and marks it (meta.devos_ade_hidden; meta.bedrock_now_hidden up to v0.84.0: read, and moved to the new name when a pass writes the record; dropping the old-name read is for a later release); a model
+# it no longer lists is shown again only if it carries that mark, so a model you hid in Chat's own settings stays hidden.
 owui_hidden_merge() {
   # shellcheck disable=SC2016  # Python source, not shell
   _owui_py 'import json, sys
@@ -445,12 +453,15 @@ d = json.load(sys.stdin)
 meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
 d["meta"] = meta
 before = json.dumps(d, sort_keys=True)
+old_hidden = meta.pop("bedrock_now_hidden", None)
+if old_hidden and not meta.get("devos_ade_hidden"):
+    meta["devos_ade_hidden"] = True
 if want:
     meta["hidden"] = True
-    meta["bedrock_now_hidden"] = True
-elif meta.get("bedrock_now_hidden"):
+    meta["devos_ade_hidden"] = True
+elif meta.get("devos_ade_hidden"):
     meta["hidden"] = False
-    meta.pop("bedrock_now_hidden", None)
+    meta.pop("devos_ade_hidden", None)
 if json.dumps(d, sort_keys=True) != before:
     json.dump(d, sys.stdout)' "$1"
 }
@@ -669,7 +680,10 @@ owui_install_handoff_action() {
 
 # --- budget banner in Open WebUI ---
 
-BUDGET_BANNER_PREFIX=bedrock-now-budget
+BUDGET_BANNER_PREFIX=devos-ade-budget
+# The prefix up to v0.84.0: banners stored under it are ours too. They are replaced by the new ones (and the first sync
+# after the update drops them); reading it goes in a later release.
+BUDGET_BANNER_PREFIX_OLD=bedrock-now-budget
 
 # budget_banner_json NOW_EPOCH < "alias<TAB>spend<TAB>max_budget<TAB>reset_date" lines -> JSON list of
 # Open WebUI banners for keys at >= alert_pct (BUDGET_ALERT_PCT, default 80%) of their budget ("warning"), >= 100% ("error"); [] when none.
@@ -704,21 +718,29 @@ budget_key_lines() {
 }
 
 # owui_merge_banners NEW_JSON < current banners JSON -> {"banners":[...]} with our budget banners replaced
-# (other banners untouched; an unchanged banner keeps its timestamp), or nothing when nothing changed.
+# (other banners untouched; an unchanged banner keeps its timestamp, also one stored under the old prefix, which is
+# replaced), or nothing when nothing changed.
 owui_merge_banners() {
   # shellcheck disable=SC2016  # Python source, not shell
   _owui_py 'import json, sys
-prefix, new = sys.argv[1], json.loads(sys.argv[2])
+prefix, new, legacy = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
 cur = json.load(sys.stdin) or []
-old = {b.get("id"): b for b in cur if isinstance(b, dict)}
+old = {}
+for b in cur:
+    if isinstance(b, dict):
+        bid = str(b.get("id", ""))
+        if bid.startswith(legacy):
+            bid = prefix + bid[len(legacy):]
+        if bid not in old or str(b.get("id", "")).startswith(prefix):
+            old[bid] = b
 for b in new:
     o = old.get(b["id"])
     if o and o.get("content") == b["content"] and o.get("type") == b["type"]:
         b["timestamp"] = o.get("timestamp", b["timestamp"])
-keep = [b for b in cur if not (isinstance(b, dict) and str(b.get("id", "")).startswith(prefix))]
+keep = [b for b in cur if not (isinstance(b, dict) and str(b.get("id", "")).startswith((prefix, legacy)))]
 merged = keep + new
 if merged != cur:
-    print(json.dumps({"banners": merged}))' "$BUDGET_BANNER_PREFIX" "$1"
+    print(json.dumps({"banners": merged}))' "$BUDGET_BANNER_PREFIX" "$1" "$BUDGET_BANNER_PREFIX_OLD"
 }
 
 # sync_budget_banner — shows a banner in Open WebUI while a key is at >= alert_pct of its budget, removes it
@@ -732,7 +754,7 @@ sync_budget_banner() {
   code="$(_owui_get /api/v1/configs/banners "$tmp")"
   if [ "$code" != 200 ]; then rm -f "$tmp"; warn "Open WebUI: could not read banners (HTTP $code) — budget banner skipped"; return 0; fi
   # No budget banner to show and none of ours shown: nothing to merge, so no exec (JON-972).
-  if [ "$new" = '[]' ] && ! grep -qF "$BUDGET_BANNER_PREFIX" "$tmp"; then rm -f "$tmp"; return 0; fi
+  if [ "$new" = '[]' ] && ! grep -qF -e "$BUDGET_BANNER_PREFIX" -e "$BUDGET_BANNER_PREFIX_OLD" "$tmp"; then rm -f "$tmp"; return 0; fi
   if ! body="$(owui_merge_banners "$new" < "$tmp" 2>/dev/null)"; then rm -f "$tmp"; warn "Open WebUI: could not merge banners — budget banner skipped"; return 0; fi
   if [ -n "$body" ]; then
     code="$(_owui_post /api/v1/configs/banners "$body" "$tmp")"
@@ -777,22 +799,92 @@ litellm_drop_session_key() {
   litellm_api POST /key/delete "{\"keys\":[\"$key\"]}" >/dev/null || true
 }
 
+# litellm_admin_id -> the LiteLLM database admin's user id that exists: the new one, else the old one (a store the rename
+# has not reached), else the new one (nothing exists yet: ensure_litellm_db_admin creates it).
+litellm_admin_id() {
+  local tmp code id=$LITELLM_DB_ADMIN_ID
+  tmp="$(mktemp)"
+  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
+  if [ "$code" != 200 ]; then
+    code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
+    [ "$code" != 200 ] || id=$LITELLM_DB_ADMIN_ID_OLD
+  fi
+  rm -f "$tmp"; printf '%s\n' "$id"
+}
+
+# litellm_admin_rename_sql OLD NEW -> the SQL that renames the admin's user id in LiteLLM's database (LiteLLM has no API
+# for it): one transaction, and only when OLD exists and NEW does not. LiteLLM 1.111.0's schema: every foreign key to
+# LiteLLM_UserTable.user_id (invitation links, organization memberships, verified subjects) is ON UPDATE CASCADE, so the
+# row's own update carries them; every other table that stores a user id as plain text (a key's user_id, a team
+# membership, the daily spend rows, the created_by and updated_by of whatever the admin made) is found by its column name
+# (user_id, created_by, updated_by) and updated where it equals OLD, so a column a later release adds is covered too.
+# History that names the user in another column (the spend logs, the audit log) is left as it was written. Any error
+# (a foreign key that does not cascade, a clash) aborts the transaction: psql stops at the first one (ON_ERROR_STOP) and
+# the connection closes, which rolls everything back.
+litellm_admin_rename_sql() {
+  cat <<SQL
+BEGIN;
+DO \$do\$
+DECLARE r record;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "LiteLLM_UserTable" WHERE user_id = '$1') THEN RAISE NOTICE 'ADMIN_RENAME old id not found'; RETURN; END IF;
+  IF EXISTS (SELECT 1 FROM "LiteLLM_UserTable" WHERE user_id = '$2') THEN RAISE NOTICE 'ADMIN_RENAME new id exists'; RETURN; END IF;
+  UPDATE "LiteLLM_UserTable" SET user_id = '$2' WHERE user_id = '$1';
+  FOR r IN SELECT c.table_name, c.column_name FROM information_schema.columns c
+      JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+      WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.column_name IN ('user_id', 'created_by', 'updated_by')
+        AND c.data_type IN ('text', 'character varying') AND c.table_name NOT IN ('LiteLLM_UserTable', 'LiteLLM_EndUserTable')
+  LOOP
+    EXECUTE format('UPDATE public.%I SET %I = %L WHERE %I = %L', r.table_name, r.column_name, '$2', r.column_name, '$1');
+  END LOOP;
+  RAISE NOTICE 'ADMIN_RENAME done';
+END
+\$do\$;
+COMMIT;
+SQL
+}
+
+# litellm_admin_id_migrate — moves the admin from the old user id to the new one, once, when the old exists and the new
+# does not (LiteLLM answers /user/info for each; the SQL checks again inside its transaction). Through Postgres's
+# container, the way lib/litellm_live.sh reaches LiteLLM's database. Never fatal: on any failure it warns and the old id
+# stays in use (litellm_admin_id). LiteLLM may be running: it caches a user it read for 60 seconds
+# (UserAPIKeyCacheTTLEnum in 1.111.0), so the admin page's own session can be told "unknown user" for up to a minute;
+# nothing else uses this user.
+litellm_admin_id_migrate() {
+  local tmp code pg out
+  tmp="$(mktemp)"
+  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID_OLD" "" "$tmp")"
+  if [ "$code" != 200 ]; then rm -f "$tmp"; return 0; fi
+  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
+  rm -f "$tmp"
+  [ "$code" != 200 ] || return 0
+  pg="$(_compose_cid postgres)"
+  [ -n "$pg" ] || return 0
+  out="$(litellm_admin_rename_sql "$LITELLM_DB_ADMIN_ID_OLD" "$LITELLM_DB_ADMIN_ID" | docker exec -i "$pg" psql -U postgres -d litellm -v ON_ERROR_STOP=1 -q 2>&1)" || {
+    warn "could not rename LiteLLM's admin user to $LITELLM_DB_ADMIN_ID ($(printf '%s' "$out" | head -c 200 | tr '\n' ' ')) — it keeps $LITELLM_DB_ADMIN_ID_OLD"
+    return 0
+  }
+  case "$out" in *"ADMIN_RENAME done"*) log "LiteLLM's admin user is now $LITELLM_DB_ADMIN_ID (it was $LITELLM_DB_ADMIN_ID_OLD)" ;; esac
+  return 0
+}
+
 # ensure_litellm_db_admin -> 0 when a LiteLLM database admin (login: OPENWEBUI_ADMIN_EMAIL /
 # LITELLM_UI_PASSWORD) exists. First time: create the user, set a temporary password, log in with it and
 # change it to LITELLM_UI_PASSWORD (which clears LiteLLM's "change your password" flag). If the admin
 # exists with a different password (changed in the LiteLLM UI), it is left alone.
 ensure_litellm_db_admin() {
-  local email pw tmp code temp token key body
+  local email pw tmp code temp token key body admin_id
   email="$(get_env OPENWEBUI_ADMIN_EMAIL)"; pw="$(get_env LITELLM_UI_PASSWORD)"; tmp="$(mktemp)"
   if [ "$(_litellm_login "$email" "$pw" "$tmp")" = 200 ]; then litellm_drop_session_key "$(json_get token < "$tmp")"; rm -f "$tmp"; return 0; fi
-  code="$(litellm_api GET "/user/info?user_id=$LITELLM_DB_ADMIN_ID" "" "$tmp")"
+  admin_id="$(litellm_admin_id)"
+  code="$(litellm_api GET "/user/info?user_id=$admin_id" "" "$tmp")"
   if [ "$code" = 200 ] && [ "$(get_env LITELLM_DB_ADMIN_READY)" = true ]; then
     rm -f "$tmp"
     warn "LiteLLM admin $email exists but LITELLM_UI_PASSWORD in .env no longer logs in (changed in the LiteLLM UI?) — left as is"
     return 0
   fi
   if [ "$code" != 200 ]; then
-    code="$(litellm_api POST /user/new "{\"user_id\":\"$LITELLM_DB_ADMIN_ID\",\"user_email\":\"$email\",\"user_role\":\"proxy_admin\",\"auto_create_key\":false,\"send_invite_email\":false}" "$tmp")"
+    code="$(litellm_api POST /user/new "{\"user_id\":\"$admin_id\",\"user_email\":\"$email\",\"user_role\":\"proxy_admin\",\"auto_create_key\":false,\"send_invite_email\":false}" "$tmp")"
     if [ "$code" != 200 ] && ! grep -q 'already exists' "$tmp"; then
       LITELLM_ADMIN_ERR="creating the user failed (HTTP $code): $(head -c 200 "$tmp")"; rm -f "$tmp"; return 1
     fi
@@ -819,6 +911,7 @@ ensure_litellm_db_admin() {
 # first time only). Never fatal.
 setup_litellm_admin() {
   local LITELLM_ADMIN_ERR=''
+  litellm_admin_id_migrate   # (an install that has the old user id: moved to the new one, once)
   if ! ensure_litellm_db_admin; then
     if [ "$(get_env LITELLM_DB_ADMIN_READY)" = true ]; then
       warn "could not check the LiteLLM admin account ($LITELLM_ADMIN_ERR) — re-run ./stack setup to retry; see README › Troubleshooting if you can't log in"

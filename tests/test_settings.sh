@@ -1869,11 +1869,35 @@ test_hidden_merge_marks_only_its_own_models() {
   _owui_py() { local s="$1"; shift; python3 -I -c "$s" "$@"; }
   local out
   out="$(printf '{"id":"m","meta":{"tags":[]}}' | owui_hidden_merge true)"
-  assert_contains "$out" '"hidden": true'; assert_contains "$out" '"bedrock_now_hidden": true'
-  assert_eq "$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true}}' | owui_hidden_merge true)" ""   # unchanged
+  assert_contains "$out" '"hidden": true'; assert_contains "$out" '"devos_ade_hidden": true'
+  assert_eq "$(printf '{"id":"m","meta":{"hidden":true,"devos_ade_hidden":true}}' | owui_hidden_merge true)" ""   # unchanged
+  out="$(printf '{"id":"m","meta":{"hidden":true,"devos_ade_hidden":true}}' | owui_hidden_merge false)"
+  assert_contains "$out" '"hidden": false'; assert_not_contains "$out" '_hidden"'
+  # the mark's old spelling (up to v0.84.0) is its own too: moved while hidden, gone when shown again
+  out="$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true}}' | owui_hidden_merge true)"
+  assert_contains "$out" '"devos_ade_hidden": true'; assert_not_contains "$out" 'bedrock_now_hidden'
   out="$(printf '{"id":"m","meta":{"hidden":true,"bedrock_now_hidden":true}}' | owui_hidden_merge false)"
-  assert_contains "$out" '"hidden": false'; assert_not_contains "$out" 'bedrock_now_hidden'
+  assert_contains "$out" '"hidden": false'; assert_not_contains "$out" '_hidden"'
   assert_eq "$(printf '{"id":"m","meta":{"hidden":true}}' | owui_hidden_merge false)" ""   # hidden by you in Chat: stays
+}
+
+# The admin's LiteLLM user id in the settings calls: the one that exists (devos-ade-admin; the old id in a store the
+# rename did not reach)
+test_owner_email_in_litellm_uses_the_admin_id_that_exists() {
+  litellm_api() {
+    printf '%s %s %s\n' "$1" "$2" "${3:-}" >> "$TMP/calls"; printf '{}' > "${4:-/dev/null}"
+    case "$2" in
+      "/user/info?user_id=devos-ade-admin") echo "${ADMIN_NEW:-404}" ;;
+      "/user/info?user_id=bedrock-now-admin") echo "${ADMIN_OLD:-404}" ;;
+      *) echo 200 ;;
+    esac
+  }
+  : > "$TMP/calls"; ADMIN_NEW=200 _owner_email_litellm me@x.io
+  assert_contains "$(cat "$TMP/calls")" 'POST /user/update {"user_id":"devos-ade-admin","user_email":"me@x.io"}'
+  : > "$TMP/calls"; ADMIN_OLD=200 _owner_email_litellm me@x.io
+  assert_contains "$(cat "$TMP/calls")" 'POST /user/update {"user_id":"bedrock-now-admin","user_email":"me@x.io"}'
+  : > "$TMP/calls"; _owner_email_litellm me@x.io
+  assert_contains "$(cat "$TMP/calls")" 'POST /user/update {"user_id":"devos-ade-admin","user_email":"me@x.io"}'
 }
 
 test_alert_threshold_follows_budget_alert_pct() {

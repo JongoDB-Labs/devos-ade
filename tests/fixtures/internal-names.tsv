@@ -13,8 +13,8 @@ lib/guard.sh	--label "io.devos-ade.dir=$me" --label "io.devos-ade.project=$name"
 lib/helper.sh	helper_label() { printf 'io.devos-ade.helper.%s\n' "$(project_name)"; }
 lib/helper.sh	helper_unit()  { printf 'devos-ade-helper-%s.service\n' "$(project_name)"; }
 lib/helper.sh	local bin="$STACK_DIR/bin/devos-ade-helper"
-lib/owui.sh	LITELLM_DB_ADMIN_ID=bedrock-now-admin
-lib/owui.sh	BUDGET_BANNER_PREFIX=bedrock-now-budget
+lib/owui.sh	LITELLM_DB_ADMIN_ID=devos-ade-admin
+lib/owui.sh	BUDGET_BANNER_PREFIX=devos-ade-budget
 lib/remote.sh	TS_TAG_DEFAULT="tag:devos-ade"
 lib/remote.sh	if [ "$p" = "$DEFAULT_PROJECT" ]; then b=devos-ade
 compose.tailscale.yaml	${TS_HOSTNAME:-devos-ade-node}
@@ -38,4 +38,4 @@ code/web/src/app.ts	export const TRASH = '.devos-ade-trash';
 terminal/bin/bn-coded.mjs	const TRASH = '.devos-ade-trash';
 terminal/bin/bn-coded.mjs	const MCP_CONFIG = path.join(os.homedir(), '.config/devos-ade/mcp.json');
 terminal/Dockerfile	COPY bashrc /etc/devos-ade.bashrc
-code/server/import-sessions.mjs	source: ['bedrock-now', 'bedrock', 'anthropic', 'unknown'].includes(r.source) ? r.source : 'unknown',
+code/server/import-sessions.mjs	const SOURCES = ['devos-ade', 'bedrock', 'anthropic', 'unknown'];

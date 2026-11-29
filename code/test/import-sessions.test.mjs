@@ -164,7 +164,7 @@ test('the list taken in: every row checked again; a hostile one (markup, directi
   }
 });
 
-test('the import source: the old name (bedrock-now) and the new (devos-ade) both read as devos-ade; the stored list keeps the old spelling until the backup covers code-state', () => {
+test('the import source: the old spelling and the new (devos-ade) both read as devos-ade; the stored list keeps the old spelling until the backup covers code-state', () => {
   const head = JSON.stringify({ t: 'head', v: 1, tools: { 'claude-bedrock': { folders: 1, listed: 3 } } });
   const row = (n, source) => JSON.stringify({ n, tool: 'claude-bedrock', id: uuid(), source });
   const { rows } = parseIndex([head, row(1, 'bedrock-now'), row(2, 'devos-ade'), row(3, 'bedrock'), row(4, 'nonsense'), '{"t":"end"}'].join('\n'));
