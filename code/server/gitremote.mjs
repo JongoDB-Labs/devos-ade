@@ -347,16 +347,21 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
   };
   async function plan(b) {
     const action = b?.action, repo = b?.repo ?? '';
-    if (!['fetch', 'pull', 'push', 'publish'].includes(action)) throw err(400, 'action: fetch, pull, push or publish');
+    if (!['fetch', 'pull', 'push', 'publish', 'snapshot'].includes(action)) throw err(400, 'action: fetch, pull, push, publish or snapshot');
     if (b.remote !== undefined && b.remote !== null && !REMOTE_NAME.test(b.remote)) throw err(400, 'not a remote name');
     const st = await state(repo);
     if (!st.repo) throw st.said ? new SandboxSaid(400, st.said, 'git', st.reason) : err(400, st.reason);   // (git's own words apart)
-    const push = action === 'push' || action === 'publish';
+    const push = action === 'push' || action === 'publish' || action === 'snapshot';
+    // (a snapshot of uncommitted work, JON-1014: keep.mjs's own, to refs/devos/snapshots/<branch> of the remote — `snapshot` is the commit
+    // git.snapshot made, or null to take the ref off; never asked for from the page)
+    const snapshot = action === 'snapshot' ? (b.snapshot === null ? null : HEX.test(b.snapshot ?? '') ? b.snapshot : undefined) : undefined;
+    if (action === 'snapshot' && snapshot === undefined) throw err(400, 'snapshot: a commit id, or null');
     if (st.state && action !== 'fetch') throw err(400, `a ${st.state} is in progress: finish it in the terminal`);
     // (b.branch: a branch of the caller's naming, not the one checked out — keep.mjs pushes every branch that moved; a push
     // of one goes to the branch of that name, and is the branch's commit as it is when it runs: nobody confirms it)
     const named = push && b.branch !== undefined && b.branch !== null;
-    if (named && (!BRANCH_NAME.test(b.branch) || !st.branches.some((x) => x.name === b.branch))) throw err(400, 'not a local branch of this repository');
+    if (named && (!BRANCH_NAME.test(b.branch) || (action !== 'snapshot' && !st.branches.some((x) => x.name === b.branch)))) throw err(400, 'not a local branch of this repository');
+    if (action === 'snapshot' && !named) throw err(400, 'a branch, please');
     const cur = named ? b.branch : st.branch;
     if (action !== 'fetch' && !cur) throw err(400, 'no branch is checked out (a detached HEAD): switch to a branch first');
     const br = cur ? st.branches.find((x) => x.name === cur) : null;
@@ -376,6 +381,7 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
     let dst = null;
     if (action === 'publish') dst = cur;
     else if (action === 'push' && named) dst = cur;
+    else if (action === 'snapshot') dst = cur;
     else if (action === 'push') {
       if (!br?.upstream || br.upstream.remote !== name) throw err(400, `${cur} tracks no branch of ${name} yet: publish it`);
       dst = br.upstream.branch;
@@ -385,10 +391,11 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
     }
     const exists = dst ? st.remoteBranches.some((x) => x.remote === name && x.name === dst) : true;
     const verb = { fetch: 'Fetch', pull: 'Pull', push: 'Push', publish: 'Publish' }[action];
-    const summary = action === 'fetch' ? `Fetch ${name} ← ${p.display} via ${via(h)}`
+    const summary = action === 'snapshot' ? `${snapshot === null ? 'Remove the snapshot of' : 'Keep a snapshot of the uncommitted work on'} ${cur} at ${p.display} via ${via(h)}`
+      : action === 'fetch' ? `Fetch ${name} ← ${p.display} via ${via(h)}`
       : action === 'pull' ? `Pull ${dst} of ${p.display} into ${cur} (a fast-forward only) via ${via(h)}`
         : `${verb} ${cur} → ${p.display} (${dst}${exists ? '' : ', a new branch there'}) via ${via(h)}`;
-    const planId = keep({ action, repo, remote: name, url, p, branch: cur, dst, hostId: h?.id ?? null, head: named ? null : st.head });
+    const planId = keep({ action, repo, remote: name, url, p, branch: cur, dst, hostId: h?.id ?? null, head: named ? null : st.head, ...(action === 'snapshot' ? { snapshot } : {}) });
     return { planId, action, repo, remote: name, url, display: p.display, scheme: p.scheme, branch: cur, dst, newBranch: !exists,
       host: hostRef(h), auth: h ? h.auth : 'none', summary,
       confirm: push || !store.fetchedBefore(fetchKey(h, url)), ahead: br?.ahead ?? null, behind: br?.behind ?? null, defaultBranch: st.remoteHeads[name] ?? null };
@@ -424,7 +431,7 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
       ({ result } = pl.action === 'clone'
         ? await call({ op: 'git.clone', url: pl.url, target: pl.target, ...(pl.depth ? { depth: pl.depth } : {}), auth }, { timeoutMs: 16 * 60000, onAsk: askFor(h, pl.p) })
         : await call({ op: 'git.net', repo: pl.repo, action: pl.action, remote: pl.remote, url: pl.url, ...(pl.branch ? { branch: pl.branch, dst: pl.dst } : {}),
-          ...(pl.action !== 'fetch' && pl.head ? { expect: pl.head } : {}), auth },
+          ...(pl.action !== 'fetch' && pl.head ? { expect: pl.head } : {}), ...(pl.action === 'snapshot' ? { snapshot: pl.snapshot } : {}), auth },
           { timeoutMs: 6 * 60000, onAsk: askFor(h, pl.p) }));
     } catch (e) {
       event({ action: pl.action, host: h?.label ?? '', target, ok: false, ...failNote(e) });
@@ -432,9 +439,10 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
     }
     const ok = result?.ok === true;
     if (ok && (pl.action === 'fetch' || pl.action === 'pull')) { try { store.markFetched(fetchKey(h, pl.url)); } catch { /* remembered next time */ } }
-    const what = pl.action === 'clone' ? `into ${pl.target || 'the workspace folder'}` : pl.action === 'fetch' ? `${pl.remote}` : `${pl.branch} → ${pl.dst}`;
+    const what = pl.action === 'snapshot' ? `${pl.branch} (uncommitted work)` : pl.action === 'clone' ? `into ${pl.target || 'the workspace folder'}` : pl.action === 'fetch' ? `${pl.remote}` : `${pl.branch} → ${pl.dst}`;
     event({ action: pl.action, host: h?.label ?? '', target: `${target} (${what})`, ok, text: ok ? '' : 'failed' });
     const out = { ok, action: pl.action, display: pl.p.display };
+    if (pl.action === 'snapshot') { out.branch = pl.branch; out.sha = HEX.test(result?.sha || '') ? result.sha : null; }
     if (pl.action === 'push' || pl.action === 'publish') {
       out.branch = pl.branch; out.dst = pl.dst;
       out.created = result?.created === true; out.upToDate = result?.upToDate === true; out.upstream = result?.upstream !== false;

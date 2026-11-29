@@ -4,8 +4,8 @@
 // (the repository, its issues, its pull requests), automatic pushes on or off, and Stop keeping it here.
 import { useEffect, useState } from 'preact/hooks';
 import { useSel } from '../store';
-import { store, declineKeep, keepOnLocalGit, openPortalGit, pushKept, refreshKeep, setKeepAuto, setKeepAutoCommit, stopKeeping } from '../app';
-import { keptLine, keptShown, offerShown, repoNameOk } from '../keep';
+import { store, declineKeep, keepOnLocalGit, openPortalGit, pushKept, refreshKeep, restoreKept, setKeepAuto, setKeepAutoCommit, stopKeeping } from '../app';
+import { keptLine, keptShown, offerShown, repoNameOk, snapLine } from '../keep';
 import { ago, label } from '../text';
 import { Icon, Spinner } from './icons';
 import { Dialog } from './ui';
@@ -107,6 +107,24 @@ function Kept({ id }: { id: string }) {
       <div class="small muted" data-testid="keep-line">
         {keptLine(k, ago)}
       </div>
+      {snapLine(k, ago) && (
+        <div class="small muted" data-testid="keep-snapshot">
+          {snapLine(k, ago)}{' '}
+          <button type="button" class="linkish" disabled={off || k.busy} onClick={() => void restoreKept(id)} title="Put the work kept there back: into this folder when it has no changes, else as a new branch" data-testid="keep-restore">
+            Restore uncommitted work
+          </button>
+        </div>
+      )}
+      {k.snapLeft.length > 0 && (
+        <div class="small muted" data-testid="keep-snapshot-left">
+          Left out of it: {k.snapLeft.slice(0, 5).map((t) => label(t, 160)).join('; ')}{k.snapLeft.length > 5 ? ` and ${k.snapLeft.length - 5} more` : ''}.
+        </div>
+      )}
+      {k.snapOff && (
+        <div class="small muted" data-testid="keep-snapshot-off">
+          {label(k.snapOff, 300)}
+        </div>
+      )}
       {!k.made && (
         <div class="small muted" data-testid="keep-not-made">
           Made on the local git server with the first commit pushed.

@@ -934,6 +934,8 @@ async function keepView(method: 'GET' | 'POST', id: string, what: string, body?:
 export const getProjectKeep = (id: string): Promise<KeepView> => keepView('GET', id, '');
 export const keepProject = (id: string, name?: string): Promise<KeepView> => keepView('POST', id, '', name ? { name } : {});
 export const keepPushNow = (id: string): Promise<KeepView> => keepView('POST', id, '/push', {});
+/** Restore uncommitted work: the snapshot kept of the branch checked out, put back in a clean tree or opened as a new branch. */
+export const keepRestore = (id: string): Promise<KeepView> => keepView('POST', id, '/restore', {});
 export const keepAuto = (id: string, on: boolean): Promise<KeepView> => keepView('POST', id, '/auto', { on });
 export const keepAutoCommit = (id: string, on: boolean): Promise<KeepView> => keepView('POST', id, '/autocommit', { on });
 export const keepDecline = (id: string): Promise<KeepView> => keepView('POST', id, '/decline', {});

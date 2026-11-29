@@ -38,22 +38,29 @@ const ascii = (s) => String(s).replace(/[^\x20-\x7e]/g, '?');
 // the added lines of one file of a diff (git.file's parsed hunks), joined
 const addedText = (f) => f.hunks.flatMap((h) => h.lines.filter((l) => l[0] === '+').map((l) => l.slice(1))).join('\n');
 const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} could not be checked for secrets`) });
-/** secretIn(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else the pause.
- *  Fails closed: a cut diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry is a pause; only a file
- *  git itself calls binary (or a symlink, or a deletion) is passed over. want: the paths that must be in the answer. */
-function secretIn(answer, want = []) {
+/** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
+ *  diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry) or {secret: path, kind}. Fails closed: only a file git
+ *  itself calls binary (or a symlink, or a deletion) is passed over. want: the paths that must be in the answer. The snapshot of
+ *  uncommitted work (snapshot.mjs, JON-1014) uses this very check, file by file. */
+export function vetted(answer, want = []) {
   const files = Array.isArray(answer?.files) ? answer.files : [];
-  if (answer?.truncated === true) return unchecked(want.length === 1 ? ascii(want[0]) : 'a large change');
+  if (answer?.truncated === true) return { unchecked: want.length === 1 ? ascii(want[0]) : 'a large change' };
   const seen = new Set();
   for (const f of files) {
     seen.add(f.path);
-    if (f.cut || f.bad) return unchecked(ascii(f.path));
+    if (f.cut || f.bad) return { unchecked: ascii(f.path) };
     if (f.binary || f.symlink || f.status === 'deleted') continue;
     const found = scan(addedText(f));
-    if (found.length) return hit(ascii(f.path), found[0].kind);
+    if (found.length) return { secret: ascii(f.path), kind: found[0].kind };
   }
-  for (const p of want) if (!seen.has(p)) return unchecked(ascii(p));
+  for (const p of want) if (!seen.has(p)) return { unchecked: ascii(p) };
   return null;
+}
+/** secretIn(answer, want) -> null when what git.file answered is fine (see vetted), else the pause. */
+function secretIn(answer, want = []) {
+  const v = vetted(answer, want);
+  if (!v) return null;
+  return v.secret !== undefined ? hit(v.secret, v.kind) : unchecked(v.unchecked);
 }
 const same = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 

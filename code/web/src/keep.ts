@@ -36,6 +36,14 @@ export interface KeepView {
   unpushed: string[] | null;
   /** what the server refused, as the backend words it ("main: the local git server has commits this project doesn't — pull first") */
   rejected: string[];
+  /** uncommitted work kept apart from the branches for the branch checked out (JON-1014): when it was last kept (ms), and how many files; null: none */
+  snapshot: { at: number; branch: string; files: number } | null;
+  /** what was left out of it ("path: why"): a credential file, something secret-shaped, too large to check */
+  snapLeft: string[];
+  /** why no uncommitted work is kept for this project at all (its repository has a push mirror), or null */
+  snapOff: string | null;
+  /** only in the answer to Restore: what was done — put back in the working tree, or opened as a new branch (not checked out) */
+  restored: { how: 'applied' | 'branch'; branch: string | null } | null;
 }
 
 /** repoSlug(name) -> a repository name Forgejo takes, made of a project's name (the backend's repoSlug, the same: a test keeps them
@@ -74,7 +82,21 @@ export function normKeep(v: unknown): KeepView | null {
     busy: o.busy === true,
     unpushed: Array.isArray(o.unpushed) ? list(o.unpushed, 100, (s) => BRANCH.test(s)) : null,
     rejected: list(o.rejected, 100, (s) => s.length <= 400),
+    snapshot: snap(o.snapshot),
+    snapLeft: list(o.snapLeft, 50, (s) => s.length <= 600),
+    snapOff: typeof o.snapOff === 'string' && o.snapOff ? label(o.snapOff, 300) : null,
+    restored: restoredOf(o.restored),
   };
+}
+function snap(v: unknown): KeepView['snapshot'] {
+  const o = obj(v);
+  if (!o || typeof o.at !== 'number' || !Number.isFinite(o.at) || o.at <= 0 || typeof o.branch !== 'string' || !BRANCH.test(o.branch)) return null;
+  return { at: o.at, branch: o.branch, files: typeof o.files === 'number' && Number.isInteger(o.files) && o.files >= 0 ? o.files : 0 };
+}
+function restoredOf(v: unknown): KeepView['restored'] {
+  const o = obj(v);
+  if (!o || (o.how !== 'applied' && o.how !== 'branch')) return null;
+  return { how: o.how, branch: o.how === 'branch' && typeof o.branch === 'string' && BRANCH.test(o.branch) ? o.branch : null };
 }
 
 /** Whether the Git panel offers to keep the project: the built-in server is there, nothing was answered yet (or you asked from the
@@ -118,3 +140,10 @@ export function keptLine(k: KeepView, ago: (t: number) => string): string {
   const names = k.unpushed.slice(0, 5).map((b) => label(b, 60)).join(', ');
   return `${when} Not pushed yet: ${names}${k.unpushed.length > 5 ? ` and ${k.unpushed.length - 5} more` : ''}.`;
 }
+
+/** The line under the kept part for uncommitted work: "Uncommitted work kept 3 min ago" (null: none is kept, so nothing is said). */
+export const snapLine = (k: KeepView, ago: (t: number) => string): string | null => (k.snapshot ? `Uncommitted work kept ${ago(k.snapshot.at)}` : null);
+/** What the toast says after Restore uncommitted work. */
+export const restoredText = (r: KeepView['restored']): string => (r?.how === 'applied'
+  ? 'Your uncommitted work is back in the working tree.'
+  : r?.how === 'branch' ? `Your working tree has changes, so the uncommitted work was opened as the branch ${label(r.branch ?? '', 120)} (switch to it when you are ready).` : 'Done.');

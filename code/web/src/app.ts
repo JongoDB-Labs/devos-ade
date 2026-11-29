@@ -23,7 +23,7 @@ import { basename, cleanPath, dirname, isUuid, joinPath, label, money, setHostTo
 import { sniff, viewFor, type FileView, type Sniffed } from './preview/sniff';
 import type { GitCommit, GitEntry, GitEvent, GitFile, GitNetAction, GitPlan, GitRemoteState, GitReview, GitScope, GitStatus, GrepResult, SandboxWords } from './types';
 import { findRepo, proposedMessage, type RepoFound } from './git';
-import { gitPlace, gitPlaceUrl, type KeepView } from './keep';
+import { gitPlace, gitPlaceUrl, restoredText, type KeepView } from './keep';
 import { buildReview, deletedText, reverseHunks, sessionStart, takesComments, undoBlocker, withComments, type ReviewComment, type ReviewFile, type ReviewHunk } from './review';
 import { promptTitle } from './mentions';
 import { crossed, nextBudget, rememberBudget, storedBudget, type Budget } from './budget';
@@ -2702,6 +2702,12 @@ export const declineKeep = (id: string): Promise<KeepView | null> => keepAct(id,
 export async function pushKept(id: string): Promise<void> {
   const v = await keepAct(id, 'push', () => api.keepPushNow(id));
   if (v && !v.lastError && !v.rejected.length) toast('Pushed to your local git server.', 'ok');
+  void refreshGit();
+}
+/** Restore uncommitted work (JON-1014): a clean tree gets it back; a tree with changes gets a new branch instead. */
+export async function restoreKept(id: string): Promise<void> {
+  const v = await keepAct(id, 'restore', () => api.keepRestore(id));
+  if (v?.restored) toast(restoredText(v.restored), 'ok');
   void refreshGit();
 }
 /** A switch of the kept part (JON-1475): it shows the new setting at once, while the change is saved (the part's controls wait

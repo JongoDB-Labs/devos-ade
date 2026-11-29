@@ -336,7 +336,8 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
   const keeper = () => {
     if (!keepApi) { keepApi = makeKeep({ store: proj, remote: () => gitRemote(), mirrors: mirrorsApi, log: logger,
       heads: async (repos) => (await call({ op: 'git.heads', repos }, { timeoutMs: 15000 })).result,
-      git: { status: (r) => api.gitStatus(r), file: (r, o) => api.gitFile({ repo: r, ...o }), stage: (r, paths) => api.gitStage({ repo: r, paths }), unstage: (r, paths) => api.gitUnstage({ repo: r, paths }), commit: (r, message) => api.gitCommit({ repo: r, message }) } }); if (keepSweepMs > 0) keepApi.start(keepSweepMs); }
+      git: { status: (r) => api.gitStatus(r), file: (r, o) => api.gitFile({ repo: r, ...o }), stage: (r, paths) => api.gitStage({ repo: r, paths }), unstage: (r, paths) => api.gitUnstage({ repo: r, paths }), commit: (r, message) => api.gitCommit({ repo: r, message }) },
+      snap: { build: (r, o) => api.gitSnapshot(r, o), restore: (r, branch) => api.gitSnapshotRestore(r, branch) } }); if (keepSweepMs > 0) keepApi.start(keepSweepMs); }
     return keepApi;
   };
   // New project with keep: true — the folder is a git repository first (git init when it is not), then kept; a failure of the
@@ -550,13 +551,14 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
     }
     // keeping a project on the built-in git server (keep.mjs): where it stands; keep it (a repository made there, its remote
     // added, what it has pushed); push now; automatic pushes on or off; not for this project; stop keeping it
-    if ((mm = /^\/api\/projects\/(ws|p_[0-9a-f]{8})\/keep(?:\/(push|auto|autocommit|decline))?$/.exec(p))) {
+    if ((mm = /^\/api\/projects\/(ws|p_[0-9a-f]{8})\/keep(?:\/(push|auto|autocommit|decline|restore))?$/.exec(p))) {
       const id = mm[1], what = mm[2] || '';
       recordOf(id);
       if (!what && m === 'GET') return send(res, 200, await keeper().view(id));
       if (!what && m === 'POST') return send(res, 200, await keeper().keep(id, await readJson(req)));
       if (!what && m === 'DELETE') return send(res, 200, await keeper().stop(id));
       if (what === 'push' && m === 'POST') return send(res, 200, await keeper().pushNow(id));
+      if (what === 'restore' && m === 'POST') return send(res, 200, await keeper().restore(id));
       if (what === 'auto' && m === 'POST') return send(res, 200, await keeper().setAuto(id, (await readJson(req))?.on));
       if (what === 'autocommit' && m === 'POST') return send(res, 200, await keeper().setAutoCommit(id, (await readJson(req))?.on));
       if (what === 'decline' && m === 'POST') return send(res, 200, await keeper().decline(id));

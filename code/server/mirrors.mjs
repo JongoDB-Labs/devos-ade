@@ -283,11 +283,22 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     return branch;
   }
 
+  // hasPushMirror(name) -> whether the repository has a push mirror (Forgejo pushes with `git push --mirror` and force: every ref of the
+  // repository goes to the remote, which would carry refs/devos/snapshots/* — uncommitted work — to GitHub or wherever the mirror
+  // points; keep.mjs keeps no snapshot of such a repository, JON-1014). A server that does not answer is an error, never "no mirror".
+  async function hasPushMirror(name) {
+    const { owner: o } = local();
+    if (typeof name !== 'string' || !NAME.test(name)) throw err(400, 'a repository name of letters, digits, . _ and - (at most 100)');
+    const ms = await api('GET', `/repos/${o}/${name}/push_mirrors`);
+    if (!Array.isArray(ms)) throw err(502, 'the git server did not say whether the repository has a mirror');
+    return ms.length > 0;
+  }
+
   // hosts() -> the host names the mirrors reach (the egress the git server gets is limited to them)
   async function hosts() {
     const set = new Set();
     for (const m of await list()) { try { set.add(new URL(m.remote).hostname); } catch { /* not a URL */ } }
     return [...set].sort();
   }
-  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch };
+  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror };
 }

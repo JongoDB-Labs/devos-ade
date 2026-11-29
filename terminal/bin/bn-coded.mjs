@@ -46,6 +46,10 @@
 //                   (message on stdin), discarding a file's changes (its current version to the workspace trash) — the
 //                   same hardening, and no hook, signing program or editor ever runs; in /workspace or a repository
 //                   folder of it (repo)
+//   git.snapshot / git.snapshot.restore
+//                   uncommitted work kept apart from the branches (JON-1014): a commit made of the changed files the code
+//                   container vetted, built in a temporary index — HEAD, the index, the stash and every branch stay as they are —
+//                   and, on a request, put back (a clean tree) or opened as a new branch; the push of it is git.net's `snapshot`
 //   git.heads       the branch checked out and its commit, for up to 100 repositories, read from the files under each .git
 //                   (no git process, no link followed): the look that tells the automatic pushes a commit was made
 //   git.repos / git.remote.state / git.branch / git.remote.set / git.remote.remove / git.init / git.net / git.clone / git.test / git.broker
@@ -2559,6 +2563,17 @@ export const GIT_PANEL_ARGS = {
   restore: (paths) => ['checkout', '-q', '--', ...paths],
   pathStatus: (p) => ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=all', '--no-renames', '--', p],
   subject: ['log', '-1', '--no-show-signature', '--no-notes', '--format=%s', 'HEAD', '--'],
+  // the snapshot of uncommitted work (JON-1014): a temporary index (GIT_INDEX_FILE) that starts at HEAD, takes the vetted files, and is
+  // written to a tree and a commit — never the real index, a branch or the stash; and what puts one back
+  currentBranch: ['symbolic-ref', '-q', '--short', 'HEAD'],
+  headTree: ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'],
+  readTree: (head) => ['read-tree', head],
+  updateIndex: ['update-index', '--add', '--remove', '-z', '--stdin'],
+  writeTree: ['write-tree'],
+  commitTree: (tree, head) => ['commit-tree', tree, ...(head ? ['-p', head] : []), '-F', '-'],
+  applyTree: (head, snap) => ['read-tree', '-m', '-u', head, snap],
+  unstageAll: ['reset', '-q'],
+  newBranch: (name, sha) => ['branch', '--no-track', name, sha],
 };
 const GIT_PANEL_DEADLINE = 30000;
 
@@ -2944,6 +2959,109 @@ export async function gitCommit(req, { git = GIT, deadlineMs = GIT_PANEL_DEADLIN
   const s = await g.run(GIT_PANEL_ARGS.subject, { maxOut: 4096 });
   return { ok: true, head: head && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(head) ? head : null, subject: s.code === 0 ? s.out.toString('utf8').trim().slice(0, 1000) : '',
     author: { name: who.name, email: who.email, from: who.from } };
+}
+// --- the snapshot of uncommitted work (JON-1014) ---
+// git.snapshot {branch, paths, since} -> {ok, commit, tree, head, files, bytes, left: [{path, why}]} | {empty: true, left} | {skipped, left}
+//   A commit that holds HEAD's tree with the changes of `paths` (the files the code container vetted: no credential by name, nothing
+//   secret-shaped by content) put on it: a modified or new file as it is on disk, a deleted one gone. It is built in a temporary index
+//   (GIT_INDEX_FILE, a private folder) that starts at HEAD, so HEAD, the real index, the stash and every branch are never touched; the
+//   only things written are git objects nothing points to yet (the push, git.net's snapshot, gives them their ref). The caps are
+//   enforced here whatever was asked for: at most SNAP_FILES_MAX files, SNAP_FILE_MAX bytes each and SNAP_TOTAL_MAX bytes in all, a
+//   regular file or a link only, and nothing in a repository of its own. since: the time (ms) the code container began to check the
+//   files: a file written after it was not what was checked, so it is left out (the next snapshot has it). An empty `left`'s files
+//   are all in. `branch` must be the one checked out; during a merge, rebase … nothing is made.
+const SNAP_REF = (b) => `refs/devos/snapshots/${b}`;
+export const SNAP_FILES_MAX = 500, SNAP_FILE_MAX = 1 << 20, SNAP_TOTAL_MAX = 8 << 20;
+export async function gitSnapshot(req, { git = GIT, deadlineMs = GIT_PANEL_DEADLINE, procDir = '/proc', root, tmp = GIT_TMP } = {}) {
+  const list = req?.paths, since = req?.since;
+  if (!Array.isArray(list) || list.length < 1 || list.length > SNAP_FILES_MAX) throw new Error(`paths: 1 to ${SNAP_FILES_MAX} files`);
+  let bytes = 0;
+  for (const p of list) {
+    if (typeof p !== 'string' || !gitPathOk(p)) throw new Error(`not a path in the workspace: ${printable(p, 80)}`);
+    bytes += Buffer.byteLength(p);
+  }
+  if (bytes > 256 << 10) throw new Error('too many path bytes at once');
+  if (!Number.isFinite(since) || since < 0) throw new Error('since: a time');
+  if (!(await branchOk(git, req.branch))) throw new Error('not a branch name git takes');
+  const g = await gitPrep({ git, deadlineMs, procDir, root });
+  if (g.no) throw new Error(g.no);
+  const left = [];
+  if (repoState(g.gitdir)) return { skipped: 'a merge, rebase or similar is in progress', left };
+  const cur = await g.run(GIT_PANEL_ARGS.currentBranch, { maxOut: 4096 });
+  if (cur.code !== 0 || cur.out.toString('utf8').trim() !== req.branch) throw new Error('the branch checked out is not the one asked for');
+  const take = [], seen = new Set();
+  let total = 0;
+  for (const p of list) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    if (p.split('/')[0] === TRASH) continue;
+    if (nestedRepo(p, g.root.abs)) { left.push({ path: p, why: 'it is in a repository of its own' }); continue; }
+    const st = statRel(g.ws(p));
+    if (st && st.type !== 'file' && st.type !== 'symlink') { left.push({ path: p, why: 'it is not a plain file' }); continue; }
+    if (st) {
+      if (st.mtimeMs > since) { left.push({ path: p, why: 'it changed while it was being checked: the next snapshot has it' }); continue; }
+      if (st.size > SNAP_FILE_MAX) { left.push({ path: p, why: `it is larger than ${SNAP_FILE_MAX >> 20} MiB` }); continue; }
+      if (total + st.size > SNAP_TOTAL_MAX) { left.push({ path: p, why: `the snapshot holds ${SNAP_TOTAL_MAX >> 20} MiB at most` }); continue; }
+      total += st.size;
+    }
+    take.push(p);   // (a file that is not there: a deletion)
+  }
+  if (!take.length) return { empty: true, left };
+  const dir = fs.mkdtempSync(path.join(privateDir(tmp), 'snap-'));
+  try {
+    const add = { GIT_INDEX_FILE: path.join(dir, 'index') };
+    if (g.head) {
+      const r = await g.run(GIT_PANEL_ARGS.readTree(g.head), { maxOut: 64 << 10, add });
+      if (r.code !== 0) gitFailed(r, 'git read-tree', g);
+    }
+    const u = await g.run(GIT_PANEL_ARGS.updateIndex, { maxOut: 64 << 10, add, input: Buffer.from(`${take.join('\0')}\0`, 'utf8') });
+    if (u.code !== 0) gitFailed(u, 'git update-index', g);
+    // (read again after it: one written meanwhile is not what was checked — nothing is made, the next snapshot has it)
+    for (const p of take) { const st = statRel(g.ws(p)); if (st && st.mtimeMs > since) return { empty: true, left: [...left, { path: p, why: 'it changed while it was being checked: the next snapshot has it' }] }; }
+    const w = await g.run(GIT_PANEL_ARGS.writeTree, { maxOut: 4096, add });
+    const tree = w.out.toString('utf8').trim();
+    if (w.code !== 0 || !SHA.test(tree)) gitFailed(w, 'git write-tree', g);
+    const ht = g.head ? await g.run(GIT_PANEL_ARGS.headTree, { maxOut: 4096 }) : null;
+    if (ht && ht.code === 0 && ht.out.toString('utf8').trim() === tree) return { empty: true, left };
+    const who = await gitIdentity(g.run);
+    const env = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email };
+    const msg = `Uncommitted work on ${req.branch}\n\nA snapshot DevOS ADE keeps apart from your branches. It is not a commit of yours.\n\nDevOS-ADE-Snapshot: uncommitted\n`;
+    const c = await g.run(GIT_PANEL_ARGS.commitTree(tree, g.head), { maxOut: 4096, add, env, input: Buffer.from(msg, 'utf8') });
+    const commit = c.out.toString('utf8').trim();
+    if (c.code !== 0 || !SHA.test(commit)) gitFailed(c, 'git commit-tree', g);
+    return { ok: true, commit, tree, head: g.head, files: take.length, bytes: total, left };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+// git.snapshot.restore {branch} -> {ok, how: 'applied'} | {ok, how: 'branch', branch}: the snapshot kept of that branch (the ref git.net's
+//   snapshot leaves here) put back. In a clean tree on that branch, still at the commit the snapshot was made on: its changes are
+//   in the working tree, unstaged (read-tree -m -u, then the index back to HEAD), as they were. Any other case — changes in the tree, another
+//   branch, a branch that moved — nothing in the tree is touched: the snapshot opens as a new branch (not checked out) beside the others.
+export async function gitSnapshotRestore(req, { git = GIT, deadlineMs = GIT_PANEL_DEADLINE, procDir = '/proc', root, now = () => new Date() } = {}) {
+  if (!(await branchOk(git, req?.branch))) throw new Error('not a branch name git takes');
+  const g = await gitPrep({ git, deadlineMs, procDir, root });
+  if (g.no) throw new Error(g.no);
+  const snap = await revParse(g, SNAP_REF(req.branch));
+  if (!snap) throw new Error('no snapshot of that branch is kept here');
+  const parent = await revParse(g, `${snap}^`);
+  const state = repoState(g.gitdir);
+  const cur = await g.run(GIT_PANEL_ARGS.currentBranch, { maxOut: 4096 });
+  const st = await g.run(GIT_PANEL_ARGS.status, { maxOut: 4 << 20 });
+  if (st.code !== 0 || st.cut) gitFailed(st, 'git status', g);
+  const clean = parseStatusV2(st.out.toString('utf8')).entries.length === 0;
+  if (!state && clean && g.head && parent === g.head && cur.code === 0 && cur.out.toString('utf8').trim() === req.branch) {
+    const r = await g.run(GIT_PANEL_ARGS.applyTree(g.head, snap), { maxOut: 64 << 10 });
+    if (r.code !== 0) gitFailed(r, 'git read-tree', g);
+    const u = await g.run(GIT_PANEL_ARGS.unstageAll, { maxOut: 64 << 10 });
+    if (u.code !== 0) gitFailed(u, 'git reset', g);
+    return { ok: true, how: 'applied' };
+  }
+  const t = now().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-').slice(0, 13);
+  let name = `restored/${t}-${req.branch}`.slice(0, 150).replace(/[./-]+$/, '');
+  if (!(await branchOk(git, name))) name = `restored/${t}`;
+  for (let n = 2; await revParse(g, `refs/heads/${name}`); n++) { name = `${name.replace(/-\d+$/, '')}-${n}`; if (n > 50) throw new Error('too many restored branches: delete some'); }
+  const b = await g.run(GIT_PANEL_ARGS.newBranch(name, snap), { maxOut: 64 << 10 });
+  if (b.code !== 0) gitFailed(b, 'git branch', g);
+  return { ok: true, how: 'branch', branch: name };
 }
 // trashEntry(rel, home) -> the entry itself (a file, or a link as a link) moved into the trash of `home` (the
 // repository's project folder; none: the workspace) — <home>/.devos-ade-trash/<time>/ — never through a link on its way
@@ -4561,16 +4679,19 @@ const TRACKING = (remote, b) => `refs/remotes/${remote}/${b}`;
 //   push     the commit `branch` points to, to refs/heads/<dst> of the remote — never forced; the tracking branch
 //            follows
 //   publish  push, then the branch tracks <remote>/<dst> (branch.<branch>.remote / .merge)
+//   snapshot (JON-1014) the commit `snapshot` (git.snapshot made it) to refs/devos/snapshots/<dst> of the remote, FORCED — the one
+//            forced update there is, of a ref of its own that holds nothing else —, and the same ref here, which keeps the commit
+//            from being collected; `snapshot: null` takes that ref off the remote and here again. Never a branch, never a tag.
 export async function gitNet(req, { git = GIT, deadlineMs = GIT_NET_DEADLINE, procDir = '/proc', root, ask } = {}) {
   const action = req?.action, remote = req?.remote, url = req?.url;
-  if (!['fetch', 'pull', 'push', 'publish'].includes(action)) throw new Error('action: fetch, pull, push or publish');
+  if (!['fetch', 'pull', 'push', 'publish', 'snapshot'].includes(action)) throw new Error('action: fetch, pull, push, publish or snapshot');
   if (typeof remote !== 'string' || !REMOTE_NAME.test(remote)) throw new Error('not a remote name');
   parseRemoteUrl(url);
   const branch = req.branch ?? null, dst = req.dst ?? branch;
   if (action !== 'fetch' && (!(await branchOk(git, branch)) || !(await branchOk(git, dst)))) throw new Error('not a branch name git takes');
   const g = await gitPrep({ git, deadlineMs, procDir, root });
   if (g.no) throw new Error(g.no);
-  const push = action === 'push' || action === 'publish';
+  const push = action === 'push' || action === 'publish' || action === 'snapshot';
   await sameUrl(g, remote, url, push);
   const http = await g.run(['config', '-z', '--get-regexp', '^http\\.'], { maxOut: 256 << 10 });
   if (http.timedOut || http.cut || (http.code !== 0 && http.code !== 1)) throw new Error(`git config: ${http.timedOut ? 'no answer in time' : http.cut ? 'too much http configuration to check' : gitWhy(http)}`);
@@ -4583,7 +4704,10 @@ export async function gitNet(req, { git = GIT, deadlineMs = GIT_NET_DEADLINE, pr
   let sha = null;
   const expect = req.expect === undefined || req.expect === null ? null : req.expect;
   if (expect !== null && !SHA.test(expect)) throw new Error('expect: a commit id');
-  if (push) {
+  const snap = action === 'snapshot';
+  const snapSha = snap && req.snapshot !== null ? req.snapshot : null;
+  if (snap && snapSha !== null && (!SHA.test(snapSha) || (await revParse(g, snapSha)) !== snapSha)) throw new Error('no such snapshot commit');
+  if (push && !snap) {
     sha = await revParse(g, `refs/heads/${branch}`);
     if (!sha) throw new Error('no such local branch');
     // (what you confirmed: the branch's commit then — a commit made since would go out unseen)
@@ -4596,6 +4720,16 @@ export async function gitNet(req, { git = GIT, deadlineMs = GIT_NET_DEADLINE, pr
   }
   return withNet(url, req.auth, ask, async ({ alias, config, add, fd3 }) => {
     const net = { config: [...config, ...drivers], add, fd3, errTail: true, maxOut: 256 << 10 };
+    if (snap) {
+      const ref = SNAP_REF(dst);
+      const r = await g.run(['push', '--no-verify', '--no-signed', '--no-recurse-submodules', '--porcelain', alias, snapSha ? `+${snapSha}:${ref}` : `:${ref}`], net);
+      if (r.code !== 0) {
+        const line = r.out.toString('utf8').split('\n').find((l) => /^!/.test(l)) || '';
+        throw new Error(line ? `git push: ${printable(line.split('\t').pop(), 300)}` : `git push: ${netWhy(r)}`);
+      }
+      const u = await g.run(snapSha ? ['update-ref', '-m', 'snapshot (Code page)', ref, snapSha] : ['update-ref', '-d', ref], { maxOut: 4096 });
+      return { ok: true, action, sha: snapSha, tracking: u.code === 0 };
+    }
     if (push) {
       // (--porcelain: one line a ref on stdout; never --quiet, which drops it)
       const r = await g.run(['push', '--no-verify', '--no-signed', '--no-recurse-submodules', '--porcelain', alias, `${sha}:refs/heads/${dst}`], net);
@@ -6907,13 +7041,15 @@ export function serve(sock) {
         case 'git.remote.set':
         case 'git.remote.remove':
         case 'git.init':
+        case 'git.snapshot':
+        case 'git.snapshot.restore':
         case 'git.net': {
           const kind = req.op === 'git.remote.state' ? 'gitRead' : 'gitWrite';
           const o = { root: repoRoot(req.repo), ask };
           if (helpers[kind] >= (kind === 'gitRead' ? 2 : 1)) return fail(kind === 'gitRead' ? 'busy: try again in a moment' : 'busy: another git change is on its way');
           helpers[kind]++;
           const job = { 'git.remote.state': () => gitRemoteState(o), 'git.branch': () => gitBranch(req, o), 'git.remote.set': () => gitRemoteSet(req, o), 'git.remote.remove': () => gitRemoteRemove(req, o), 'git.net': () => gitNet(req, o),
-            'git.init': () => gitInit(req) }[req.op];
+            'git.snapshot': () => gitSnapshot(req, o), 'git.snapshot.restore': () => gitSnapshotRestore(req, o), 'git.init': () => gitInit(req) }[req.op];
           Promise.resolve().then(job).then((r) => finish(T.RESULT, r), (e) => fail(e.message)).finally(() => { helpers[kind]--; });
           return undefined;
         }

@@ -110,13 +110,29 @@ const commits = (m) => {
   for (const [k, c] of Object.entries(m && typeof m === 'object' && !Array.isArray(m) ? m : {}).slice(0, LOCALGIT_BRANCHES_MAX)) if (BRANCH.test(k) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(c)) out[k] = c;
   return out;
 };
+// snaps: the snapshot of uncommitted work kept of each branch (keep.mjs, JON-1014) — {at: when it was last made or found unchanged (ms), commit, tree
+// (null when nothing could be kept), files, left: [{path, why}] — what was left out}; at most LOCALGIT_BRANCHES_MAX branches, 50 names each
+const HEXN = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const snapsOf = (m) => {
+  const out = {};
+  for (const [k, e] of Object.entries(m && typeof m === 'object' && !Array.isArray(m) ? m : {}).slice(0, LOCALGIT_BRANCHES_MAX)) {
+    if (!BRANCH.test(k) || !e || typeof e !== 'object' || !Number.isInteger(e.at) || e.at <= 0) continue;
+    const left = (Array.isArray(e.left) ? e.left : []).slice(0, 50).filter((x) => x && typeof x.path === 'string' && typeof x.why === 'string' && !ODD.test(x.path) && !ODD.test(x.why))
+      .map((x) => ({ path: x.path.slice(0, 300), why: x.why.slice(0, 200) }));
+    out[k] = { at: e.at, commit: HEXN.test(e.commit ?? '') ? e.commit : null, tree: HEXN.test(e.tree ?? '') ? e.tree : null, files: Number.isInteger(e.files) && e.files >= 0 ? e.files : 0, left };
+  }
+  return out;
+};
 /** localgitRecord(v) -> the record checked (a copy), or null when it does not fit. */
 export function localgitRecord(r) {
   if (!r || typeof r !== 'object') return null;
   if (r.state === 'declined') return { state: 'declined' };
   if (r.state !== 'kept' || typeof r.repo !== 'string' || !OWNER_REPO.test(r.repo) || typeof r.remote !== 'string' || !REMOTE.test(r.remote)) return null;
   return { state: 'kept', repo: r.repo, remote: r.remote, auto: r.auto !== false, autoCommit: r.autoCommit === true, made: r.made === true, pushedAt: Number.isInteger(r.pushedAt) && r.pushedAt > 0 ? r.pushedAt : null,
-    lastError: typeof r.lastError === 'string' && r.lastError && !ODD.test(r.lastError) ? r.lastError.slice(0, 300) : null, heads: commits(r.heads), rejected: commits(r.rejected) };
+    lastError: typeof r.lastError === 'string' && r.lastError && !ODD.test(r.lastError) ? r.lastError.slice(0, 300) : null, heads: commits(r.heads), rejected: commits(r.rejected),
+    ...(Object.keys(snapsOf(r.snaps)).length ? { snaps: snapsOf(r.snaps) } : {}),
+    // (why no snapshot is kept, in the words the panel shows: the repository has a push mirror, which would carry it to another host)
+    ...(typeof r.snapOff === 'string' && r.snapOff && !ODD.test(r.snapOff) ? { snapOff: r.snapOff.slice(0, 300) } : {}) };
 }
 
 // removed: folders of the workspace you took out of the Code page (Remove from Code) — remembered by folder, so the automatic

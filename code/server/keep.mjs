@@ -10,9 +10,17 @@
 // a time, and a run with nothing to push says nothing. The answer (kept, or not for this project) is in the project
 // records (projects.mjs), by project id: the project's folder itself is the repository kept — its record names the
 // repository, the remote, the commit each branch had when last pushed, and the branches the server refused.
+// Uncommitted work (JON-1014): with automatic pushes on, the sweep and the end of an agent turn also keep a snapshot of what was
+// edited since the last commit (snapshot.mjs: the files that pass the auto-commit's secret check; the sandbox builds it in a temporary
+// index, so the person's branches, index, working tree and stash are never touched) at refs/devos/snapshots/<branch> of the kept
+// repository — one ref a branch, each snapshot replacing the last. That ref is the only forced update there is; a branch never is.
+// A clean tree pushes nothing and says nothing. A repository with a push mirror keeps none (Forgejo's push mirror force-pushes with
+// `git push --mirror`, every ref of the repository, so a snapshot would reach the other host): the record says why, and the snapshots
+// kept before the mirror are taken off the server.
 import { HostError, LOCALGIT } from './githosts.mjs';
 import { short } from './validate.mjs';
 import { autoCommit, PAUSED } from './autocommit.mjs';
+import { makeSnapshot, leftText } from './snapshot.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const RESERVED = /\.(git|wiki|rss|atom)$/i;
@@ -51,8 +59,10 @@ export const rejectedText = (branch) => `${branch}: the local git server has com
 
 // makeKeep({store, remote, mirrors}) -> the API of keeping (main.mjs routes): store() — the project records (projects.mjs);
 // remote() — gitremote.mjs's API (state, remoteSet, remoteRemove, plan, run); mirrors — mirrors.mjs (owner, nameFree);
-// heads(repos) -> bn-coded's git.heads answer {heads: [{repo, branch, head} | {repo, error}]} (the look; none: no look)
-export function makeKeep({ store, remote, mirrors, git = null, heads = null, now = () => Date.now(), log = () => {} }) {
+// heads(repos) -> bn-coded's git.heads answer {heads: [{repo, branch, head} | {repo, error}]} (the look; none: no look);
+// git — the Git panel's calls (status, file …, the auto-commit's); snap — {build(repo, {branch, paths, since}), restore(repo, branch)}, the sandbox's
+// snapshot of uncommitted work (none: no snapshots)
+export function makeKeep({ store, remote, mirrors, git = null, snap = null, heads = null, now = () => Date.now(), log = () => {} }) {
   const running = new Map();   // project id -> the run in progress
   const complained = new Set();   // repositories whose failed protection was logged already
   const guarded = new Map();   // 'owner/name' -> the branches known to be protected on the server (this start's memory: a restart looks again)
@@ -78,13 +88,19 @@ export function makeKeep({ store, remote, mirrors, git = null, heads = null, now
     const out = { available: owner !== null, owner, suggested: repoSlug(p.name), state: rec?.state ?? null };
     if (rec?.state !== 'kept') return out;
     Object.assign(out, { repo: rec.repo, made: rec.made || !!rec.pushedAt || Object.keys(rec.heads).length > 0, remote: rec.remote, auto: rec.auto, autoCommit: rec.autoCommit === true, pushedAt: rec.pushedAt, lastError: rec.lastError, busy: running.has(id), unpushed: null,
-      rejected: Object.keys(rec.rejected).map(rejectedText) });
+      rejected: Object.keys(rec.rejected).map(rejectedText), snapshot: null, snapLeft: [], snapOff: rec.auto ? rec.snapOff ?? null : null });
     try {
       const st = await remote().state(rootOf(id).rel);
       if (st.repo) {
         const moved = st.branches.filter((b) => b.head && rec.heads[b.name] !== b.head);
         out.unpushed = moved.map((b) => b.name);
         out.rejected = moved.filter((b) => rec.rejected[b.name] === b.head).map((b) => rejectedText(b.name));
+        // (uncommitted work kept of the branch checked out: when, and what was left out of it; nothing while pushes are off)
+        const e = rec.auto && !rec.snapOff && st.branch ? rec.snaps?.[st.branch] : null;
+        if (e) {
+          if (e.commit) out.snapshot = { at: e.at, branch: st.branch, files: e.files };
+          out.snapLeft = e.left.map(leftText);
+        }
       }
     } catch { /* not said: the record's word stands */ }
     return out;
@@ -245,6 +261,100 @@ export function makeKeep({ store, remote, mirrors, git = null, heads = null, now
     return error ? { pushed, error } : { pushed };
   }
 
+  // --- the snapshot of uncommitted work (JON-1014; snapshot.mjs) ---
+  const snapping = new Map();   // project id -> the snapshot in progress
+  const snapSaid = new Set();   // repositories whose failed look for a mirror was logged already
+  const SNAP_MIRRORED = 'Uncommitted work is not kept for this project: its repository has a push mirror to another host, and a mirror copies every ref there, snapshots included.';
+  // one at a time per project (the sweep and the end of a turn can ask together: the second waits for the first)
+  function snapshot(id) {
+    const run = (snapping.get(id) || Promise.resolve()).catch(() => {}).then(() => snapshotOnce(id));
+    snapping.set(id, run);
+    run.finally(() => { if (snapping.get(id) === run) snapping.delete(id); }).catch(() => {});
+    return run;
+  }
+  const setSnap = (id, rec, branch, entry) => store().setLocalgit(id, (cur) => {
+    if (cur?.state !== 'kept' || cur.repo !== rec.repo) return cur;
+    const snaps = { ...(cur.snaps || {}) };
+    if (entry) snaps[branch] = entry; else delete snaps[branch];
+    const next = { ...cur, snaps };
+    if (!Object.keys(snaps).length) delete next.snaps;
+    delete next.snapOff;
+    return next;
+  });
+  // the plan and run of one push of a snapshot ref (commit: the snapshot, or null: the ref taken off), to the repository made here only
+  async function pushSnap(rec, root, branch, commit, owner, name) {
+    const pl = await remote().plan({ action: 'snapshot', repo: root.rel, remote: rec.remote, branch, snapshot: commit });
+    if (pl.url !== urlOf(owner, name) || pl.host?.builtin !== LOCALGIT.id) throw new Error(`the remote ${rec.remote} no longer points at your local git server`);
+    const r = await remote().run({ planId: pl.planId });
+    if (r?.ok !== true) throw new Error('the push did not go through');
+  }
+  // a push mirror exists: no snapshot, and the ones kept before are taken off the server (a mirror made later would carry them on)
+  async function dropSnaps(id, rec, root, owner, name) {
+    const kept = Object.entries(rec.snaps || {}).filter(([, e]) => e.commit);
+    const gone = [];
+    for (const [branch] of kept) {
+      try { await pushSnap(rec, root, branch, null, owner, name); gone.push(branch); } catch (e) {
+        if (/does not exist|unable to delete/i.test(`${e?.said ?? ''} ${e?.message ?? ''}`)) gone.push(branch); else log(`keep ${id}: could not take the snapshot of ${branch} off the server: ${failText(e)}`);
+      }
+    }
+    store().setLocalgit(id, (cur) => {
+      if (cur?.state !== 'kept' || cur.repo !== rec.repo) return cur;
+      const snaps = Object.fromEntries(Object.entries(cur.snaps || {}).filter(([k]) => !gone.includes(k)));
+      const next = { ...cur, snaps, snapOff: SNAP_MIRRORED };
+      if (!Object.keys(snaps).length) delete next.snaps;
+      return next;
+    });
+  }
+  async function snapshotOnce(id) {
+    const rec = store().localgit(id);
+    if (rec?.state !== 'kept' || !rec.auto || !git || !snap) return null;
+    try {
+      const root = rootOf(id);
+      if (root.mode === 'ro') return null;
+      const name = rec.repo.split('/')[1];
+      // (the mirror rule first, and fail closed: a server that does not say whether there is a mirror is no reason to push a snapshot)
+      let mirrored;
+      try { mirrored = await mirrors.hasPushMirror(name); } catch (e) {
+        if (!snapSaid.has(rec.repo)) { snapSaid.add(rec.repo); log(`keep ${id}: no snapshot of uncommitted work: could not tell whether ${rec.repo} has a mirror: ${short(e?.message, 200)}`); }
+        return null;
+      }
+      snapSaid.delete(rec.repo);
+      const owner = mirrors.owner() ?? rec.repo.split('/')[0];
+      if (mirrored) { await dropSnaps(id, rec, root, owner, name); return null; }
+      if (rec.snapOff) setSnap(id, rec, '', null);
+      // (the remote must still be exactly the repository made here: the same rule as the push of the branches)
+      const stt = await remote().state(root.rel);
+      const rm = stt.repo ? stt.remotes.find((r) => r.name === rec.remote) : null;
+      if (!rm || !pointsHome(rm, owner, name) || stt.rewrites > 0) return null;
+      const out = await makeSnapshot({ git, snap, repo: root.rel, now });
+      if (out.skipped) { log(`keep ${id}: no snapshot of uncommitted work now: ${out.skipped}`); return out; }
+      if (out.clean || (out.empty && !out.left.length)) {
+        if (out.branch && rec.snaps?.[out.branch]) setSnap(id, rec, out.branch, null);   // (committed: the snapshot of it is no longer news)
+        return out;
+      }
+      if (out.empty) { setSnap(id, rec, out.branch, { at: now(), commit: null, tree: null, files: 0, left: out.left }); return out; }
+      const prev = store().localgit(id)?.snaps?.[out.branch];
+      // (the same content as the snapshot kept: nothing to push, only the time it was last found so)
+      if (!(prev?.commit && prev.tree === out.tree)) await pushSnap(rec, root, out.branch, out.commit, owner, name);
+      setSnap(id, rec, out.branch, { at: now(), commit: prev?.commit && prev.tree === out.tree ? prev.commit : out.commit, tree: out.tree, files: out.files, left: out.left });
+      return out;
+    } catch (e) { log(`keep ${id}: no snapshot of uncommitted work: ${failText(e)}`); return null; }
+  }
+  // restore(id) -> the view and what was done {how: 'applied' | 'branch', branch}: the snapshot kept of the branch checked out, put back in a
+  // clean tree, or (changes in the tree, or the branch moved) opened as a new branch, which is not checked out
+  async function restore(id) {
+    const rec = asKept(id, (r) => r);
+    if (!snap) throw err(409, 'this server keeps no uncommitted work');
+    const root = rootOf(id);
+    const st = await remote().state(root.rel);
+    if (!st.repo || !st.branch) throw err(409, 'no branch is checked out');
+    if (!rec.snaps?.[st.branch]?.commit) throw err(409, `no uncommitted work is kept for ${st.branch}`);
+    let done;
+    try { done = await snap.restore(root.rel, st.branch); } catch (e) { throw err(409, `could not restore it: ${failText(e)}`); }
+    log(`keep ${id}: uncommitted work of ${st.branch} restored (${done.how}${done.branch ? ` ${done.branch}` : ''})`);
+    return { ...(await view(id)), restored: done };
+  }
+
   const asKept = (id, fn) => {
     const rec = store().localgit(id);
     if (rec?.state !== 'kept') throw err(409, 'this project is not kept on the local git server');
@@ -344,6 +454,8 @@ export function makeKeep({ store, remote, mirrors, git = null, heads = null, now
       if (!p?.id) return;
       if (store().localgit(p.id)?.autoCommit === true) await commitTurn(p.id).catch((e) => log(`keep ${p.id}: ${short(e?.message, 200)}`));
       trigger(p.id);
+      // (the push of the branches first, then the snapshot of what is not committed: the sandbox does one git change at a time)
+      if (store().localgit(p.id)?.auto) { await running.get(p.id)?.catch(() => {}); await snapshot(p.id); }
     } catch (e) { log(`keep: ${short(e?.message, 200)}`); }
   }
   /** keptRepo(cwd) -> 'owner/name' when the project a working folder is in is kept (automatic pushes on), else null — for Claude's git note */
@@ -362,7 +474,7 @@ export function makeKeep({ store, remote, mirrors, git = null, heads = null, now
         const rec = store().localgit(id);
         // (a project kept before default branches were protected gets its rule here, and so does one whose default branch moved; a failed one is tried again)
         if (rec?.state === 'kept') await ensure(rec.repo);
-        if (rec?.state === 'kept' && rec.auto) await sync(id);
+        if (rec?.state === 'kept' && rec.auto) { await sync(id); await snapshot(id); }
       } catch (e) { log(`keep ${id}: ${short(e?.message, 200)}`); }
     }
   }
@@ -422,5 +534,5 @@ export function makeKeep({ store, remote, mirrors, git = null, heads = null, now
   }
   const close = () => { clearInterval(timer); timer = null; clearInterval(lookTimer); lookTimer = null; };
 
-  return { view, keep, pushNow, setAuto, setAutoCommit, commitTurn, decline, stop, sync, committed, turnEnded, keptRepo, sweep, look, guardAll, start, close };
+  return { view, keep, pushNow, restore, snapshot, setAuto, setAutoCommit, commitTurn, decline, stop, sync, committed, turnEnded, keptRepo, sweep, look, guardAll, start, close };
 }

@@ -706,6 +706,22 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     return { ok: result?.ok === true, head: typeof result?.head === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(result.head) ? result.head : null,
       subject: short(result?.subject, 300), author: { name: short(a.name, 200), email: short(a.email, 200), from: oneOf(a.from, ['repository', 'sandbox', 'default'], 'default') } };
   }
+  // The snapshot of uncommitted work (JON-1014; snapshot.mjs decides what goes in, bn-coded's git.snapshot builds it in a temporary index): the
+  // commit made of the paths given, and the same put back (a clean tree) or opened as a new branch. The answers are checked here.
+  async function gitSnapshot(repo, { branch, paths, since }) {
+    const { result } = await gitCall({ op: 'git.snapshot', repo: repoOf(repo), branch, paths, since }, { timeoutMs: 120000 });
+    const left = (Array.isArray(result?.left) ? result.left : []).slice(0, 600).filter((x) => x && relOk(x.path)).map((x) => ({ path: x.path, why: short(x.why, 200) }));
+    if (typeof result?.skipped === 'string') return { skipped: short(result.skipped, 200), left };
+    if (result?.ok !== true) return { ok: false, left };
+    const hex = (v) => (typeof v === 'string' && GIT_HEX.test(v) ? v : null);
+    if (!hex(result.commit) || !hex(result.tree)) throw new HttpError(502, 'the sandbox did not name the snapshot');
+    return { ok: true, commit: result.commit, tree: result.tree, head: hex(result.head), files: int(result.files, 0, 1e6) ?? 0, bytes: int(result.bytes, 0, 1e12) ?? 0, left };
+  }
+  async function gitSnapshotRestore(repo, branch) {
+    const { result } = await gitCall({ op: 'git.snapshot.restore', repo: repoOf(repo), branch }, { timeoutMs: 120000 });
+    if (result?.ok !== true || (result.how !== 'applied' && result.how !== 'branch')) throw new HttpError(502, 'the sandbox did not say what it did');
+    return { how: result.how, branch: result.how === 'branch' ? short(result.branch, 250) : null };
+  }
   // "Write message": a commit message proposed by a Claude Code process of its own that can use no tool (gitdraft.mjs) —
   // never the open session, never your mode. The prompt is built here from the sandbox's staged diff; the page gets
   // text for its commit box. Two at once at most.
@@ -1225,7 +1241,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     return was;
   }
   return { listSessions, messages, parentOf, title, archive, deleteSession, sessionTerminal, pathTerminal, toTerminal, notRunning, cwdFor, harnessOf, accountOf, resumeAccount, adoptTerminal, terminalNotRunning, carryText, permissions, permissionRemove, list, readFile, download, exportPlan, exportStream, writeFile, upload, mkdir, rename, remove, find, grep, gitDiff,
-    gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
+    gitStatus, gitLog, gitFile, gitStage, gitUnstage, gitCommit, gitDiscard, gitSnapshot, gitSnapshotRestore, gitDraft, memory, memoryWrite, plugins, available, pluginAction,
     marketplaces: async () => ({ marketplaces: (await plugins()).marketplaces }), marketplaceAdd, marketplaceRemove, marketplaceUpdate, mcpAdd, mcpRemove,
     ports, stopPort, launch, launchStart, runTasks, runStart, runResults, runShow, terminalCapture,
     listProjects, addProject, removeProject, renameProject, fileSessions, projectTerminal, projectGitInit, folderThere, dismissAdded };
