@@ -148,5 +148,71 @@
   "control": "button:Access Policy",
   "why": "RustFS 1.0.5 names its bucket list's sort buttons in capitals: 'Access Policy' is now 'ACCESS POLICY', the same button (JON-1276).",
   "changelog": "v0.80.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "link:Skills",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its menu's 'Skills' is now 'Skills Hub'.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "link:Model Leaderboard Beta",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its menu has no 'Model Leaderboard' link.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "link:API Reference",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its menu no longer links to LiteLLM's API reference.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "link:Learning Resources",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its menu no longer links to LiteLLM's learning resources.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "link:Docs",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its menu no longer links to LiteLLM's docs.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "button:AI Gateway",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): the workspace button is now named 'Switch workspace, current: AI Gateway', the same button.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-desktop-*",
+  "control": "button:Switch to dark mode (beta)",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): the theme button is now 'Switch to dark mode', without '(beta)', the same button.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-*",
+  "control": "button:Notifications",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): the bell's name now says when there is news ('Notifications, 1 unread'), the same button.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-tablet-*",
+  "control": "link:Virtual Keys",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): at tablet width its sidebar folds behind a menu button, as on a phone; Virtual Keys is the page it opens on.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-tablet-*",
+  "control": "button:Search",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): its search button is now 'Search keys…', the same search.",
+  "changelog": "v0.83.0"
+ },
+ {
+  "state": "portal-admin-tablet-*",
+  "control": "button:More options",
+  "why": "LiteLLM 1.111.0's redesigned dashboard on the Admin page (JON-1239): at tablet width its top bar has no 'More options' menu; its sidebar folds behind a menu button.",
+  "changelog": "v0.83.0"
  }
 ]
