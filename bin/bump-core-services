@@ -678,9 +678,10 @@ def targets() -> list:
         BaseTarget("python-slim", "Python base image (slim)", "python", "3.12-slim", ["portal/Dockerfile", "shared-mcp/Dockerfile"]),
         BaseTarget("python-alpine", "Python base image (alpine)", "python", "3.12-alpine", ["stt/Dockerfile"]),
         BaseTarget("alpine", "Alpine base image", "alpine", "3.24", ["code/Dockerfile"]),
+        # (the whole package, as terminal/tools/install.sh downloads it since 0.164.0: not the bare program beside it)
         ToolTarget("codex", "Codex CLI", gh("openai/codex", "rust-v" + ver), "CODEX",
-                   {"AMD64": "https://github.com/openai/codex/releases/download/rust-v{v}/codex-x86_64-unknown-linux-musl.tar.gz",
-                    "ARM64": "https://github.com/openai/codex/releases/download/rust-v{v}/codex-aarch64-unknown-linux-musl.tar.gz"}),
+                   {"AMD64": "https://github.com/openai/codex/releases/download/rust-v{v}/codex-package-x86_64-unknown-linux-musl.tar.gz",
+                    "ARM64": "https://github.com/openai/codex/releases/download/rust-v{v}/codex-package-aarch64-unknown-linux-musl.tar.gz"}),
         ToolTarget("copilot", "Copilot CLI", gh("github/copilot-cli", "v" + ver), "COPILOT",
                    {"AMD64": "https://github.com/github/copilot-cli/releases/download/v{v}/copilot-linux-x64.tar.gz",
                     "ARM64": "https://github.com/github/copilot-cli/releases/download/v{v}/copilot-linux-arm64.tar.gz"}),

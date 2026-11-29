@@ -1,10 +1,12 @@
-"""bin/bump-core-services against faked GitHub / registry / Docker Hub answers: no network, no real files of the repo."""
+"""bin/bump-core-services against faked GitHub / registry / Docker Hub answers: no network, no real files of the repo (but
+DownloadedFileTests, which only reads the repository's own installers)."""
 import contextlib
 import datetime as dt
 import importlib.machinery
 import importlib.util
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -346,6 +348,34 @@ class BaseAndToolTests(unittest.TestCase):
         next(t for t in bump.targets() if t.name == "ttyd").run(net, fs, now(), 3)
         self.assertEqual(fs.flush(), [])
         self.assertFalse([c for c in net.calls if c.startswith("sha256")])
+
+
+class DownloadedFileTests(unittest.TestCase):
+    """The file a tool's SHA-256 is taken from is the file the image build downloads and checks against it. Codex's build
+    took its whole package from 0.164.0 while the tool kept hashing the bare program: every Codex it wrote failed the
+    build's check, and the Terminal was built without Codex (JON-1240)."""
+
+    @staticmethod
+    def built():
+        # every GitHub download of the installers as a template: its version variable as {v}, its arch variable as each
+        # value it is given in the same shell function or Dockerfile instruction
+        out = set()
+        for f in ("terminal/tools/install.sh", "terminal/Dockerfile"):
+            for block in re.split(r"\n(?=\S)", (ROOT / f).read_text()):
+                ver = lambda u: re.sub(r"\$(\{?[A-Z]+_VERSION\}?|v\b)", "{v}", u)
+                d = re.search(r'\bd="([^"]+)"', block)
+                for url in re.findall(r'"(https://github\.com/[^"]+)"', block):
+                    url = ver(url.replace("$d", d.group(1)) if d else url)
+                    out.update(url.replace("$a", a) for a in re.findall(r"\ba=([A-Za-z0-9_]+)", block))
+        return out
+
+    def test_every_tool_hashes_the_file_the_image_build_downloads(self):
+        built = self.built()
+        tools = [t for t in bump.targets() if isinstance(t, bump.ToolTarget) and t.file == "terminal/Dockerfile"]
+        self.assertEqual(sorted(t.name for t in tools), ["codex", "copilot", "gh", "ttyd"])
+        for t in tools:
+            for arch, url in t.assets.items():
+                self.assertIn(url, built, f"{t.name} {arch}: the tool hashes {url}, which the image build never downloads")
 
 
 class PipTests(unittest.TestCase):
