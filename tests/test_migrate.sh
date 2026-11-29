@@ -757,6 +757,8 @@ test_a_runtimes_check_says_a_program_that_ran_out_of_time_apart_from_one_that_fa
   r=0; mg_run_limited 5 sh -c 'exit 3' || r=$?; assert_eq "$r" 1
   r=0; mg_run_limited 5 "$TMP/not-there" || r=$?; assert_eq "$r" 1
   r=0; mg_run_limited 5 sh -c 'exit 0' || r=$?; assert_eq "$r" 0
+  # (it could not be run at all — here no temporary file: 4, nothing said about the program)
+  r=0; TMPDIR="$TMP/no-such-folder" mg_run_limited 5 sh -c 'exit 0' || r=$?; assert_eq "$r" 4
 }
 test_a_runtime_that_ran_out_of_time_before_the_move_never_excuses_a_failure_after_it() {
   # (JON-949: under load a version check that only ran out of time was recorded as "did not run", and that excused a
@@ -779,6 +781,14 @@ test_a_runtime_that_ran_out_of_time_before_the_move_never_excuses_a_failure_afte
   printf '#!/bin/sh\nexec sleep 30\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
   MG_VERIFY_WHY=''; ! MG_RT_LIMIT=1 mg_check_runtimes 2>/dev/null
   assert_contains "$MG_VERIFY_WHY" "did not answer within 1 s"
+  # (one that really failed before the move is excused after it, also when it only runs out of time then: as before)
+  mg_put rtok.llamacpp 0; MG_VERIFY_WHY=''; MG_VERIFY_NOTE=''
+  MG_RT_LIMIT=1 mg_check_runtimes 2>/dev/null || { echo "a runtime that did not run before was counted: $MG_VERIFY_WHY" >&2; return 1; }
+  assert_contains "$MG_VERIFY_NOTE" "it did not run before the update either"
+  # (the record step: a check that could not be run at all says nothing about the program — recorded t, never 0)
+  printf '#!/bin/sh\nexit 0\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
+  local r=0; TMPDIR="$TMP/no-such-folder" mg_rt_ok llamacpp "$NEW/.state/runtimes/llamacpp" || r=$?
+  assert_eq "$r" 3; assert_contains "$MG_RT_WHY" "could not be run to check it"
 }
 test_a_runtimes_check_limit_is_wall_clock_time_even_when_each_look_is_slow() {
   # (JON-1377: the limit counted 0.2 s turns, so on a busy Mac, where each look took far longer, a 1 s limit took 23 s:

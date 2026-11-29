@@ -855,17 +855,18 @@ mg_rt_bin() {
 }
 # mg_run_limited SECONDS CMD… — a version command must not hang the update. Its status is the one its own subshell writes
 # down, never wait's answer: under load bash 3.2 once answered 0 for a program that exited 3, and that 0 let the old copy
-# go. -> 0 it ran and exited 0; 1 it failed (another status, or it could not start); 3 it did not answer within the limit
-# (it hung, or the computer was too busy), and was stopped, with its subshell — said apart, JON-949.
+# go. -> 0 it ran and exited 0; 1 it failed (another status, or its program could not start); 3 it did not answer within
+# the limit (it hung, or the computer was too busy), and was stopped, with its subshell; 4 it could not be run at all (no
+# temporary file, no new process) — 3 and 4 say nothing about the program, JON-949.
 mg_run_limited() {
   local t="$1" pid end f st was; shift
   was="$(set +u; printf '%s' "$!")"   # (bash 3.2's set -u stops on a $! with no job before it)
-  f="$(mktemp "${TMPDIR:-/tmp}/mg-run.XXXXXX")" || return 1
+  f="$(mktemp "${TMPDIR:-/tmp}/mg-run.XXXXXX" 2>/dev/null)" || return 4
   ( "$@" >/dev/null 2>&1; echo "$?" > "$f" ) & pid=$!
   # (the limit in wall-clock seconds, JON-1377: counting 0.2 s turns let a 1 s limit take 23 s on a busy Mac, where each
   # look took far longer; SECONDS counts whole seconds, so one more keeps the limit from ending early)
   end=$((SECONDS + t + 1))
-  [ "$pid" != "$was" ] || { rm -f "$f"; return 1; }   # (no new process: $! is still the last one's)
+  [ "$pid" != "$was" ] || { rm -f "$f"; return 4; }   # (no new process: $! is still the last one's)
   while [ ! -s "$f" ] && mg_alive "$pid"; do
     [ "$SECONDS" -lt "$end" ] || {
       # shellcheck disable=SC2046  # (the subshell's children, one pid a word)
@@ -879,7 +880,7 @@ mg_run_limited() {
 }
 # mg_rt_ok ID DIR -> 0 when the runtime's program runs from DIR (its version command; MLX: mlx_lm imports), 1 when not
 # (MG_RT_WHY says why), 2 when there is nothing to run (no program found), 3 when it did not answer within the limit
-# (MG_RT_LIMIT seconds, 20)
+# (MG_RT_LIMIT seconds, 20) or could not be run to check at all
 mg_rt_ok() {
   local id="$1" d="$2" bin r=0 t="${MG_RT_LIMIT:-20}"
   bin="$(mg_rt_bin "$id" "$d")"; MG_RT_WHY=''
@@ -890,6 +891,7 @@ mg_rt_ok() {
   case "$r" in
     0) return 0 ;;
     3) MG_RT_WHY="runtime $id: $bin did not answer within $t s"; return 3 ;;
+    4) MG_RT_WHY="runtime $id: $bin could not be run to check it (no temporary file or no process)"; return 3 ;;
   esac
   if [ "$id" = mlx ]; then MG_RT_WHY="runtime mlx: $bin cannot import mlx_lm from the moved folder"
   else MG_RT_WHY="runtime $id: $bin --version does not run from the moved folder"; fi
