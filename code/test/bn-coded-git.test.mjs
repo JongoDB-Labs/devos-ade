@@ -595,3 +595,35 @@ test('over the socket: each op, extra arguments ignored, bad requests refused, o
   assert.ok([r1, r2].some((r) => r.ok === true), JSON.stringify([r1, r2]));
   assert.ok([r1, r2].every((r) => r.ok === true || /busy/.test(r.error)), JSON.stringify([r1, r2]));
 });
+
+test('git.file {text: true}: a staged, an unstaged and an untracked binary come as lines; without text unchanged; the caps still cut', async () => {
+  baseRepo();
+  const u16 = (t) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(t, 'utf16le')]);
+  const tok = ['ghp', '_', 'Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp9Oo'].join('');
+  write('un.cfg', u16(`k=${tok}\n`));
+  write('st.cfg', u16(`k=${tok}\n`));
+  write('mod.cfg', u16('v=1\n'));
+  git(WS, 'add', 'mod.cfg');
+  git(WS, ...ID, 'commit', '-qm', 'u16', '--no-verify');
+  write('mod.cfg', u16(`v=${tok}\n`));
+  git(WS, 'add', 'st.cfg');
+  const ask = async (req, o = O) => { const c = []; const r = await coded.gitFile((t, b) => c.push(b), req, o); return { r, out: Buffer.concat(c).toString('utf8') }; };
+  const squash = (s) => s.replaceAll('\0', '');
+  for (const [scope, p] of [['untracked', 'un.cfg'], ['staged', 'st.cfg'], ['unstaged', 'mod.cfg']]) {
+    const plainAns = await ask({ scope, path: p });
+    assert.match(plainAns.out, /Binary files/, `${scope} without text: unchanged`);
+    assert.ok(!squash(plainAns.out).includes(tok));
+    const t = await ask({ scope, path: p, text: true });
+    assert.equal(t.r.truncated, false, scope);
+    assert.ok(squash(t.out).includes(tok), `${scope} with text: the content lines`);
+    assert.doesNotMatch(t.out, /Binary files/);
+  }
+  // text is for one file only: without a path it is ignored (staged as a whole stays as it was)
+  assert.match((await ask({ scope: 'staged', text: true })).out, /Binary files/);
+  // the caps: the patch cap, and the untracked size cap
+  assert.equal((await ask({ scope: 'staged', path: 'st.cfg', text: true }, { ...O, max: 40 })).r.truncated, true);
+  write('huge.cfg', Buffer.concat([Buffer.from([0]), Buffer.alloc(300 << 10, 97)]));
+  const h = await ask({ scope: 'untracked', path: 'huge.cfg', text: true });
+  assert.equal(h.r.truncated, true);
+  assert.equal(h.out, '');
+});

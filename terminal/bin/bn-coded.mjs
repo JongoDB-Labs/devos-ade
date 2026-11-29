@@ -2416,7 +2416,8 @@ function statRel(rel) {
 }
 // untrackedDiff(rel, budget) -> the synthetic git diff of a new file (all lines added), or null when it is not shown
 // (not a regular file, larger than GIT_UNTRACKED_TEXT, past the budget) — binary as git says it
-function untrackedDiff(rel, st, budget, wsRel = rel) {
+// asText: a file with a NUL in it is given as its lines too (bytes read as latin1, so ASCII runs stay whole), never the "Binary files" line
+function untrackedDiff(rel, st, budget, wsRel = rel, asText = false) {
   const head = `diff --git ${cquote(`a/${rel}`)} ${cquote(`b/${rel}`)}\nnew file mode ${st.mode & 0o111 ? '100755' : '100644'}\n`;
   if (st.type !== 'file' || st.size > GIT_UNTRACKED_TEXT || st.size > budget.left) return null;
   // (statRel found no link on the way; the file itself is opened O_NOFOLLOW)
@@ -2424,9 +2425,10 @@ function untrackedDiff(rel, st, budget, wsRel = rel) {
   const b = abs ? readRegular(abs, GIT_UNTRACKED_TEXT) : null;
   if (!b) return null;
   budget.left -= b.length;
-  if (b.subarray(0, 8000).includes(0)) return `${head}Binary files /dev/null and ${cquote(`b/${rel}`)} differ\n`;
+  const nul = b.subarray(0, 8000).includes(0);
+  if (nul && !asText) return `${head}Binary files /dev/null and ${cquote(`b/${rel}`)} differ\n`;
   if (!b.length) return head;
-  const text = b.toString('utf8');
+  const text = b.toString(nul ? 'latin1' : 'utf8');
   const lines = text.split('\n');
   const nl = text.endsWith('\n');
   if (nl) lines.pop();
@@ -2549,6 +2551,9 @@ export const GIT_PANEL_ARGS = {
   config: ['config', '-z', '--get-regexp', '^(filter|diff|hook)\\.'],
   identity: ['config', '-z', '--get-regexp', '^user\\.(name|email)$'],
   status: ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=all', '--no-renames'],
+  // the same with --text (git.file {text: true}: a file git calls binary is given as its lines, to be scanned for secrets)
+  patchText: (base, paths) => [...(base ? ['diff', '--cached', base] : ['diff']), ...DIFF_OPTS, '--text', '--unified=3', '--src-prefix=a/', '--dst-prefix=b/',
+    '--submodule=short', '--', ...paths],
   numstat: (base) => (base ? ['diff', '--cached', base, '--numstat', '-z', ...DIFF_OPTS] : ['diff', '--numstat', '-z', ...DIFF_OPTS]),
   patch: (base, paths) => [...(base ? ['diff', '--cached', base] : ['diff']), ...DIFF_OPTS, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/',
     '--submodule=short', '--', ...paths],
@@ -2848,11 +2853,12 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
   if (scope === 'snapshot' && (typeof req.commit !== 'string' || !SHA.test(req.commit))) throw new Error('commit: a commit id');
   if (p !== null && !gitPathOk(p)) throw new Error('not a path in the workspace');
   if (p === null && scope !== 'staged') throw new Error('a path, please');
+  const asText = req.text === true && p !== null && scope !== 'snapshot';
   const g = await gitPrep({ git, deadlineMs, root });
   if (g.no) return { repo: false, reason: g.no };
   const st = p ? statRel(g.ws(p)) : null;
   if (scope === 'untracked') {
-    const d = st ? untrackedDiff(p, st, { left: GIT_UNTRACKED_TOTAL }, g.ws(p)) : null;
+    const d = st ? untrackedDiff(p, st, { left: GIT_UNTRACKED_TOTAL }, g.ws(p), asText) : null;
     if (d !== null) send(T.STDOUT, Buffer.from(d));
     return { repo: true, scope, path: p, mtimeMs: st?.mtimeMs ?? null, truncated: !!st && d === null };
   }
@@ -2861,7 +2867,7 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
   if (scope === 'snapshot') {
     if ((await revParse(g, req.commit)) !== req.commit) throw new Error('no such snapshot commit');
     args = GIT_PANEL_ARGS.snapPatch([(await revParse(g, `${req.commit}^`)) ?? EMPTY_TREE[g.format === 'sha256' ? 'sha256' : 'sha1'], req.commit], [p]);
-  } else args = GIT_PANEL_ARGS.patch(scope === 'staged' ? g.base : null, p ? [p] : []);
+  } else args = (asText ? GIT_PANEL_ARGS.patchText : GIT_PANEL_ARGS.patch)(scope === 'staged' ? g.base : null, p ? [p] : []);
   const r = await g.run(args, { onData: (d) => {
     const room = max - sent;
     if (d.length > room) { if (room > 0) send(T.STDOUT, d.subarray(0, room)); sent = max; return false; }

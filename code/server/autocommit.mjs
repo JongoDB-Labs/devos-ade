@@ -48,7 +48,9 @@ const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} cou
 /** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
  *  diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry) or {secret: path, kind}. Fails closed: only a file git
  *  itself calls binary (or a symlink, or a deletion) is passed over. want: the paths that must be in the answer. The snapshot of
- *  uncommitted work (snapshot.mjs, JON-1014) uses this very check, file by file. */
+ *  uncommitted work (snapshot.mjs, JON-1014) uses this very check, file by file, on answers asked for with text (git.file {text: true}).
+ *  A file the answer calls binary is passed over HERE: the auto-commit asks for it again as text (checkedFile below), so a token in a
+ *  file git calls binary (a UTF-16 config) is never committed unscanned. */
 export function vetted(answer, want = []) {
   const files = Array.isArray(answer?.files) ? answer.files : [];
   if (answer?.truncated === true) return { unchecked: want.length === 1 ? ascii(want[0]) : 'a large change' };
@@ -68,6 +70,23 @@ function secretIn(answer, want = []) {
   const v = vetted(answer, want);
   if (!v) return null;
   return v.secret !== undefined ? hit(v.secret, v.kind) : unchecked(v.unchecked);
+}
+// checkedFile(git, repo, req, want) -> null when what git.file answered for req is fine, else the pause. A file the answer calls binary (not a
+// link, not a deletion) is asked for again on its own as text (git.file {scope, path, text: true}: git hands over its bytes as lines) and
+// that answer is vetted too: a secret is a pause naming the file; a file too big to be read whole, or one still binary, could not be checked.
+const isBinary = (f) => f.binary && !f.symlink && f.status !== 'deleted';
+async function checkedFile(git, repo, req, want = [], first = null) {
+  const answer = first ?? await git.file(repo, req);
+  const r = secretIn(answer, want);
+  if (r) return r;
+  for (const f of Array.isArray(answer?.files) ? answer.files : []) {
+    if (!isBinary(f)) continue;
+    const text = await git.file(repo, { scope: req.scope, path: f.path, text: true });
+    const t = secretIn(text, [f.path]);
+    if (t) return t;
+    if ((text.files ?? []).some(isBinary)) return unchecked(ascii(f.path));
+  }
+  return null;
 }
 const same = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
@@ -89,11 +108,11 @@ export async function autoCommit({ git, repo }) {
   const toScan = [...st.unstaged.filter((x) => x.code !== 'D').map((x) => ['unstaged', x.path]), ...st.untracked.map((x) => ['untracked', x.path])];
   if (toScan.length > MAX_SCANNED) return { committed: false, paused: pausedText('too many changed files to check') };
   if (st.staged.length) {
-    const r = secretIn(await git.file(repo, { scope: 'staged' }), st.staged.map((x) => x.path));
+    const r = await checkedFile(git, repo, { scope: 'staged' }, st.staged.map((x) => x.path));
     if (r) return r;
   }
   for (const [scope, path] of toScan) {
-    const r = secretIn(await git.file(repo, { scope, path }), [path]);
+    const r = await checkedFile(git, repo, { scope, path }, [path]);
     if (r) return r;
   }
   // 3. stage what is not staged (by name, 100 at a time); a failure puts back what was staged here
@@ -110,9 +129,12 @@ export async function autoCommit({ git, repo }) {
   // 4. what is staged now is checked once more, whole: exactly the files vetted above, with nothing secret-shaped in them (a file
   // staged or changed meanwhile is caught here). The few milliseconds between this look and the commit are not closed: a single
   // user's local tool, an accepted limit.
-  let last;
-  try { last = await git.file(repo, { scope: 'staged' }); } catch (e) { await putBack(); return { committed: false, error: ascii(String(e?.message ?? e)).slice(0, 200) }; }
-  const verdict = secretIn(last, pending);
+  // (a file git calls binary is asked for again as text here too, as in step 2)
+  let last, verdict;
+  try {
+    last = await git.file(repo, { scope: 'staged' });
+    verdict = await checkedFile(git, repo, { scope: 'staged' }, pending, last);
+  } catch (e) { await putBack(); return { committed: false, error: ascii(String(e?.message ?? e)).slice(0, 200) }; }
   const got = new Set((Array.isArray(last?.files) ? last.files : []).map((f) => f.path));
   if (verdict || !same(got, new Set(pending))) {
     await putBack();

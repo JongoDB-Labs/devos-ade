@@ -693,7 +693,7 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
     if (p !== null && !gitPathOk(p)) throw new HttpError(400, 'bad path');
     if (p === null && scope !== 'staged') throw new HttpError(400, 'a path, please');
     try {
-      const { result, stdout } = await gitRead({ op: 'git.file', repo: repoOf(params.repo), scope, ...(p ? { path: p } : {}) }, { maxBytes: 3 << 20 });
+      const { result, stdout } = await gitRead({ op: 'git.file', repo: repoOf(params.repo), scope, ...(p ? { path: p } : {}), ...(p && params.text === true ? { text: true } : {}) }, { maxBytes: 3 << 20 });
       return gitFileOf(result, stdout.toString('utf8'), p, scope);
     } catch (e) { if (gitGone(e)) return gitFileOf({ repo: false, reason: 'not a git repository' }, '', p, scope); throw e; }
   }

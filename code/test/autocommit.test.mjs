@@ -17,7 +17,7 @@ const entry = (path, lines = [], extra = {}) => ({ path, status: 'modified', bin
 function fakeGit({ unstaged = [], untracked = [], staged = [], lines = {}, binary = [], answer = null, extra = {}, stageFails = false, beforeCommit = null } = {}) {
   const calls = { stage: [], unstage: [], commit: [], file: [] };
   const index = new Set(staged.map((x) => x.path));
-  const mk = (p) => entry(p, lines[p] ?? [], binary.includes(p) ? { binary: true, hunks: [] } : {});
+  const mk = (p, text = false) => entry(p, lines[p] ?? [], binary.includes(p) && !text ? { binary: true, hunks: [] } : {});
   const git = {
     calls, index,
     status: async () => ({ repo: true, branch: 'feat', detached: false, state: null, conflicts: [], truncated: false, staged, unstaged, untracked, ...extra }),
@@ -25,7 +25,7 @@ function fakeGit({ unstaged = [], untracked = [], staged = [], lines = {}, binar
       calls.file.push(o);
       const a = answer?.(o);
       if (a !== undefined) return a;
-      return { files: o.scope === 'staged' && !o.path ? [...index].map(mk) : [mk(o.path)] };
+      return { files: o.scope === 'staged' && !o.path ? [...index].map((p) => mk(p)) : [mk(o.path, o.text === true)] };
     },
     stage: async (repo, paths) => {
       calls.stage.push(paths);
@@ -289,4 +289,66 @@ test('two turns ending at once make one commit each in turn, never at the same t
   const k = keepWith({ git });
   await Promise.all([k.keep.turnEnded('/w'), k.keep.turnEnded('/w')]);
   assert.equal(max, 1);
+});
+
+// JON-1149: a file git calls binary (a NUL in its first 8000 bytes: UTF-16 text) is asked for again as text and scanned
+const UTF16 = ['ghp', '_', 'q1W2e3R4t5Y6u7I8o9P0a1S2d3F4g5H6j7K8'].join('');
+test('a binary file holding a token (a UTF-16 config) under an ordinary name: paused, naming the file, nothing committed', async () => {
+  const git = fakeGit({ unstaged: [ent('conf/app.cfg')], binary: ['conf/app.cfg'], lines: { 'conf/app.cfg': [`t\0o\0k\0e\0n\0=\0${GH}`] } });
+  const out = await autoCommit({ git, repo: '' });
+  assert.equal(out.committed, false);
+  assert.match(out.paused, /conf\/app\.cfg/);
+  assert.equal(git.calls.commit.length, 0);
+  assert.equal(git.calls.stage.length, 0);
+  // the letters apart by NULs (as UTF-16 writes them) are caught too
+  const spread = [...GH].join('\0');
+  const g2 = fakeGit({ untracked: [{ path: 'u16.ini' }], binary: ['u16.ini'], lines: { 'u16.ini': [`k\0=\0${spread}`] } });
+  const o2 = await autoCommit({ git: g2, repo: '' });
+  assert.equal(o2.committed, false);
+  assert.match(o2.paused, /u16\.ini/);
+});
+
+test('a small ordinary binary (an icon) is scanned and committed', async () => {
+  const git = fakeGit({ unstaged: [ent('logo.png')], binary: ['logo.png'], lines: { 'logo.png': ['\x89PNG\r\n\x1a\n\0\0\0\rIHDR\x01\x02\x03'] } });
+  const out = await autoCommit({ git, repo: '' });
+  assert.equal(out.committed, true);
+  assert.deepEqual(git.calls.stage, [['logo.png']]);
+});
+
+test('a binary file that cannot be read whole as text: paused "could not be checked", nothing committed', async () => {
+  for (const cut of [{ truncated: true }, { cutFile: true }, { missing: true }]) {
+    const git = fakeGit({ unstaged: [ent('big.bin')], binary: ['big.bin'],
+      answer: (o) => (o.text !== true ? undefined
+        : cut.truncated ? { files: [], truncated: true } : cut.cutFile ? { files: [entry('big.bin', ['x'], { cut: true })] } : { files: [] }) });
+    const out = await autoCommit({ git, repo: '' });
+    assert.equal(out.committed, false, JSON.stringify(cut));
+    assert.match(out.paused, /big\.bin could not be checked for secrets/);
+    assert.equal(git.calls.commit.length, 0);
+  }
+});
+
+test('git.file is asked with text: true only for the binary path, never for a text file', async () => {
+  const git = fakeGit({ unstaged: [ent('a.js'), ent('b.bin')], untracked: [{ path: 'new.txt' }], binary: ['b.bin'], lines: { 'a.js': ['x'], 'new.txt': ['y'] } });
+  assert.equal((await autoCommit({ git, repo: '' })).committed, true);
+  const asked = git.calls.file.filter((o) => o.text === true);
+  assert.ok(asked.length >= 2, 'once in step 2, once in the final recheck');
+  assert.ok(asked.every((o) => o.path === 'b.bin'));
+  assert.ok(git.calls.file.filter((o) => o.path === 'a.js' || o.path === 'new.txt').every((o) => o.text === undefined));
+});
+
+test('the staged scope and the final recheck both cover a binary file', async () => {
+  // staged already: step 2's whole-staged answer lists it as binary
+  const g1 = fakeGit({ staged: [ent('s.cfg')], binary: ['s.cfg'], lines: { 's.cfg': [`k=${GH}`] } });
+  const o1 = await autoCommit({ git: g1, repo: '' });
+  assert.equal(o1.committed, false);
+  assert.match(o1.paused, /s\.cfg/);
+  assert.deepEqual(g1.calls.file.at(-1), { scope: 'staged', path: 's.cfg', text: true });
+  // changed after the first looks (the final recheck sees it): the text answer of the recheck is what pauses
+  let n = 0;
+  const g2 = fakeGit({ unstaged: [ent('late.cfg')], binary: ['late.cfg'], answer: (o) => (o.text === true && ++n > 1 ? { files: [entry('late.cfg', [`k=${GH}`])] } : undefined) });
+  const o2 = await autoCommit({ git: g2, repo: '' });
+  assert.equal(o2.committed, false);
+  assert.match(o2.paused, /late\.cfg/);
+  assert.equal(g2.calls.commit.length, 0);
+  assert.deepEqual(g2.calls.unstage, [['late.cfg']], 'what was staged here is put back');
 });
