@@ -49,3 +49,20 @@ test('a Bedrock session still starts a Bedrock one (no harness in the request)',
   assert.equal(opened.length, 1);
   assert.equal(opened[0].harness, undefined);
 });
+
+test('an agent\'s /clear in a project whose settings it cannot read or use: the settings dialog first, never a refused start', async () => {
+  show('gemini', null, 'idle');
+  const P = 'p_0000aaaa', was = store.get().project;
+  store.set((s) => ({ ...s, project: P, projects: [{ id: P, name: 'P', root: 'p' } as unknown as (typeof s.projects)[number]], projectDialog: null }));
+  await sendPrompt('/clear', []).catch(() => undefined);
+  assert.equal(opened.length, 0, 'no start the backend would refuse');
+  const d = store.get().projectDialog as { kind: string; id: string; start?: { harness?: string } } | null;
+  assert.deepEqual([d?.kind, d?.id, d?.start?.harness], ['settings', P, 'gemini']);
+  // (Claude on your plan starts without them, said in its session: never held — as Bedrock)
+  store.set((s) => ({ ...s, projectDialog: null }));
+  show('claude', null, 'idle');
+  await sendPrompt('/clear', []).catch(() => undefined);
+  assert.equal(opened.length, 1);
+  assert.equal(store.get().projectDialog, null);
+  store.set((s) => ({ ...s, project: was, projects: [] }));
+});

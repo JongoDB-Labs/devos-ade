@@ -2107,10 +2107,12 @@ export function showSessions(): void {
   else revealWidget('sessions');
 }
 
-/** The harness (and account) a session was in, for the one that takes its place: none for Claude Code on Bedrock. */
-function sameTool(v: SessionView): { harness?: Harness; account?: string } {
-  if (!v.harness || v.harness === 'bedrock') return {};
-  return { harness: v.harness, ...(v.account ? { account: v.account } : {}) };
+/** The harness (and account) a session was in, for the one that takes its place: none for Claude Code on Bedrock. An
+ *  agent of your subscriptions is asked about like any new session of it (noAsk false): the backend would refuse it in a
+ *  project whose settings do not apply for it, so the settings dialog comes first there, not a refusal. */
+function sameTool(v: SessionView): { harness?: Harness; account?: string; noAsk: boolean } {
+  if (!v.harness || v.harness === 'bedrock') return { noAsk: true };
+  return { harness: v.harness, ...(v.account ? { account: v.account } : {}), noAsk: v.harness === 'claude' };
 }
 
 export async function sendPrompt(text: string, images: ImageBlock[]): Promise<boolean> {
@@ -2127,7 +2129,7 @@ export async function sendPrompt(text: string, images: ImageBlock[]): Promise<bo
     // a fresh conversation, with this one's model, mode and effort (the old one stays in the list)
     const cur = activeView();
     // (by the same harness and account: an agent's session never turns into a Bedrock one — JON-449)
-    return (await newSession(cur ? { model: cur.model || undefined, mode: startMode(cur.mode, get().prefs.mode, autoOk(get())), effort: cur.effort, ...sameTool(cur), noAsk: true } : { noAsk: true })) !== null;
+    return (await newSession(cur ? { model: cur.model || undefined, mode: startMode(cur.mode, get().prefs.mode, autoOk(get())), effort: cur.effort, ...sameTool(cur) } : { noAsk: true })) !== null;
   }
   if (RESUME.test(t)) {
     showSessions();
@@ -2148,7 +2150,7 @@ export async function sendPrompt(text: string, images: ImageBlock[]): Promise<bo
     if (!v.items.some((it) => it.t === 'user')) {
       const old = id;
       // (by the same harness and account — an agent that cannot start says so: never a start on Bedrock instead, JON-449)
-      id = await newSession({ model: v.model || undefined, mode: startMode(v.mode, get().prefs.mode, autoOk(get())), effort: v.effort, ...sameTool(v), noAsk: true });
+      id = await newSession({ model: v.model || undefined, mode: startMode(v.mode, get().prefs.mode, autoOk(get())), effort: v.effort, ...sameTool(v) });
       if (id) set((s) => {
         const views = { ...s.views };
         delete views[old];
