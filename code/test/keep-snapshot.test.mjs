@@ -231,3 +231,12 @@ test('Push now renews the snapshot too (with pushes on); with pushes off it does
   await off.keep.pushNow(off.id);
   assert.equal(snapNets(off).length, 0);
 });
+
+test('a file whose text has NUL bytes between its letters (UTF-16) is scanned with them taken out, and left out when it holds a token', async () => {
+  const s = setup();
+  s.w.changes = { staged: [], unstaged: mod('wide.cfg'), untracked: fresh('ok.txt') };
+  s.w.files['wide.cfg'] = diffOf('wide.cfg', [...`token = ${KEY}`].join('\0'));
+  await s.keep.snapshot(s.id);
+  assert.deepEqual(s.w.builds.at(-1).paths, ['ok.txt'], 'the second build is without it');
+  assert.deepEqual(s.projects.localgit(s.id).snaps.main.left.map((l) => l.path), ['wide.cfg']);
+});

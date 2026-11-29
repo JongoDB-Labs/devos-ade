@@ -2574,7 +2574,9 @@ export const GIT_PANEL_ARGS = {
   applyTree: (head, snap) => ['read-tree', '-m', '-u', head, snap],
   unstageAll: ['reset', '-q'],
   // what a snapshot commit changes (its content is what the code container scans — the very blobs that are pushed — and then trusts)
-  snapPatch: (range, paths) => ['diff', ...range, ...DIFF_OPTS, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--', ...paths],
+  // --text: git treats every file as text here, whatever its first 8 KiB or a `-diff` line in .gitattributes say, so a file with a NUL in it
+  // (UTF-16 text) or one marked -diff is scanned like any other, never passed over as "binary" (it is pushed as it is)
+  snapPatch: (range, paths) => ['diff', ...range, ...DIFF_OPTS, '--text', '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--', ...paths],
   changedBlobs: (base, tree) => ['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-ext-diff', base, tree],
   newBranch: (name, sha) => ['branch', '--no-track', name, sha],
 };

@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { parseGitDiff } from '../server/api.mjs';
+import { vetted } from '../server/autocommit.mjs';
 import { tmp, talk, open, result, stdout, TERMINAL_DIR } from './helpers.mjs';
 
 const ROOT = tmp('bnsnap');
@@ -198,4 +200,24 @@ test('blobs, and the snapshot scope of git.file: the content scanned is the comm
   assert.match((await op({ op: 'git.file', scope: 'snapshot', path: 'a.txt' })).error, /commit/);
   assert.match((await op({ op: 'git.file', scope: 'snapshot', commit: 'f'.repeat(40), path: 'a.txt' })).error, /no such snapshot commit/);
   assert.match((await op({ op: 'git.file', scope: 'snapshot', commit: r.commit, path: '../x' })).error, /not a path/);
+});
+
+// a file git would call binary (a NUL in its first 8 KiB: UTF-16 text; or `-diff` in .gitattributes) is still shown as text in the
+// snapshot scope, so what it holds is scanned before it is pushed
+test('the snapshot scope shows a UTF-16 file and a file marked -diff as text, and the secret scan finds the token in both', async () => {
+  base();
+  const token = ['gh', 'p_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('');
+  write('.gitattributes', 'marked.cfg -diff\n');
+  fs.writeFileSync(path.join(WS, 'wide.cfg'), Buffer.from(`\ufefftoken = ${token}\n`, 'utf16le'));
+  write('marked.cfg', `token = ${token}\n`);
+  const r = await op({ op: 'git.snapshot', branch: 'main', paths: ['wide.cfg', 'marked.cfg'], since: NOW() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  for (const p of ['wide.cfg', 'marked.cfg']) {
+    const f = await talk(SOCK, [open({ op: 'git.file', scope: 'snapshot', commit: r.commit, path: p })], { timeoutMs: 30000 });
+    const parsed = parseGitDiff(stdout(f).toString('utf8')).get(p);
+    assert.ok(parsed, p);
+    assert.equal(parsed.binary, false, `${p} is shown as text`);
+    const v = vetted({ files: [parsed], truncated: false }, [p]);
+    assert.ok(v && v.secret === p, `${p}: ${JSON.stringify(v)}`);
+  }
 });

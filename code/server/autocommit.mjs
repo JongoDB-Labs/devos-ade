@@ -35,8 +35,15 @@ const pausedText = (what) => `${PAUSED}: ${what}. Review and commit manually.`;
 const hit = (path, why) => ({ committed: false, paused: pausedText(`a possible secret or credential in your changes (${path}: ${why})`) });
 const ascii = (s) => String(s).replace(/[^\x20-\x7e]/g, '?');
 
-// the added lines of one file of a diff (git.file's parsed hunks), joined
+// the added lines of one file of a diff (git.file's parsed hunks), joined, with NUL bytes taken out: a file in UTF-16 (a config saved by
+// a Windows editor) has a NUL between its letters, which would hide a token from every pattern; so the text is scanned as it is AND
+// with its NULs taken out (never more lenient than before)
 const addedText = (f) => f.hunks.flatMap((h) => h.lines.filter((l) => l[0] === '+').map((l) => l.slice(1))).join('\n');
+const scanAdded = (f) => {
+  const t = addedText(f);
+  const found = scan(t);
+  return found.length || !t.includes('\0') ? found : scan(t.replaceAll('\0', ''));
+};
 const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} could not be checked for secrets`) });
 /** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
  *  diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry) or {secret: path, kind}. Fails closed: only a file git
@@ -50,7 +57,7 @@ export function vetted(answer, want = []) {
     seen.add(f.path);
     if (f.cut || f.bad) return { unchecked: ascii(f.path) };
     if (f.binary || f.symlink || f.status === 'deleted') continue;
-    const found = scan(addedText(f));
+    const found = scanAdded(f);
     if (found.length) return { secret: ascii(f.path), kind: found[0].kind };
   }
   for (const p of want) if (!seen.has(p)) return { unchecked: ascii(p) };
