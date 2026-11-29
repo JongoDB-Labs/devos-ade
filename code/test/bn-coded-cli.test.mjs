@@ -1,5 +1,5 @@
 // bn-coded's cli.sessions / cli.load / cli.running (JON-1499): the sessions that GitHub Copilot CLI, Grok Build and Gemini CLI keep of
-// their own (formats as the pinned tools write them: Copilot CLI 1.0.107, Grok Build 1.0.67, Gemini CLI 0.65.0), listed for the Code
+// their own (formats as the pinned tools write them: Copilot CLI 1.0.107 and 1.0.116, Grok Build 1.0.67, Gemini CLI 0.65.0), listed for the Code
 // page's history and read one at a time. The sandbox's folder is untrusted: no link is followed, every bound holds, only the session
 // files are read (never a login), and a session is found by its id and account, never by a path from a request. The fixtures are small
 // records of each tool's own shape (no system prompt, no tool definitions).
@@ -41,7 +41,7 @@ const dirOf = (tool, account) => {
 };
 
 // --- Copilot: session-state/<id>/workspace.yaml + events.jsonl ---
-const cpStart = (id, cwd) => ({ type: 'session.start', data: { sessionId: id, version: 1, copilotVersion: '1.0.107', startTime: '2026-11-29T00:48:39.571Z', context: { cwd } }, timestamp: '2026-11-29T00:48:39.593Z' });
+const cpStart = (id, cwd) => ({ type: 'session.start', data: { sessionId: id, version: 1, copilotVersion: '1.0.116', startTime: '2026-11-29T00:48:39.571Z', context: { cwd } }, timestamp: '2026-11-29T00:48:39.593Z' });
 const cpUser = (text) => ({ type: 'user.message', data: { content: text, transformedContent: `<current_datetime>x</current_datetime>\n\n${text}`, messageId: 'm1' }, timestamp: '2026-11-29T00:48:39.655Z' });
 const cpAnswer = (text, requests = []) => ({ type: 'assistant.message', data: { messageId: 'a1', content: text, toolRequests: requests, turnId: '0' }, timestamp: '2026-11-29T00:48:39.703Z' });
 function copilot({ account = null, id = uuid(), cwd = APP, lines = null, yaml = null, ageS = ++ago, noEvents = false } = {}) {

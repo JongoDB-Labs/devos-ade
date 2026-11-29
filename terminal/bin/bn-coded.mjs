@@ -1065,7 +1065,7 @@ export function codexRunning(id, account, opts = {}) {
 
 // --- The sessions that Copilot CLI, Grok Build and Gemini CLI keep of their own (JON-1499), the same use as Codex's: listed for the
 // --- Code page's history, one read by its id and account, and whether one still runs. Formats as the pinned tools write them
-// --- (checked against real sessions of Copilot CLI 1.0.107, Grok Build 1.0.67, Gemini CLI 0.65.0):
+// --- (checked against real sessions of Copilot CLI 1.0.107 and 1.0.116, Grok Build 1.0.67, Gemini CLI 0.65.0):
 // ---   copilot  <COPILOT_HOME>/session-state/<id>/workspace.yaml (id, cwd, name) + events.jsonl ({type, data, timestamp}: session.start,
 // ---            user.message, assistant.message, tool.execution_start / _complete …; system.message is its system prompt: never read on)
 // ---   grok     <GROK_HOME>/sessions/<URL-encoded folder>/<id>/summary.json (info.id, info.cwd, generated_title …) + updates.jsonl
@@ -3538,7 +3538,7 @@ export const AGENT_FILES = Object.freeze(['lsp.json', '.lsp.json']);
 // one: a new pin means a new audit): its folders, read whole; any other folder there is listed by its name alone (no
 // pinned tool reads it: its name is in the hash, not what it holds — trustable); every file directly under .github/ is
 // read whole but GitHub's own (GITHUB_INERT), images and the instruction files (read as instructions, as CLAUDE.md is)
-export const COPILOT_AUDITED = '1.0.107';
+export const COPILOT_AUDITED = '1.0.116';
 export const COPILOT_GITHUB_DIRS = Object.freeze(['agents', 'copilot', 'extensions', 'hooks', 'skills', 'plugin']);
 export const GITHUB_INSTRUCTIONS = Object.freeze(['copilot-instructions.md', 'instructions']);
 // the files directly in .github/ that the pinned Copilot reads (listed whole, as every file there but GitHub's own is;
