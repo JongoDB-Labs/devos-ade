@@ -6,6 +6,37 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.5] - 2026-11-29
+
+### Changed
+
+- **One rule for every browser address.** The Code page's address, which the terminal panel, previews and the artifact
+  viewer check before they let a page frame them, is now written by `./stack` like every other address: no `:80` at
+  port 80 on plain HTTP, the port everywhere else. Browsers already treated the two the same, so nothing changes on
+  screen. The update writes it once; if it is ever missing, the frames are refused instead of allowed for a guessed
+  host. (JON-1378)
+
+### Fixed
+
+- **A project you trust works on your second Claude account too.** On the Code page, a project whose own settings turn
+  on plugins stayed untrusted for Claude on your plan on a second account, even after you trusted it there. Each
+  account now keeps its own trust, checked against that account's own plugins; trusting on one account never trusts
+  another. A new conversation Claude starts in such a session is judged on the same account. (JON-1057)
+- **The model you just picked stays picked through a reconnect.** If the Code page reconnected while a model switch
+  or a layout change was still on its way, it could briefly show the older choice. (JON-1065)
+
+### Security
+
+- **More tests for the Terminal and Code page unlock, and the docs now describe local sign-on.** Tests now pin that an
+  unlock made on this computer never works over remote access and the other way round, that one app's unlock never
+  opens the other, and that the Terminal's automatic unlock refuses anything but a page load or a frame. The security
+  model page now explains that on this computer your web app session unlocks them (since v0.59.1), and why a frame
+  that mints your own unlock gives a page nothing. (JON-1142)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.4] - 2026-11-29
 
 ### Fixed
