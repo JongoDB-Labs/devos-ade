@@ -171,6 +171,22 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     return refs.length;
   }
 
+  // dropAfter(repo, made) — every snapshot ref taken off once more AFTER a mirror was made (one may have landed between the first look and the
+  // mirror): when that fails, or refs remain, the mirror just made is removed again and the call fails with that plain error — a mirror that may
+  // carry a snapshot is never left behind and never reported as made
+  async function dropAfter(repo, made) {
+    const { owner: o } = local();
+    try { await dropSnapshots(repo); } catch (e) {
+      const fresh = made?.remote_name;
+      let undone = '';
+      try {
+        if (!NAME.test(String(fresh || ''))) throw err(502, 'the git server did not name the new mirror');
+        await api('DELETE', `/repos/${o}/${repo}/push_mirrors/${fresh}`);
+      } catch (e2) { undone = `; the new mirror ${short(String(fresh || '?'), 100)} could not be removed either (${e2?.message ?? e2}): remove it (./stack git-server mirror remove ${repo} ${short(String(fresh || '?'), 100)})`; }
+      throw err(e?.status === 409 ? 409 : 502, `${/^no mirror was made/.test(e?.message ?? '') ? '' : 'no mirror was made: the uncommitted-work snapshots could not be taken off (' }${e?.message ?? e}${/^no mirror was made/.test(e?.message ?? '') ? '' : ')'}${undone}`);
+    }
+  }
+
   // add({direction, repo, remote, interval, syncOnCommit}) -> the mirror (as list shows it)
   async function add(b) {
     const { owner } = local();
@@ -187,7 +203,7 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
       await dropSnapshots(repo);   // (before: a mirror made with one there would carry it)
       const m = await api('POST', `/repos/${owner}/${repo}/push_mirrors`, { remote_address: r.web, remote_username: r.h.username || 'x-access-token', remote_password: r.secret,
         interval, sync_on_commit: b?.syncOnCommit !== false });
-      await dropSnapshots(repo).catch(() => {});   // (and after: one that was on its way is taken off, and the mirror's next push takes it off the other host)
+      await dropAfter(repo, m);   // (and after: one that was on its way is taken off, and the mirror's next push takes it off the other host)
       return view(owner, repo, m);
     }
     const created = await api('POST', '/repos/migrate', { clone_addr: r.web, auth_username: r.h.username || 'x-access-token', auth_password: r.secret, mirror: true, private: true,
@@ -243,6 +259,7 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     await dropSnapshots(repo);
     const made = await api('POST', `/repos/${owner}/${repo}/push_mirrors`, { remote_address: r.web, remote_username: r.h.username || 'x-access-token', remote_password: r.secret,
       interval: interval ?? (typeof old.interval === 'string' && /^[0-9hms]{2,20}$/.test(old.interval) ? old.interval : '8h0m0s'), sync_on_commit: b?.syncOnCommit ?? old.sync_on_commit === true });
+    await dropAfter(repo, made);   // (the new mirror is removed again, the old one untouched, when a snapshot landed meanwhile and cannot be taken off)
     return { owner, repo, name, r, mirror: made };
   }
 

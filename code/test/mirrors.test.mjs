@@ -235,7 +235,7 @@ test('change: the new push mirror is made first, then the old one deleted; a ref
     'DELETE /api/v1/repos/devos/app/push_mirrors/m1': [204, null] });
   const m = makeMirrors({ store, fetchImpl: f.fetchImpl });
   const r = await m.change({ repo: 'app', name: 'm1', interval: '2h', syncOnCommit: false });
-  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors', 'DELETE /api/v1/repos/devos/app/push_mirrors/m1']);
+  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'DELETE /api/v1/repos/devos/app/push_mirrors/m1']);
   const post = f.calls[2].body;
   assert.deepEqual([post.remote_address, post.remote_password, post.interval, post.sync_on_commit], ['https://github.com/octo/app.git', GTOK, '2h0m0s', false]);
   assert.deepEqual([r.name, r.interval, r.syncOnCommit], ['m2', '2h0m0s', false]);
@@ -279,7 +279,7 @@ test('change: an old mirror that cannot be deleted -> the new one is removed aga
     assert.match(e.message, /^not changed: the old mirror m1 could not be removed \(the git server refused: boom\), so the new one was removed again/);
     return true;
   });
-  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors',
+  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots',
     'DELETE /api/v1/repos/devos/app/push_mirrors/m1', 'DELETE /api/v1/repos/devos/app/push_mirrors/m2']);
   const g = fake({ ...base, 'DELETE /api/v1/repos/devos/app/push_mirrors/m1': [500, { message: 'boom' }], 'DELETE /api/v1/repos/devos/app/push_mirrors/m2': [500, { message: 'down' }] });
   await assert.rejects(makeMirrors({ store, fetchImpl: g.fetchImpl }).change({ repo: 'app', name: 'm1', interval: '2h' }), (e) => {
@@ -321,7 +321,7 @@ test('the script: resolve, add by host id, change; the answers never hold a toke
 
 // --- no snapshot of uncommitted work reaches a mirror (JON-1014) ---
 // a stand-in server that holds snapshot refs, lists them, deletes them on a receive-pack request (unless `stuck`), and logs the rest
-function withSnaps({ stuck = false } = {}) {
+function withSnaps({ stuck = false, landsAfter = false, oldMirror = false } = {}) {
   const SHA = 'a'.repeat(40);
   let refs = ['refs/devos/snapshots/main', 'refs/devos/snapshots/feature/x'];
   const calls = [];
@@ -334,6 +334,8 @@ function withSnaps({ stuck = false } = {}) {
       if (!stuck) refs = refs.filter((r) => !String(opts.body).includes(` ${r}`));
       return reply(200, '000eunpack ok\n');
     }
+    if (method === 'GET' && u.pathname === '/api/v1/repos/devos/app/push_mirrors' && oldMirror) return reply(200, [{ remote_name: 'old1', remote_address: 'https://github.com/octo/app.git', interval: '8h0m0s', sync_on_commit: true }]);
+    if (method === 'POST' && u.pathname === '/api/v1/repos/devos/app/push_mirrors' && landsAfter) { refs = ['refs/devos/snapshots/late']; stuck = true; }   // (a snapshot lands as the mirror is made, and cannot be taken off)
     if (method === 'POST' && u.pathname === '/api/v1/repos/devos/app/push_mirrors') return reply(200, { remote_name: 'm1', remote_address: 'https://github.com/octo/app.git', interval: '8h0m0s', sync_on_commit: true });
     if (u.pathname === '/api/v1/repos/devos/app') return reply(200, { name: 'app' });
     return reply(404, { message: 'not found' });
@@ -359,4 +361,34 @@ test('a push mirror is refused, with a plain error and nothing made, when a snap
   const g = fake({ 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots': [500, { message: 'boom' }], 'GET /api/v1/repos/devos/app': [200, { name: 'app' }] });
   await assert.rejects(makeMirrors({ store: setup('snap3'), fetchImpl: g.fetchImpl }).add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' }), /boom|refused/);
   assert.ok(!g.calls.some((c) => c.key.startsWith('POST')), 'nothing made when the list could not be had');
+});
+
+test('a snapshot that lands as the mirror is made and cannot be taken off: the mirror is removed again and the add fails (409); a server that cannot be asked after: 502', async () => {
+  const f = withSnaps({ landsAfter: true });
+  f.calls.length = 0;
+  const m = makeMirrors({ store: setup('snap4'), fetchImpl: f.fetchImpl, base: 'http://caddy:8099' });
+  await assert.rejects(m.add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' }), (e) => e.status === 409 && /no mirror was made.*snapshot of uncommitted work/.test(e.message));
+  assert.ok(f.calls.some((c) => c.method === 'DELETE' && c.path === '/api/v1/repos/devos/app/push_mirrors/m1'), 'the mirror just made was removed');
+  // the list itself fails after the mirror was made
+  const SHA = 'a'.repeat(40);
+  let listed = 0, deleted = false;
+  const fetchImpl = async (url, opts = {}) => {
+    const u = new URL(url), method = opts.method || 'GET';
+    const reply = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+    if (u.pathname === '/api/v1/repos/devos/app/git/refs/devos/snapshots') return ++listed === 1 ? reply(200, [{ ref: 'refs/devos/snapshots/main', object: { sha: SHA } }]) : listed === 2 ? reply(404, {}) : reply(500, { message: 'boom' });
+    if (method === 'POST' && u.pathname === '/devos/app.git/git-receive-pack') return reply(200, {});
+    if (method === 'POST' && u.pathname.endsWith('/push_mirrors')) return reply(200, { remote_name: 'm1', remote_address: 'https://github.com/octo/app.git', interval: '8h0m0s', sync_on_commit: true });
+    if (method === 'DELETE' && u.pathname.endsWith('/push_mirrors/m1')) { deleted = true; return reply(204, {}); }
+    return reply(200, { name: 'app' });
+  };
+  await assert.rejects(makeMirrors({ store: setup('snap5'), fetchImpl, base: 'http://caddy:8099' }).add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' }), (e) => e.status === 502);
+  assert.equal(deleted, true);
+});
+test('change: a snapshot that lands as the new mirror is made and cannot be taken off removes the new mirror, the old one stays, and the change fails', async () => {
+  const f = withSnaps({ landsAfter: true, oldMirror: true });
+  f.calls.length = 0;
+  const m = makeMirrors({ store: setup('snap6'), fetchImpl: f.fetchImpl, base: 'http://caddy:8099' });
+  await assert.rejects(m.change({ repo: 'app', name: 'old1', interval: '1h' }), (e) => e.status === 409 && /not changed/.test(e.message));
+  const dels = f.calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
+  assert.deepEqual(dels, ['/api/v1/repos/devos/app/push_mirrors/m1'], 'only the new one is removed');
 });
