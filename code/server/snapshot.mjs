@@ -56,6 +56,9 @@ export async function makeSnapshot({ git, snap, repo, now = () => Date.now() }) 
     // every blob of the commit that is not one scanned already is read back from the commit itself and scanned
     const failed = [];
     for (const [p, oid] of Object.entries(made.blobs || {})) {
+      // the name is looked at again, in what was built: a file git reported as deleted (so its name was not checked) may have been
+      // written again before the build (a .env, say)
+      if (credentialPath(p)) { failed.push({ path: ascii(p), why: 'its name says it holds a credential' }); continue; }
       if (vettedBlob.get(p) === oid) continue;
       let v;
       try { v = vetted(await snap.file(repo, made.commit, p), [p]); } catch { v = { unchecked: p }; }

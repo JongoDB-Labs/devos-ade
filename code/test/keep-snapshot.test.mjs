@@ -49,7 +49,7 @@ function setup({ mirrored = false, auto = true } = {}) {
     build: async (repo, o) => {
       w.builds.push(o);
       const commit = `${(++w.commitN).toString(16)}`.padStart(40, 'c');
-      const blobs = Object.fromEntries(o.paths.filter((p) => !w.changes.staged.concat(w.changes.unstaged).some((x) => x.path === p && x.code === 'D')).map((p) => [p, w.blobs[p] ?? sha('b')]));
+      const blobs = Object.fromEntries(o.paths.filter((p) => w.rewritten?.includes(p) || !w.changes.staged.concat(w.changes.unstaged).some((x) => x.path === p && x.code === 'D')).map((p) => [p, w.blobs[p] ?? sha('b')]));
       w.commits ??= new Map();
       w.commits.set(commit, blobs);
       return { ok: true, commit, tree: w.tree ?? sha('7'), head: sha('a'), files: o.paths.length, bytes: 10, left: w.sandboxLeft ?? [], blobs };
@@ -239,4 +239,16 @@ test('a file whose text has NUL bytes between its letters (UTF-16) is scanned wi
   await s.keep.snapshot(s.id);
   assert.deepEqual(s.w.builds.at(-1).paths, ['ok.txt'], 'the second build is without it');
   assert.deepEqual(s.projects.localgit(s.id).snaps.main.left.map((l) => l.path), ['wide.cfg']);
+});
+
+test('a file reported as deleted that is written again before the build is checked by name in the commit built: left out', async () => {
+  const s = setup();
+  s.w.changes = { staged: [], unstaged: [{ path: '.env', code: 'D', add: 0, del: 1, binary: false, mtimeMs: 1, size: 0, type: 'missing' }, ...mod('ok.txt')], untracked: [] };
+  s.w.rewritten = ['.env'];   // (it is back by the time the sandbox builds)
+  await s.keep.snapshot(s.id);
+  assert.equal(s.w.builds.length, 2, 'built, found, built again without it');
+  assert.deepEqual(s.w.builds[1].paths, ['ok.txt']);
+  const why = Object.fromEntries(s.projects.localgit(s.id).snaps.main.left.map((l) => [l.path, l.why]));
+  assert.match(why['.env'], /credential/);
+  assert.ok(Object.keys(s.w.commits.get(snapNets(s)[0].snapshot)).every((p) => p === 'ok.txt'));
 });
