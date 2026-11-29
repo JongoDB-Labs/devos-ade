@@ -291,3 +291,13 @@ test('plan refuses a snapshot unless the remote is the built-in git server', asy
   u = 'https://github.com/octo/app.git';
   assert.ok((await remote.plan({ action: 'push', repo: 'app', remote: 'origin', branch: 'main' })).planId);
 });
+
+test('an image-like file (a NUL, bytes that are not text) is not left out as a secret; a token inside one still is', async () => {
+  const { vetted } = await import('../server/autocommit.mjs');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 37) % 256))]);
+  const ans = (t) => ({ files: [{ path: 'p.png', status: 'added', binary: false, symlink: false, cut: false, bad: false, hunks: [{ lines: [`+${t}`] }] }] });
+  assert.equal(vetted(ans(png.toString('utf8')), ['p.png']), null);
+  assert.equal(vetted(ans(png.toString('latin1')), ['p.png']), null);
+  const tok = ['ghp', '_', 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2'].join('');
+  assert.equal(vetted(ans(`\0\u0001${tok}\0\u0002`), ['p.png'])?.kind, 'github-token');
+});

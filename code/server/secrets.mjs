@@ -1158,8 +1158,9 @@ function item(text) {
 /** scan(text, {named, item}) -> [{kind, start, end}] of the secrets in one string, in order, never overlapping
  *  (overlapping matches become one, their union, said as the most specific kind) — or one finding of the whole text
  *  (too-long, too-many). named: the string's own key names a secret (the whole value is one, if it is not a
- *  placeholder); item: the string is an item of a list (NAME=value: the value, if NAME names a secret). */
-export function scan(text, { named: isNamed = false, item: isItem = false } = {}) {
+ *  placeholder); item: the string is an item of a list (NAME=value: the value, if NAME names a secret). kinds: a Set of kind names:
+ *  only these kinds are looked for (the others are not run at all, so they cannot say too-many either). */
+export function scan(text, { named: isNamed = false, item: isItem = false, kinds = null } = {}) {
   if (typeof text !== 'string' || !text.length) return [];
   if (text.length > MAX_TEXT) return [{ kind: 'too-long', start: 0, end: text.length }];
   const all = [];
@@ -1171,6 +1172,7 @@ export function scan(text, { named: isNamed = false, item: isItem = false } = {}
   }
   // (every string, however short: pass=abc is a finding too)
   for (const k of KINDS) {
+    if (kinds && !kinds.has(k.kind)) continue;
     const cands = candidates(k, text, FIND_CAP, ctx);
     if (cands === null) return [{ kind: 'too-many', start: 0, end: text.length }];
     for (const c of cands) if (c.end > c.start) all.push({ kind: c.kind ?? k.kind, start: c.start, end: c.end });

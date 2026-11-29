@@ -39,11 +39,37 @@ const ascii = (s) => String(s).replace(/[^\x20-\x7e]/g, '?');
 // a Windows editor) has a NUL between its letters, which would hide a token from every pattern; so the text is scanned as it is AND
 // with its NULs taken out (never more lenient than before)
 const addedText = (f) => f.hunks.flatMap((h) => h.lines.filter((l) => l[0] === '+').map((l) => l.slice(1))).join('\n');
-const scanAdded = (f) => {
-  const t = addedText(f);
-  const found = scan(t);
-  return found.length || !t.includes('\0') ? found : scan(t.replaceAll('\0', ''));
+// The fixed-shape kinds: a token with a set prefix and length. Only these are looked for in real binary data (an image read as text is full
+// of ':' and '@' and runs of letters that the heuristic kinds -- a password in a URL, a value under a secret's name -- take for secrets).
+// Not too-long (a text over 8 MiB: a patch is never that big) or too-many (more than 1,000 findings, or of one kind): looking for these kinds
+// only, they cannot be said by a heuristic one; one of these kinds overflowing is still a finding of the whole text, so it still pauses.
+const FIXED = new Set(['private-key', 'aws-key-id', 'aws-secret', 'bedrock-api-key', 'github-token', 'gitlab-token', 'slack-token', 'slack-webhook',
+  'anthropic-key', 'openai-key', 'google-api-key', 'google-oauth', 'stripe-key', 'sendgrid-key', 'azure-key', 'digitalocean-token', 'shopify-token',
+  'linear-key', 'atlassian-token', 'age-key', 'base64-key', 'npm-token', 'pypi-token', 'huggingface-token', 'jwt']);
+const SAMPLE = 64 << 10, WIDE = 0.9;
+/** textKind(text) -> 'text' (no NUL: git's own rule for text), 'wide' (a NUL, but with the NULs out nearly all printable: UTF-16 text,
+ *  mostly ASCII) or 'binary' (a NUL and not printable: an image, an archive). Printable: tab, newline, return, 0x20-0x7e, and from 0xa0
+ *  except U+FFFD. Measured on the first 64 Ki characters. */
+export function textKind(text) {
+  if (!text.includes('\0')) return 'text';
+  const s = text.replaceAll('\0', '').slice(0, SAMPLE);
+  if (!s.length) return 'binary';
+  let ok = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c !== 0xfffd)) ok++;
+  }
+  return ok / s.length >= WIDE ? 'wide' : 'binary';
+}
+/** scanText(text) -> the findings: text without a NUL, and wide text (UTF-16), are scanned in full, as it is and with its NULs taken out
+ *  (never more lenient than before); real binary data is scanned for the fixed-shape kinds only. */
+export function scanText(text) {
+  const kind = textKind(text);
+  const opts = kind === 'binary' ? { kinds: FIXED } : {};
+  const found = scan(text, opts);
+  return found.length || kind === 'text' ? found : scan(text.replaceAll('\0', ''), opts);
 };
+const scanAdded = (f) => scanText(addedText(f));
 const unchecked = (what) => ({ committed: false, paused: pausedText(`${what} could not be checked for secrets`) });
 /** vetted(answer, want) -> null when what git.file answered holds nothing secret-shaped and was seen WHOLE, else {unchecked: path} (a cut
  *  diff (truncated), a cut or odd file (cut, bad), or a wanted path with no entry) or {secret: path, kind}. Fails closed: only a file git
@@ -73,7 +99,8 @@ function secretIn(answer, want = []) {
 }
 // checkedFile(git, repo, req, want) -> null when what git.file answered for req is fine, else the pause. A file the answer calls binary (not a
 // link, not a deletion) is asked for again on its own as text (git.file {scope, path, text: true}: git hands over its bytes as lines) and
-// that answer is vetted too: a secret is a pause naming the file; a file too big to be read whole, or one still binary, could not be checked.
+// that answer is vetted too: a secret is a pause naming the file; one still binary, or text (or wide text) not read whole, could not be checked;
+// real binary data not read whole is scanned as far as it was read and committed.
 const isBinary = (f) => f.binary && !f.symlink && f.status !== 'deleted';
 async function checkedFile(git, repo, req, want = [], first = null) {
   const answer = first ?? await git.file(repo, req);
@@ -82,9 +109,18 @@ async function checkedFile(git, repo, req, want = [], first = null) {
   for (const f of Array.isArray(answer?.files) ? answer.files : []) {
     if (!isBinary(f)) continue;
     const text = await git.file(repo, { scope: req.scope, path: f.path, text: true });
-    const t = secretIn(text, [f.path]);
-    if (t) return t;
-    if ((text.files ?? []).some(isBinary)) return unchecked(ascii(f.path));
+    const files = Array.isArray(text?.files) ? text.files : [];
+    if (files.some(isBinary)) return unchecked(ascii(f.path));
+    const v = vetted(text, [f.path]);
+    if (!v) continue;
+    if (v.secret !== undefined) return hit(v.secret, v.kind);
+    // not read whole: what WAS read is scanned; real binary data is then committed (its rest unscanned, as every binary was before),
+    // wide text, text, or nothing read at all could not be checked
+    const got = files.find((x) => x.path === f.path);
+    if (!got || got.bad) return unchecked(ascii(f.path));
+    const found = scanAdded(got);
+    if (found.length) return hit(ascii(f.path), found[0].kind);
+    if (textKind(addedText(got)) !== 'binary') return unchecked(ascii(f.path));
   }
   return null;
 }

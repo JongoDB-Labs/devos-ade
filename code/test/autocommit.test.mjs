@@ -3,7 +3,8 @@
 // push that follows is keep.mjs's own. The sandbox's git is a stand-in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoCommit, credentialPath, TRAILER, PAUSED } from '../server/autocommit.mjs';
+import { autoCommit, credentialPath, textKind, scanText, TRAILER, PAUSED } from '../server/autocommit.mjs';
+import { scan } from '../server/secrets.mjs';
 import { makeKeep } from '../server/keep.mjs';
 import { localgitRecord } from '../server/projects.mjs';
 
@@ -292,7 +293,6 @@ test('two turns ending at once make one commit each in turn, never at the same t
 });
 
 // JON-1149: a file git calls binary (a NUL in its first 8000 bytes: UTF-16 text) is asked for again as text and scanned
-const UTF16 = ['ghp', '_', 'q1W2e3R4t5Y6u7I8o9P0a1S2d3F4g5H6j7K8'].join('');
 test('a binary file holding a token (a UTF-16 config) under an ordinary name: paused, naming the file, nothing committed', async () => {
   const git = fakeGit({ unstaged: [ent('conf/app.cfg')], binary: ['conf/app.cfg'], lines: { 'conf/app.cfg': [`t\0o\0k\0e\0n\0=\0${GH}`] } });
   const out = await autoCommit({ git, repo: '' });
@@ -351,4 +351,63 @@ test('the staged scope and the final recheck both cover a binary file', async ()
   assert.match(o2.paused, /late\.cfg/);
   assert.equal(g2.calls.commit.length, 0);
   assert.deepEqual(g2.calls.unstage, [['late.cfg']], 'what was staged here is put back');
+});
+
+// JON-1149 (2): real binary data is told from wide text, and only fixed-shape tokens are looked for in it
+const pngLike = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 37) % 256))]);
+const jpegLike = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0]), Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 101 + 7) % 256))]);
+const u16le = (t) => Buffer.from(t, 'utf16le');
+const GHT = ['ghp', '_', 'Qw1Er2Ty3Ui4Op5As6Df7Gh8Jk9Lz0Xc1Vb2'].join('');
+
+test('textKind: text, wide text (UTF-16 of ASCII) and real binary', () => {
+  assert.equal(textKind('plain text\nline two'), 'text');
+  assert.equal(textKind(u16le('key = value\nother = 1\n').toString('latin1')), 'wide');
+  for (const b of [pngLike(), jpegLike()]) {
+    assert.equal(textKind(b.toString('latin1')), 'binary');
+    assert.equal(textKind(b.toString('utf8')), 'binary', 'with U+FFFD');
+  }
+  assert.equal(textKind('\0\0\0'), 'binary');
+});
+
+test('the url-password probe: findings in a PNG-like text by the plain scan, none as real binary; a fixed-shape token inside it is still found', () => {
+  const t = pngLike().toString('latin1');
+  assert.ok(scan(t).filter((f) => f.kind === 'url-password').length > 0, 'the plain scan flags it (the cause)');
+  assert.deepEqual(scanText(t), []);
+  assert.deepEqual(scanText(pngLike().toString('utf8')), []);
+  const hidden = Buffer.concat([pngLike(), Buffer.from(` ${GHT} `), jpegLike()]).toString('latin1');
+  assert.equal(scanText(hidden)[0]?.kind, 'github-token');
+});
+
+test('wide text is scanned in full: a UTF-16 password line is found (a heuristic kind)', () => {
+  const pw = ['Zx9', 'Qw8', 'Er7', 'Ty6', 'Ui5', 'Op4'].join('') + '!kL3';
+  const t = u16le(`database password = ${pw}\n`).toString('latin1');
+  assert.equal(textKind(t), 'wide');
+  assert.ok(scanText(t).length > 0);
+});
+
+test('a real-binary image whose text answer is cut: committed; with a token in its head: paused', async () => {
+  const head = pngLike().toString('latin1');
+  const cutAns = (extra = '') => (o) => (o.text === true ? { files: [entry('pic.png', [head + extra], { cut: true })], truncated: true } : undefined);
+  const ok = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: cutAns() });
+  assert.equal((await autoCommit({ git: ok, repo: '' })).committed, true);
+  const bad = fakeGit({ untracked: [{ path: 'pic.png' }], binary: ['pic.png'], answer: cutAns(` ${GHT} `) });
+  const out = await autoCommit({ git: bad, repo: '' });
+  assert.equal(out.committed, false);
+  assert.match(out.paused, /pic\.png/);
+});
+
+test('wide text cut, nothing read, a bad file, or a text answer still marked binary: paused "could not be checked"', async () => {
+  const wide = u16le('a = 1\n'.repeat(50)).toString('latin1');
+  const cases = {
+    wide: { files: [entry('w.cfg', [wide], { cut: true })], truncated: true },
+    nothing: { files: [], truncated: true },
+    bad: { files: [entry('w.cfg', [], { bad: true })] },
+    stillBinary: { files: [entry('w.cfg', [], { binary: true })] },
+  };
+  for (const [name, ans] of Object.entries(cases)) {
+    const git = fakeGit({ unstaged: [ent('w.cfg')], binary: ['w.cfg'], answer: (o) => (o.text === true ? ans : undefined) });
+    const out = await autoCommit({ git, repo: '' });
+    assert.equal(out.committed, false, name);
+    assert.match(out.paused, /w\.cfg could not be checked for secrets/, name);
+  }
 });
