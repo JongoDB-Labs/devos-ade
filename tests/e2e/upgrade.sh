@@ -309,8 +309,11 @@ psql_keys() {
   ( cd "$STACK" && docker compose -p "$PROJECT" exec -T postgres psql -U postgres -d "$1" -Atc "SELECT \"$3\" FROM \"$2\" ORDER BY 1" ) </dev/null 2>/dev/null
 }
 # psql_sql DB SQL -> what the query prints (-At), read in the postgres container; nothing (and no error text) when it fails
+# psql_sql DB SQL -> the query's rows; at most 60 s where timeout(1) exists (the test host), so a stuck query never holds the
+# e2e lock
 psql_sql() {
-  ( cd "$STACK" && docker compose -p "$PROJECT" exec -T postgres psql -U postgres -d "$1" -Atc "$2" ) </dev/null 2>/dev/null
+  local t=(); command -v timeout >/dev/null 2>&1 && t=(timeout 60)
+  ( cd "$STACK" && "${t[@]}" docker compose -p "$PROJECT" exec -T postgres psql -U postgres -d "$1" -Atc "$2" ) </dev/null 2>/dev/null
 }
 KEYS="openwebui:chat:id openwebui:user:id openwebui:function:id litellm:LiteLLM_VerificationToken:token litellm:LiteLLM_SpendLogs:request_id"
 snapshot() { # snapshot DIR — what must survive the update
