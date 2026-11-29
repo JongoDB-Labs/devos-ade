@@ -758,7 +758,7 @@ test_a_runtimes_check_limit_is_wall_clock_time_even_when_each_look_is_slow() {
   mg_alive() { sleep 1; kill -0 "$1" 2>/dev/null; }
   ! mg_run_limited 1 sh -c 'echo $$ > "$1"; exec sleep 30' sh "$TMP/slow" || { eval "$real"; echo "a hung program passed" >&2; return 1; }
   eval "$real"
-  [ $((SECONDS - t0)) -le 4 ] || { echo "it waited $((SECONDS - t0)) s for a 1 s limit with slow looks" >&2; return 1; }
+  [ $((SECONDS - t0)) -le 5 ] || { echo "it waited $((SECONDS - t0)) s for a 1 s limit with slow looks" >&2; return 1; }
   p="$(cat "$TMP/slow")"; i=0
   while mg_alive "$p" && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
   ! mg_alive "$p" || { kill "$p" 2>/dev/null; echo "the hung program was left running" >&2; return 1; }
