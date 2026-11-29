@@ -50,6 +50,11 @@ except ImportError:   # (its pure parts — the widths, the allowlist, merging �
 
 HERE = Path(__file__).resolve().parent
 MEASURE = (HERE / "layout_measure.js").read_text(encoding="utf-8")
+# the state of the page's own fonts (DevOS Sans, Serif, Mono), said with each finding: a face not loaded yet is drawn in the
+# fallback font, a few px wider or narrower (a face a page does not use stays "unloaded": that is normal)
+FONTS = r"""() => { const own = [...document.fonts].filter((f) => /DevOS/.test(f.family));
+  const not = own.filter((f) => f.status !== 'loaded').map((f) => `${f.family.replace(/"/g, '')} ${f.weight} ${f.status}`);
+  return `fonts ${document.fonts.status}, ${own.length - not.length} of ${own.length} DevOS faces loaded` + (not.length ? `; not: ${not.join(', ')}` : ''); }"""
 # the stylesheets a page links that did not load (a busy host's request that failed): such a page is unstyled, not laid out
 # wrong, and is not measured. Chromium gives a link whose load failed a sheet all the same: no rules (an error status, a
 # body cut short, HTML instead of CSS) or rules it will not show (the connection reset) — never null (v0.57.0's 057c:
@@ -225,6 +230,9 @@ class Sweep:
 
     # --- measuring ---
     def settle(self, p):
+        # (the page's fonts first, at most 5 s: its text font comes with font-display swap, and text measured in the fallback
+        # font is a few px wider — "Workspace" was found cut short by 2-3 px on a busy host, JON-1536)
+        p.evaluate("() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 5000))])")
         p.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))")
 
     def measure_all(self, p, state: str, device: str, widths: list[int], marker: str | None, reopen=None):
@@ -287,6 +295,10 @@ class Sweep:
         if f is None:
             # (an entry's sig names the whole signature, its check first — as the summary prints it)
             why = allowed(self.allow, check, key, where["state"])
+            try:   # (said with the finding: whether the page's own fonts were there when it was measured — JON-1536)
+                detail = f"{detail} [{p.evaluate(FONTS)}]"
+            except PwError:
+                pass
             f = self.findings[key] = {"sig": key, "check": check, "kind": kind, "allowed": why is not None, "why": why or "",
                                       "a": strip(a), "b": strip(b) if b else None, "detail": detail, "first": dict(where),
                                       "seen": 0, "widths": set(), "heights": set(), "themes": set(), "states": set(), "devices": set(), "shot": ""}
