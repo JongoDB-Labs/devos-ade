@@ -2656,9 +2656,9 @@ one command that sets it, never on a command line).
   its database and `app.ini` (one volume) are copied as `gitdata.tar.gz` with the server stopped while it is copied (longer for large repositories; not
   `forgejo dump`, which depends on the version); backups made before this, or with it off, restore without it.
   The Code page's own volume (`code-state`: its Git hosts' tokens and keys, project list, imports index) is copied the same
-  way as `codestate.tar.gz` (mode 600, with the page running: its records are always replaced whole, never written in
-  place) and restored whole with the code container stopped; the archive is checked (no name outside it, no link) before
-  anything is changed. A backup made before this restores without it and leaves the Code page's records as they are.
+  way as `codestate.tar.gz` (mode 600, with the page running: its records are written as a whole new file each time, except a session's
+  history, which is appended to, so it can lose at most the event being written at the moment of the copy) and restored whole with the code container stopped; the archive is checked (no name outside it, no link or device, no setuid, setgid or sticky entry) and unpacked beside the
+  records before anything is changed. A backup made before this restores without it and leaves the Code page's records as they are.
 
 ### Signing in to a Git host (OAuth)
 

@@ -964,6 +964,35 @@ test_the_backup_space_check_counts_the_code_pages_records() {
   ( _backup_space_check ) 2>/dev/null || { echo "the archive was counted twice" >&2; return 1; }
 }
 
+test_the_fast_path_asks_for_no_code_archive_when_there_is_nothing_to_copy() {
+  STACK_DIR="$TMP/stack"; printf 'CODE_ENABLED=true\nLOCALGIT=off\n' > "$ENV_FILE"
+  _space_stubs 10240 $((10240 * 4 + 1048576 + 1)) ""
+  code_state_present() { return 1; }; code_state_kb() { echo 99999999; }   # (the slow path would refuse: it must not run)
+  ( _backup_space_check ) 2>/dev/null || { echo "an empty Code page made the check slow" >&2; return 1; }
+}
+
+test_a_stray_ARCH_in_the_environment_never_renames_the_git_archive() {
+  _lg_mkvol; mkdir -p "$TMP/other"; echo x > "$TMP/other/f"; tar -C "$TMP/other" -czf "$BK/codestate.tar.gz" .
+  ARCH=codestate.tar.gz WHAT=nope AWHAT=nope LG_ARCH=codestate.tar.gz _lg_run all || { cat "$TMP/lg.err" >&2; return 1; }
+  assert_eq "$(cat "$VOL/app.ini")" "new-ini"                       # the git archive was the one unpacked
+  assert_eq "$([ -e "$VOL/f" ] && echo codestate || echo git)" "git"
+  # the git script's messages are the git server's own
+  _lg_mkvol; printf 'not a tar' > "$BK/gitdata.tar.gz"
+  if ARCH=codestate.tar.gz WHAT=nope _lg_run all; then return 1; fi
+  assert_contains "$(cat "$TMP/lg.err")" "the git server's repositories were NOT changed"
+}
+
+test_the_restore_script_for_the_code_page_names_its_own_archive_and_strips_special_bits() {
+  _lg_mkvol; rm -rf "$SRC" "$BK"/*; mkdir -p "$SRC/d"; echo x > "$SRC/f"; chmod 4755 "$SRC/f"; chmod 2755 "$SRC/d"; chmod 1777 "$SRC"
+  tar -C "$SRC" -czf "$BK/codestate.tar.gz" .
+  V="$VOL" B="$BK" sh -c "$(_lg_restore_script all codestate.tar.gz "the Code page's records" "the Code page's archive" 1)" 2> "$TMP/lg.err" || { cat "$TMP/lg.err" >&2; return 1; }
+  assert_eq "$(cat "$VOL/f")" "x"
+  assert_eq "$(find "$VOL" -mindepth 1 -perm /7000 | wc -l | tr -d ' ')" "0"
+  printf 'not a tar' > "$BK/codestate.tar.gz"
+  if V="$VOL" B="$BK" sh -c "$(_lg_restore_script all codestate.tar.gz "the Code page's records" "the Code page's archive" 1)" 2> "$TMP/lg.err"; then return 1; fi
+  assert_contains "$(cat "$TMP/lg.err")" "the Code page's records were NOT changed"
+}
+
 test_the_git_volume_alone_is_checked_before_a_first_backup() {
   STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR/backups"
   df() { printf 'h\nx 1 1 1000 1%% /\n'; }; localgit_volume_kb() { echo 5000; }

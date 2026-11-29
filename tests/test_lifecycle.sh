@@ -11,7 +11,7 @@ _stub_dc() { # logs every dc call; pg_dump prints a fake dump unless PG_FAIL=1
   dc() {
     echo "dc $*" >> "$TMP/calls"
     case "$*" in
-      *pg_dump*) [ "${PG_FAIL:-0}" = 1 ] && { echo "pg_dump: connection refused" >&2; return 1; }; local args="$*"; printf 'PGDMP-%s' "${args##* }" ;;
+      *pg_dump*) : > "$TMP/dumped"; [ "${PG_FAIL:-0}" = 1 ] && { echo "pg_dump: connection refused" >&2; return 1; }; local args="$*"; printf 'PGDMP-%s' "${args##* }" ;;
       *"exec -T postgres true") [ "${PG_EXEC_FAIL:-0}" != 1 ] || return 1 ;;
       "ps -q --status running forgejo" | "ps -aq forgejo") [ "${LG_RUNNING:-0}" != 1 ] || echo cid123 ;;
       *"pg_restore --list"*) cat > /dev/null; [ "${LIST_EMPTY:-0}" = 1 ] || echo "1; 0 0 ENCODING - ENCODING" ;;
@@ -47,8 +47,16 @@ _stub_gitdata_docker() {
           # folders here); its restore unpacks the archive it finds into $TMP/codevol
           */backup/codestate.tar.gz*)
             [ "${CS_TAR_FAIL:-0}" != 1 ] || { echo "tar: boom" >&2; return 1; }
+            # (CS_WAIT_DUMP=1: the copy waits, bounded, until the first database dump has been made: it only gets there when
+            # it runs beside the dumps and not before them)
+            if [ "${CS_WAIT_DUMP:-0}" = 1 ]; then i=0; while [ ! -e "$TMP/dumped" ] && [ "$i" -lt 40 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$TMP/dumped" ] || return 1; fi
             ( umask 022; sh -c "$(printf '%s' "$script" | sed -e "s#-A /v)#-A $TMP/codesrc)#" -e "s#-C /v #-C $TMP/codesrc #" -e "s#/backup/#$host/#g")" ) ;;
-          *ARCH=codestate.tar.gz*) rm -rf "$TMP/codevol"; mkdir -p "$TMP/codevol"; tar -C "$TMP/codevol" -xzf "$host/codestate.tar.gz" ;;
+          # (its restore: stage unpacks into the staging folder — CS_STAGE_FAIL=1 breaks it; swap and all leave the volume as the archive)
+          *LG_ARCH=codestate.tar.gz*)
+            case "$script" in
+              M=stage*) [ "${CS_STAGE_FAIL:-0}" != 1 ] || { echo "tar: cannot extract" >&2; return 1; } ;;
+              *) rm -rf "$TMP/codevol"; mkdir -p "$TMP/codevol"; tar -C "$TMP/codevol" -xzf "$host/codestate.tar.gz" ;;
+            esac ;;
           *czf*) [ "${TAR_FAIL:-0}" != 1 ] || { echo "tar: boom" >&2; return 1; }
                  tar -C "$TMP/gitsrc" -czf "$host/gitdata.tar.gz" . ;;
           *xzf*) rm -rf "$TMP/gitvol"; mkdir -p "$TMP/gitvol"; tar -C "$TMP/gitvol" -xzf "$host/gitdata.tar.gz" ;;
@@ -527,9 +535,71 @@ test_restore_replaces_the_code_pages_volume_with_its_container_stopped() {
   assert_contains "$c" ".restore-new"                       # unpacked beside the records and swapped: never emptied first
   assert_not_contains "$(grep 'docker run' "$TMP/calls")" "_code-state:/v:ro"
   assert_contains "$(grep 'docker run' "$TMP/calls")" "--name"
-  # the container is stopped before the job and started again by the up that follows
-  assert_eq "$(grep 'dc stop code\|docker run\|dc up -d --wait --force' "$TMP/calls" | cut -c1-14 | tr '\n' '|')" "dc stop code|docker run --r|dc up -d --wai|"
+  # checked in the staging folder first, before any database changes; then the container is stopped and the staged copy swapped
+  # in; the up that follows starts it again
+  assert_eq "$(grep 'dc stop open-webui\|dc stop code\|docker run\|dc up -d --wait --force' "$TMP/calls" | cut -c1-14 | tr '\n' '|')" "docker run --r|dc stop open-w|dc stop code|docker run --r|dc up -d --wai|"
+  assert_contains "$(grep 'docker run' "$TMP/calls" | head -n 1)" "M=stage"
+  assert_contains "$(grep 'docker run' "$TMP/calls" | tail -n 1)" "M=swap"
   assert_eq "$(grep -c 'dc up -d --wait' "$TMP/calls")" 4
+}
+
+test_a_code_archive_that_lists_but_will_not_unpack_stops_the_restore_before_anything_changes() {
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\nSHARED_MCP_PORT=8765\nSHARED_MCP_TOKEN=t0k\n' > "$ENV_FILE"; _mk_backup 'CODE_ENABLED=true\n'; _stub_dc; CS_VOL=1; CS_STAGE_FAIL=1; _mk_codesrc
+  tar -C "$TMP/codesrc" -czf "$B/codestate.tar.gz" .
+  confirm() { case "$1" in *"backup of the current state"*) return 1 ;; *) return 0 ;; esac; }
+  cmd_test() { :; }; ASSUME_YES=1
+  if out="$( (cmd_restore "$B") 2>&1)"; then echo "the restore went on" >&2; return 1; fi
+  assert_contains "$out" "the Code page's archive did not unpack completely"
+  assert_contains "$out" "NOT changed"
+  c="$(cat "$TMP/calls")"
+  assert_not_contains "$c" "dc stop"
+  assert_not_contains "$c" "s3 "
+  assert_not_contains "$c" "--no-owner"
+  assert_eq "$(grep -c 'docker run' "$TMP/calls")" 1
+}
+
+test_a_code_archive_with_special_bits_links_or_devices_is_refused_before_anything_changes() {
+  printf 'CODE_ENABLED=true\n' > "$ENV_FILE"; _mk_backup 'X=1\n'; _stub_dc; ASSUME_YES=1
+  confirm() { return 0; }
+  for k in setuid setgid sticky hard device; do
+    python3 -c 'import sys,tarfile,io
+k=sys.argv[1]; t=tarfile.open(sys.argv[2],"w:gz")
+def f(n,m): i=tarfile.TarInfo(n); i.size=1; i.mode=m; t.addfile(i,io.BytesIO(b"x"))
+f("ok",0o600)
+if k=="setuid": f("su",0o4755)
+if k=="setgid": i=tarfile.TarInfo("sg"); i.type=tarfile.DIRTYPE; i.mode=0o2755; t.addfile(i)
+if k=="sticky": i=tarfile.TarInfo("st"); i.type=tarfile.DIRTYPE; i.mode=0o1777; t.addfile(i)
+if k=="hard": i=tarfile.TarInfo("h"); i.type=tarfile.LNKTYPE; i.linkname="ok"; t.addfile(i)
+if k=="device": i=tarfile.TarInfo("d"); i.type=tarfile.CHRTYPE; i.devmajor=1; i.devminor=3; t.addfile(i)
+t.close()' "$k" "$B/codestate.tar.gz"
+    : > "$TMP/calls"
+    if out="$( (cmd_restore "$B") 2>&1)"; then echo "$k archive accepted" >&2; return 1; fi
+    assert_contains "$out" "codestate.tar.gz is not a readable archive"
+    assert_not_contains "$(cat "$TMP/calls")" "dc stop"
+    assert_not_contains "$(cat "$TMP/calls")" "docker run"
+  done
+  # a plain archive is accepted by the same check
+  tar -C "$TMP" -czf "$B/codestate.tar.gz" ./b
+  code_validate_archive "$B/codestate.tar.gz"
+}
+
+test_the_code_copy_runs_beside_the_dumps_and_leaves_out_temporary_files_and_locks() {
+  STACK_DIR="$TMP/stack"; mkdir -p "$STACK_DIR"; _mk_codesrc
+  mkdir -p "$TMP/codesrc/agents"; : > "$TMP/codesrc/agents/index.json"
+  for n in .lock .lock.break .index-aaaaaaaaaaaa .forgotten-aaaaaaaaaaaa .trim-aaaaaaaaaaaa .hosts-12-aaaaaaaaaaaa .projects-12-aaaaaaaaaaaa \
+    .prefs-12-aaaaaaaaaaaa; do : > "$TMP/codesrc/$n"; done
+  : > "$TMP/codesrc/.hosts-12-aaaaaaaaaaaa"; : > "$TMP/codesrc/git/.hosts-12-aaaaaaaaaaaa"; : > "$TMP/codesrc/git/.lock"
+  : > "$TMP/codesrc/imports/.index-p1.json-12-aaaaaaaaaaaa"; mkdir -p "$TMP/codesrc/chat"; : > "$TMP/codesrc/chat/conversations.json.aaaaaaaaaaaa"
+  : > "$TMP/codesrc/chat/conversations.json"; : > "$TMP/codesrc/agents/.index-bbbbbbbbbbbb"; : > "$TMP/codesrc/agents/.trim-cccccccccccc"
+  printf 'CODE_ENABLED=true\nLOCALGIT=off\n' > "$ENV_FILE"; _stub_dc; CS_VOL=1; CS_WAIT_DUMP=1
+  cmd_backup 2> "$TMP/err"
+  d="$(ls -d "$STACK_DIR"/backups/*)"
+  l="$(tar -tzf "$d/codestate.tar.gz")"
+  assert_contains "$l" "./git/hosts.json"
+  assert_contains "$l" "./imports/index-p1.json"
+  assert_contains "$l" "./agents/index.json"
+  assert_contains "$l" "./chat/conversations.json"
+  assert_eq "$(printf '%s\n' "$l" | grep -c 'lock\|aaaaaaaaaaaa\|bbbbbbbbbbbb\|cccccccccccc' || true)" 0
 }
 
 test_restore_of_a_backup_made_before_the_records_were_included_leaves_them_alone() {
@@ -540,7 +610,7 @@ test_restore_of_a_backup_made_before_the_records_were_included_leaves_them_alone
   assert_not_contains "$(cat "$TMP/calls")" "dc stop code"
   assert_not_contains "$(cat "$TMP/calls")" "docker run"
   assert_eq "$(grep -c "the backup has no Code page records" "$TMP/err")" 1
-  assert_contains "$(cat "$TMP/err")" "left as they are"
+  assert_contains "$(cat "$TMP/err")" "(made before they were included, or with the Code page off or empty); they were left as they are"
 }
 
 test_restore_skips_the_code_pages_records_when_the_page_is_off_now() {

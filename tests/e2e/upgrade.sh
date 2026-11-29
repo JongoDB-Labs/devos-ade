@@ -1139,7 +1139,11 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ]; then
     check fast-backup-traced 1 "the backup wrote no trace: $bt"
   fi
   csx 'echo after > /var/lib/bn-code/e2e-marker-1559'
-  st restore "$bdir" --yes > "$LOGS/code-state-restore.log" 2>&1; n=$?; redact "$LOGS/code-state-restore.log"
+  # (bounded: the restore runs in the background and is stopped after 15 minutes)
+  st restore "$bdir" --yes > "$LOGS/code-state-restore.log" 2>&1 & rp=$!; rw=0
+  while kill -0 "$rp" 2>/dev/null && [ "$rw" -lt 180 ]; do sleep 5; rw=$((rw + 1)); done
+  if kill -0 "$rp" 2>/dev/null; then kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; n=124; else wait "$rp"; n=$?; fi
+  redact "$LOGS/code-state-restore.log"
   check code-state-restore-ran "$n" "./stack restore of that backup: exit $n"
   cgot=''; cn=0
   while [ "$cn" -lt 12 ] && [ -z "$cgot" ]; do cgot="$(csx 'cat /var/lib/bn-code/e2e-marker-1559' || true)"; [ -n "$cgot" ] || { sleep 5; cn=$((cn + 1)); }; done

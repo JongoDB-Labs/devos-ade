@@ -2114,7 +2114,7 @@ _backup_space_check() {
   # (plenty: no volume job — unless the git server is on and the newest backup holds no copy of its repositories, whose size
   # then says nothing about theirs)
   if [ -n "$last" ] && [ "$free" -ge $((kb * 4 + 1048576)) ] && { [ -f "${last}gitdata.tar.gz" ] || ! localgit_on; } &&
-    { [ -f "${last}codestate.tar.gz" ] || ! code_on; }; then
+    { [ -f "${last}codestate.tar.gz" ] || ! code_state_present; }; then
     return 0
   fi
   if [ -n "$last" ] && [ -f "${last}gitdata.tar.gz" ]; then
@@ -2227,6 +2227,10 @@ _backup_buckets_exec() {
 
 # _backup_git_join — waits for the git server's copy (started in _backup_named) once; its status lands in _BACKUP_GIT_RC
 _backup_git_join() {
+  if [ -n "${_BACKUP_CODE_PID:-}" ]; then   # (the Code page's copy, started beside the git server's: lib/code.sh)
+    wait "$_BACKUP_CODE_PID" || _BACKUP_CODE_RC=$?
+    _BACKUP_CODE_PID=''
+  fi
   [ -n "${_BACKUP_GIT_PID:-}" ] || return 0
   wait "$_BACKUP_GIT_PID" || _BACKUP_GIT_RC=$?
   _BACKUP_GIT_PID=''
@@ -2259,6 +2263,9 @@ _backup_named() {
   ( trap '_lg_resume; exit 143' TERM; trap '_lg_resume; exit 129' HUP
     localgit_backup_into "$tmp" ) & _BACKUP_GIT_PID=$!
   on_exit_first _backup_git_join
+  # The Code page's records are copied beside them too (its own volume, read-only, no stop); joined with the git copy.
+  _BACKUP_CODE_PID=''; _BACKUP_CODE_RC=0
+  ( code_backup_into "$tmp" ) & _BACKUP_CODE_PID=$!
   for db in litellm openwebui; do
     if ! dc exec -T postgres pg_dump -U postgres -Fc "$db" > "$tmp/$db.dump"; then
       _backup_git_join
@@ -2275,11 +2282,11 @@ _backup_named() {
   fi
   cp "$ENV_FILE" "$tmp/.env"   # encrypted DB fields need the same secrets
   # the Code page's records (lib/code.sh): copied with the page running (its writes are whole-file renames); beside the git copy
-  code_backup_into "$tmp" || { _backup_git_join; die "could not copy the Code page's records — the incomplete backup was removed; ./stack logs code"; }
   # the project folders of this computer (lib/projects.sh: the list, not the folders themselves)
   [ ! -f "$(projects_file)" ] || cp "$(projects_file)" "$tmp/project-folders.tsv"
   # the local git server's repositories, database and config (lib/localgit.sh): started above, joined here
   _backup_git_join; off_exit _backup_git_join
+  [ "$_BACKUP_CODE_RC" = 0 ] || die "could not copy the Code page's records — the incomplete backup was removed; the Code page was not stopped"
   [ "$_BACKUP_GIT_RC" = 0 ] ||
     die "could not copy the git server's repositories — the incomplete backup was removed; the git server was started again (./stack logs forgejo)"
   local extra=''
@@ -2344,8 +2351,8 @@ _validate_backup() {
   [ ! -f "$dir/gitdata.tar.gz" ] || localgit_validate_archive "$dir/gitdata.tar.gz" ||
     die "$dir/gitdata.tar.gz is not a readable archive of the git server's data (empty, damaged or with names outside it) — nothing was changed"
   # the Code page's records (optional: older backups, and those made with the Code page off, have none)
-  [ ! -f "$dir/codestate.tar.gz" ] || localgit_validate_archive "$dir/codestate.tar.gz" ||
-    die "$dir/codestate.tar.gz is not a readable archive of the Code page's records (empty, damaged or with names outside it) — nothing was changed"
+  [ ! -f "$dir/codestate.tar.gz" ] || code_validate_archive "$dir/codestate.tar.gz" ||
+    die "$dir/codestate.tar.gz is not a readable archive of the Code page's records (empty, damaged, with names outside it, a link, a device or a setuid, setgid or sticky entry) — nothing was changed"
   for db in litellm openwebui; do
     n="$(dc exec -T postgres pg_restore --list < "$dir/$db.dump" 2>/dev/null | grep -c '^[0-9]' || true)"
     [ "${n:-0}" -gt 0 ] ||
@@ -2395,6 +2402,14 @@ cmd_restore() {
       die "the git server's archive did not unpack completely, so the restore stopped before changing anything: the repositories, databases and buckets were NOT changed"
     gitstaged=1
   fi
+  # the Code page's archive likewise unpacked and checked in its volume's staging folder before anything changes
+  local codestaged=''
+  if [ -f "$dir/codestate.tar.gz" ] && code_on; then
+    log "checking the Code page's archive (unpacked beside its records; they are not touched yet)"
+    code_stage_restore "$dir" ||
+      die "the Code page's archive did not unpack completely, so the restore stopped before changing anything: the databases, buckets and records were NOT changed"
+    codestaged=1
+  fi
   log "stopping Open WebUI, LiteLLM and shared-mcp while the databases are replaced"
   dc stop open-webui litellm shared-mcp
   for db in litellm openwebui; do
@@ -2438,12 +2453,12 @@ cmd_restore() {
   fi
   # the Code page's records (lib/code.sh): its container stopped, the volume's contents replaced whole; the up below starts it
   if [ ! -f "$dir/codestate.tar.gz" ]; then
-    ! code_on || log "the backup has no Code page records (made before they were included) — the Code page's records are left as they are"
+    ! code_on || log "the backup has no Code page records (made before they were included, or with the Code page off or empty); they were left as they are"
   elif ! code_on; then
     warn "the backup holds the Code page's records, but the Code page is off now — skipped (./stack code enable, then restore again to bring them back)"
   else
     log "restoring the Code page's records"
-    code_restore_from "$dir" || die "restoring the Code page's records failed; they were not changed (databases and buckets are restored); $hint"
+    code_restore_from "$dir" ${codestaged:+staged} || die "restoring the Code page's records failed; they were not changed (databases and buckets are restored); $hint"
   fi
   ensure_portal_password_hash   # lib/settings.sh: a .env copied from an older backup has no PORTAL_PASSWORD_HASH yet
   write_mcp_config

@@ -324,16 +324,15 @@ localgit_validate_archive() {
 #   all    stage, then swap (the default; what localgit_restore_from does when nothing was staged first).
 # The folder's owners and modes are those tar unpacked (as root, as before); the volume's own top folder takes the archive's
 # "." owner and mode, which tar used to set when it unpacked straight into it.
-# Further arguments: another archive, what it holds and what its archive is called (the Code page's records, lib/code.sh);
-# the messages say it, and the script is the same.
+# Further arguments: another archive, what it holds, what its archive is called, and 1 to strip setuid, setgid and sticky bits
+# (the Code page's records, lib/code.sh). The script gets them as LG_* lines of its own (never from the environment).
 _lg_restore_script() {
   printf 'M=%s\n' "${1:-all}"
-  [ -z "${2:-}" ] || printf 'ARCH=%s\nWHAT=%q\nAWHAT=%q\n' "$2" "${3:-its data}" "${4:-its archive}"
+  local what="the git server's repositories" awhat="the git server's archive"   # (bash 3.2: no apostrophe inside ${:-})
+  printf 'LG_ARCH=%s\nLG_WHAT=%q\nLG_AWHAT=%q\nLG_SAFE=%s\n' "${2:-gitdata.tar.gz}" "${3:-$what}" "${4:-$awhat}" "${5:-}"
   cat <<'LGEOF'
-V="${V:-/v}"; B="${B:-/backup}"; A="$B/${ARCH:-gitdata.tar.gz}"; N="$V/.restore-new"; O="$V/.restore-old"; K="$V/.restore-swapping"
-[ -n "${WHAT:-}" ] || WHAT="the git server's repositories"
-[ -n "${AWHAT:-}" ] || AWHAT="the git server's archive"
-bail() { rm -rf "$N"; echo "!! $WHAT were NOT changed: $1" >&2; exit 1; }
+V="${V:-/v}"; B="${B:-/backup}"; A="$B/$LG_ARCH"; N="$V/.restore-new"; O="$V/.restore-old"; K="$V/.restore-swapping"
+bail() { rm -rf "$N"; echo "!! $LG_WHAT were NOT changed: $1" >&2; exit 1; }
 # (nothing is deleted: an earlier cut-off restore could not be finished, so the old data may be only in .restore-old)
 stuck() { echo "!! an earlier restore was cut off and could not be finished ($1): NOTHING was deleted — the files are in $V, $O and $N; run ./stack restore again, or ask for help before removing them" >&2; exit 1; }
 # recover — finish a swap that a kill or power loss cut off, before anything is removed (.restore-old may hold the only copy).
@@ -383,7 +382,7 @@ enough_space() {
   # (size unreadable: twice the compressed archive's size, a rough upper bound for repositories)
   [ -n "$kb" ] || kb=$(( $(wc -c < "$A") * 2 / 1024 ))
   need=$(( kb + kb / 10 + 262144 ))   # a margin of 10% and 256 MB: the databases keep running on this disk
-  [ "$free" -ge "$need" ] || bail "not enough free space to unpack $AWHAT: $(( need / 1024 )) MB needed, $(( free / 1024 )) MB free — nothing was changed"
+  [ "$free" -ge "$need" ] || bail "not enough free space to unpack $LG_AWHAT: $(( need / 1024 )) MB needed, $(( free / 1024 )) MB free — nothing was changed"
 }
 stage() {
   recover
@@ -391,6 +390,7 @@ stage() {
   enough_space
   mkdir "$N" || bail "the staging folder could not be made (is the disk full?)"
   tar -C "$N" -xzf "$A" || bail "the archive did not unpack completely (it is damaged, or the disk is full)"
+  [ -z "$LG_SAFE" ] || find "$N" -perm /7000 -exec chmod u-s,g-s,-t {} + 2>/dev/null
   want="$(tar -tzf "$A" | sed 's|^\./||; s|/$||' | sed '/^[.]\{0,1\}$/d' | sort -u)"
   got="$(cd "$N" && find . -mindepth 1 | sed 's|^\./||' | sort -u)"
   [ "$want" = "$got" ] || bail "what unpacked is not what the archive lists"

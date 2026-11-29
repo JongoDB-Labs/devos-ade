@@ -98,10 +98,25 @@ export class AgentStore {
     const line = `${JSON.stringify(ev)}\n`;
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      fs.appendFileSync(this.file(id), line, { mode: 0o600 });
-      row.size += line.length;
+      // (a copy of this volume (./stack backup) made while a line was being written ends in a torn line: a new line starts
+      // after it, so a later event is never glued onto it — see lib/code.sh)
+      const lead = this.tornTail(id) ? '\n' : '';
+      fs.appendFileSync(this.file(id), lead + line, { mode: 0o600 });
+      row.size += lead.length + line.length;
       if (row.size > MAX_BYTES) this.trim(id, row);
     } catch { /* best effort */ }
+  }
+
+  /** whether the file is non-empty and does not end in a newline (one fstat and a one-byte read) */
+  tornTail(id) {
+    let fd;
+    try {
+      fd = fs.openSync(this.file(id), 'r');
+      const { size } = fs.fstatSync(fd);
+      if (size === 0) return false;
+      const b = Buffer.alloc(1);
+      return fs.readSync(fd, b, 0, 1, size - 1) === 1 && b[0] !== 0x0a;
+    } catch { return false; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* gone */ } }
   }
 
   // the oldest events go until the file is at most three quarters of MAX_BYTES

@@ -69,7 +69,8 @@ services:
       # Git hosts (the Code page's Git panel; code/server/githosts.mjs): the tokens and SSH keys of the git servers you
       # connect, the host keys you trusted and the last uses — in a folder of mode 700, a file of mode 600. This
       # container's alone: never the sandbox's, never in .env or the portal. ./stack backup copies it whole as
-      # codestate.tar.gz (mode 600, like the backup's .env copy: keep backups private) and ./stack restore puts it back.
+      # codestate.tar.gz (mode 600, like the backup's .env copy: keep backups private) and ./stack restore puts it back. (The
+      # copy is made while the page runs: a session's history, agents/<id>.jsonl, can lose at most the event being written at the moment of the copy.)
       - code-state:/var/lib/bn-code
       # The projects' names and folders for the portal's Terminal page (JON-1158): one file, projects-summary.json (mode 644,
       # whole or not at all), written here at every change — no token, no key (those stay in code-state above). The portal

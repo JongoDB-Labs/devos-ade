@@ -642,14 +642,17 @@ code_image_refs() { ! code_on || printf '%s/code:local\n' "$(project_name)"; }
 
 # --- backup / restore of the Code page's records (JON-1559) ---
 # The code-state volume (compose.code.yaml: /var/lib/bn-code in the code container) holds the Code page's own records: the Git
-# hosts' tokens and keys, the project list, the index of copied sessions, preferences, Chat's session map. ./stack backup
-# copies it as codestate.tar.gz (mode 600, like .env: it holds secrets) and ./stack restore puts it back whole, with the
-# code container stopped. The copy is made with the container RUNNING: every writer in code/server writes a temporary file
-# and renames it over the record (githosts.mjs write, projects.mjs write, userprefs.mjs write, chat.mjs move,
-# import-sessions.mjs and import-setup.mjs writeJson), so a record read by tar is always a whole one. A temporary file that
-# tar saw come and go makes it exit 1 (a warning): that is accepted. The job is a throwaway container of the code image (a
-# build on this computer: nothing is pulled), run beside the git server's copy, and takes about a second. File names and
-# contents are never printed.
+# hosts' tokens and keys, the project list, the index of copied sessions, preferences, Chat's session map, the history of
+# other tools' sessions. ./stack backup copies it as codestate.tar.gz (mode 600, like .env: it holds secrets) and ./stack
+# restore puts it back whole, with the code container stopped. The copy is made with the container RUNNING: every record
+# is written as a temporary file renamed over it (githosts.mjs, projects.mjs, userprefs.mjs, chat.mjs, import-sessions.mjs,
+# import-setup.mjs, agents/store.mjs index.json), so tar reads each as a whole file. The one exception is a session's
+# history (agents/<id>.jsonl, agents/store.mjs append): events are appended in place, so a copy can end in a torn line; the
+# next append starts a new line, and the history loses at most the event being written at the moment of the copy.
+# The writers' temporary files are left out (the exact names each writer uses), and so are the lock files. tar's exit 1 (a file
+# that changed or went while it was read) is accepted. The job is a throwaway container of the code image (a build on this
+# computer: nothing is pulled), started beside the git server's copy (lib/commands.sh _backup_named), and takes about a
+# second. File names and contents are never printed.
 
 # code_state_volume -> the Code page's volume
 code_state_volume() { printf '%s_code-state\n' "$(project_name)"; }
@@ -666,12 +669,25 @@ code_state_present() {
 # Returns 1 when the copy failed.
 code_backup_into() {
   code_state_present || return 0
+  # (excluded: the lock files and each writer's temporary file: .index-*, .forgotten-*, .trim-* (agents/store.mjs), .hosts-*,
+  # .projects-*, .prefs-* (their PID, then 12 hex digits), .<record>.json-PID-* (the import records), conversations.json.* (chat.mjs))
   # shellcheck disable=SC2016  # (expanded by the container's sh)
   _code_job ro "$1" '' 'set -e; umask 077; [ -n "$(ls -A /v)" ] || exit 0; rc=0
-    tar -C /v -czf /backup/codestate.tar.gz . 2>/dev/null || rc=$?
+    tar -C /v --exclude=.lock --exclude=.lock.break --exclude=".index-????????????" --exclude=".forgotten-????????????" \
+      --exclude=".trim-????????????" --exclude=".hosts-*-????????????" --exclude=".projects-*-????????????" \
+      --exclude=".prefs-*-????????????" --exclude=".*.json-[0-9]*-????????????" --exclude="conversations.json.????????????" \
+      -czf /backup/codestate.tar.gz . 2>/dev/null || rc=$?
     [ "$rc" -le 1 ] || exit "$rc"
     chmod 600 /backup/codestate.tar.gz
     [ -z "${LG_UID:-}" ] || chown "$LG_UID:$LG_GID" /backup/codestate.tar.gz' >/dev/null
+}
+
+# code_validate_archive FILE -> 0 when FILE is a readable archive of plain files and folders inside the volume
+# (localgit_validate_archive) with no setuid, setgid or sticky bit in any listed mode: the restore's tar runs as root, and
+# a crafted backup must not plant such a file in a volume the code container uses
+code_validate_archive() {
+  localgit_validate_archive "$1" || return 1
+  ! tar -tvzf "$1" 2>/dev/null | cut -c2-10 | grep '[sStT]' >/dev/null
 }
 
 # code_state_kb -> the volume's size in KB (nothing when there is none to copy or it cannot be read)
@@ -684,23 +700,45 @@ code_state_kb() {
   printf '%s\n' "$kb"
 }
 
-# code_restore_from DIR — the code container stopped, then the volume's contents replaced by DIR/codestate.tar.gz (the
-# archive was checked by localgit_validate_archive before anything changed). The same unpack-beside-and-swap script as the git
-# server's: the old records are never removed before the new ones are known to be whole. Returns 1 on failure, with the
-# records as they were. The caller's up starts the container again.
-code_restore_from() {
+# _code_restore_job DIR MODE — the restore script (stage | swap | all) on the Code page's volume, in a container of a fixed
+# name, so only one runs on the volume at a time. The records are never emptied before the new ones are known to be whole.
+_code_restore_job() {
   local name; name="$(project_name)-code-restore"
-  if ! docker image inspect "$(project_name)/code:local" >/dev/null 2>&1; then
-    warn "the Code page's image is not built on this computer, so its records could not be restored — ./stack up builds it; then ./stack restore again"
-    return 1
-  fi
-  docker volume inspect "$(code_state_volume)" >/dev/null 2>&1 || dc up --no-start --no-deps code >/dev/null 2>&1 || true
-  dc stop code >/dev/null 2>&1 || true
   if [ -n "$(docker ps -aq --filter "name=^${name}\$" 2>/dev/null)" ]; then
     warn "an earlier restore's job ($name) is still on the Code page's volume: wait until docker ps no longer lists it (docker rm -f $name once it has stopped), then run ./stack restore again"
     return 1
   fi
-  _LG_JOB_NAME="$name" _code_job '' "$1" ro "$(_lg_restore_script all codestate.tar.gz "the Code page's records" "the Code page's archive")" >/dev/null
+  _LG_JOB_NAME="$name" _code_job '' "$1" ro "$(_lg_restore_script "$2" codestate.tar.gz "the Code page's records" "the Code page's archive" 1)" >/dev/null
+}
+
+# code_stage_restore DIR — the archive unpacked and checked in the volume's staging folder; the records are not touched
+# (cmd_restore runs it before it changes anything else). Returns 1 on failure (the job says why on stderr). Until the swap
+# runs, an exit hook removes the staged copy.
+_CODE_STAGED=''
+code_stage_restore() {
+  if ! docker image inspect "$(project_name)/code:local" >/dev/null 2>&1; then
+    warn "the Code page's image is not built on this computer, so its records cannot be restored — ./stack up builds it; then ./stack restore again"
+    return 1
+  fi
+  docker volume inspect "$(code_state_volume)" >/dev/null 2>&1 || dc up --no-start --no-deps code >/dev/null 2>&1 || true
+  _code_restore_job "$1" stage || return 1
+  _CODE_STAGED="$1"; on_exit _code_drop_staged
+}
+_code_drop_staged() {
+  local dir="$_CODE_STAGED"
+  [ -n "$dir" ] || return 0
+  _CODE_STAGED=''; off_exit _code_drop_staged
+  _code_job '' "$dir" ro '[ -e /v/.restore-swapping ] || rm -rf /v/.restore-new /v/.restore-old' >/dev/null 2>&1 ||
+    warn "the Code page's volume still holds an unused copy of its records (.restore-new); the next ./stack restore removes it"
+}
+
+# code_restore_from DIR [staged] — the code container stopped, then the volume's contents replaced by what code_stage_restore
+# unpacked (without "staged", it stages first). Returns 1 on failure, with the records as they were. The caller's up starts
+# the container again.
+code_restore_from() {
+  dc stop code >/dev/null 2>&1 || true
+  _CODE_STAGED=''; off_exit _code_drop_staged   # (the swap removes the staged folder whether it succeeds or not)
+  _code_restore_job "$1" "$([ "${2:-}" = staged ] && echo swap || echo all)"
 }
 
 # code_rollback_cleanup — ./stack rollback to a version without the Code page: its container goes (by its Compose
