@@ -1580,7 +1580,7 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
       s="e2e-trust-$(basename "$d")"; i=0
       tmux -L "$s" -f /dev/null new-session -d -s t -x 200 -y 50 -c "$d" claude
       while [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1))
-        tmux -L "$s" capture-pane -p -J -t t 2>/dev/null | grep -qE "for shortcuts|trust this folder|Run /login|Not logged in" && break
+        tmux -L "$s" capture-pane -p -J -t t 2>/dev/null | grep -E "for shortcuts|trust this folder|Run /login|Not logged in" >/dev/null && break
       done
       sleep 2
       { echo "== $d"; tmux -L "$s" capture-pane -p -J -t t; } | sed "s/^/shot: /"; tmux -L "$s" kill-server
