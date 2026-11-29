@@ -66,3 +66,11 @@ test('an agent\'s /clear in a project whose settings it cannot read or use: the 
   assert.equal(store.get().projectDialog, null);
   store.set((s) => ({ ...s, project: was, projects: [] }));
 });
+
+test('a closed agent session that had a prompt is taken up again (resumed by its id), not replaced', async () => {
+  show('codex', 'work', 'closed');
+  store.set((s) => ({ ...s, views: { [OLD]: { ...s.views[OLD], items: [{ t: 'user', text: 'earlier' } as unknown as (typeof s.views)[string]['items'][number]] } } }));
+  await sendPrompt('hello', []).catch(() => undefined);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].resume, OLD);
+});
