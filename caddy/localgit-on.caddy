@@ -57,8 +57,10 @@ http://:8099 {
 		# (reads of the owner's repository list and of one repository's record; never a change or a delete of the repository)
 		@read {
 			method GET
-			path_regexp ^/api/v1/(user/repos|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$
+			path_regexp ^/api/v1/(user/repos|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/refs/devos/snapshots)$
 		}
+		# (the one list of refs: the snapshots of uncommitted work (code/server/keep.mjs, JON-1014), which mirrors.mjs takes off the server before
+		# a mirror is made — the request that deletes them is the receive-pack one below)
 		# (the searches over repositories and over issues and pull requests: reads, answered for the token's account)
 		@search {
 			method GET

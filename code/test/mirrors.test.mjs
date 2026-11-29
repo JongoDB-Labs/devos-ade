@@ -27,6 +27,8 @@ function setup(name) {
 }
 // a stand-in Forgejo: logs each request, answers as set
 function fake(answers = {}) {
+  // (no snapshot of uncommitted work on the server, unless a test says otherwise: mirrors.mjs asks before it makes a mirror, JON-1014)
+  answers = { 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots': [200, []], ...answers };
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {
     const u = new URL(url);
@@ -233,14 +235,14 @@ test('change: the new push mirror is made first, then the old one deleted; a ref
     'DELETE /api/v1/repos/devos/app/push_mirrors/m1': [204, null] });
   const m = makeMirrors({ store, fetchImpl: f.fetchImpl });
   const r = await m.change({ repo: 'app', name: 'm1', interval: '2h', syncOnCommit: false });
-  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'POST /api/v1/repos/devos/app/push_mirrors', 'DELETE /api/v1/repos/devos/app/push_mirrors/m1']);
-  const post = f.calls[1].body;
+  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors', 'DELETE /api/v1/repos/devos/app/push_mirrors/m1']);
+  const post = f.calls[2].body;
   assert.deepEqual([post.remote_address, post.remote_password, post.interval, post.sync_on_commit], ['https://github.com/octo/app.git', GTOK, '2h0m0s', false]);
   assert.deepEqual([r.name, r.interval, r.syncOnCommit], ['m2', '2h0m0s', false]);
   // omitted fields keep what the mirror has
   const g = fake({ 'GET /api/v1/repos/devos/app/push_mirrors': [200, [old]], 'POST /api/v1/repos/devos/app/push_mirrors': [200, old], 'DELETE /api/v1/repos/devos/app/push_mirrors/m1': [204, null] });
   await makeMirrors({ store, fetchImpl: g.fetchImpl }).change({ repo: 'app', name: 'm1' });
-  assert.deepEqual([g.calls[1].body.interval, g.calls[1].body.sync_on_commit], ['8h0m0s', true]);
+  assert.deepEqual([g.calls[2].body.interval, g.calls[2].body.sync_on_commit], ['8h0m0s', true]);
   // the server refuses the new one: the old is not deleted
   const h = fake({ 'GET /api/v1/repos/devos/app/push_mirrors': [200, [old]], 'POST /api/v1/repos/devos/app/push_mirrors': [403, { message: 'already exists' }] });
   await assert.rejects(makeMirrors({ store, fetchImpl: h.fetchImpl }).change({ repo: 'app', name: 'm1', interval: '3h' }), /the git server refused: already exists/);
@@ -277,7 +279,7 @@ test('change: an old mirror that cannot be deleted -> the new one is removed aga
     assert.match(e.message, /^not changed: the old mirror m1 could not be removed \(the git server refused: boom\), so the new one was removed again/);
     return true;
   });
-  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'POST /api/v1/repos/devos/app/push_mirrors',
+  assert.deepEqual(f.calls.map((c) => c.key), ['GET /api/v1/repos/devos/app/push_mirrors', 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots', 'POST /api/v1/repos/devos/app/push_mirrors',
     'DELETE /api/v1/repos/devos/app/push_mirrors/m1', 'DELETE /api/v1/repos/devos/app/push_mirrors/m2']);
   const g = fake({ ...base, 'DELETE /api/v1/repos/devos/app/push_mirrors/m1': [500, { message: 'boom' }], 'DELETE /api/v1/repos/devos/app/push_mirrors/m2': [500, { message: 'down' }] });
   await assert.rejects(makeMirrors({ store, fetchImpl: g.fetchImpl }).change({ repo: 'app', name: 'm1', interval: '2h' }), (e) => {
@@ -315,4 +317,46 @@ test('the script: resolve, add by host id, change; the answers never hold a toke
   const c = await run(JSON.stringify({ op: 'change', repo: 'app', name: 'm1', interval: '4h' }), m);
   assert.equal(c.mirror.name, 'm2');
   assert.ok(!JSON.stringify([r, c]).includes(GTOK));
+});
+
+// --- no snapshot of uncommitted work reaches a mirror (JON-1014) ---
+// a stand-in server that holds snapshot refs, lists them, deletes them on a receive-pack request (unless `stuck`), and logs the rest
+function withSnaps({ stuck = false } = {}) {
+  const SHA = 'a'.repeat(40);
+  let refs = ['refs/devos/snapshots/main', 'refs/devos/snapshots/feature/x'];
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const u = new URL(url), method = opts.method || 'GET';
+    calls.push({ method, path: u.pathname, body: opts.body ?? null, headers: opts.headers });
+    const reply = (status, body) => ({ ok: status < 300, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+    if (u.pathname === '/api/v1/repos/devos/app/git/refs/devos/snapshots') return refs.length ? reply(200, refs.map((ref) => ({ ref, object: { sha: SHA } }))) : reply(404, { message: 'no refs' });
+    if (method === 'POST' && u.pathname === '/devos/app.git/git-receive-pack') {
+      if (!stuck) refs = refs.filter((r) => !String(opts.body).includes(` ${r}`));
+      return reply(200, '000eunpack ok\n');
+    }
+    if (method === 'POST' && u.pathname === '/api/v1/repos/devos/app/push_mirrors') return reply(200, { remote_name: 'm1', remote_address: 'https://github.com/octo/app.git', interval: '8h0m0s', sync_on_commit: true });
+    if (u.pathname === '/api/v1/repos/devos/app') return reply(200, { name: 'app' });
+    return reply(404, { message: 'not found' });
+  };
+  return { fetchImpl, calls, refs: () => refs };
+}
+test('a push mirror is made only after every snapshot ref is taken off the server (a receive-pack request of deletions), and again after', async () => {
+  const f = withSnaps();
+  const m = makeMirrors({ store: setup('snap1'), fetchImpl: f.fetchImpl, base: 'http://caddy:8099' });
+  await m.add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' });
+  const order = f.calls.filter((c) => c.method === 'POST').map((c) => c.path);
+  assert.deepEqual(order.slice(0, 2), ['/devos/app.git/git-receive-pack', '/api/v1/repos/devos/app/push_mirrors'], 'the deletion first, then the mirror');
+  const del = f.calls.find((c) => c.path.endsWith('git-receive-pack'));
+  assert.match(del.body, /^[0-9a-f]{4}a{40} 0{40} refs\/devos\/snapshots\/main\0 report-status\n[0-9a-f]{4}a{40} 0{40} refs\/devos\/snapshots\/feature\/x\n0000$/, del.body);
+  assert.equal(del.headers['Content-Type'], 'application/x-git-receive-pack-request');
+  assert.deepEqual(f.refs(), []);
+});
+test('a push mirror is refused, with a plain error and nothing made, when a snapshot ref cannot be taken off — or the server cannot say', async () => {
+  const f = withSnaps({ stuck: true });
+  const m = makeMirrors({ store: setup('snap2'), fetchImpl: f.fetchImpl, base: 'http://caddy:8099' });
+  await assert.rejects(m.add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' }), /no mirror was made.*2 snapshots of uncommitted work/);
+  assert.ok(!f.calls.some((c) => c.path.endsWith('/push_mirrors')), 'no mirror was asked for');
+  const g = fake({ 'GET /api/v1/repos/devos/app/git/refs/devos/snapshots': [500, { message: 'boom' }], 'GET /api/v1/repos/devos/app': [200, { name: 'app' }] });
+  await assert.rejects(makeMirrors({ store: setup('snap3'), fetchImpl: g.fetchImpl }).add({ direction: 'push', repo: 'app', remote: 'https://github.com/octo/app' }), /boom|refused/);
+  assert.ok(!g.calls.some((c) => c.key.startsWith('POST')), 'nothing made when the list could not be had');
 });

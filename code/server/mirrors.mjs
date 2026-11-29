@@ -134,6 +134,43 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     return out;
   }
 
+  // --- no uncommitted-work snapshot reaches a mirror (JON-1014) ---
+  // keep.mjs keeps refs/devos/snapshots/<branch> in a kept repository (uncommitted work, secret-checked, but never meant to leave this
+  // computer). A Forgejo push mirror pushes every ref of the repository, force, so a mirror made while those refs exist would carry
+  // them to GitHub or wherever it points. Every way a mirror is made here (./stack git-server mirror … by way of mirror-host.mjs, and
+  // the Code page's own calls) ends in add() or change() below, which take every such ref off the server first — and refuse the
+  // mirror, with a plain error, when one cannot be taken off or the server cannot be asked — and once more after it is made, for a
+  // snapshot that was on its way meanwhile. (A mirror made in the git server's own web page does not pass here: keep.mjs's rule — no
+  // snapshot of a repository that has a mirror, those already there taken off — meets it at the next snapshot.)
+  const SNAP_REFS = 'devos/snapshots';
+  const pkt = (t) => `${(t.length + 4).toString(16).padStart(4, '0')}${t}`;
+  // snapshotRefs(name) -> [{ref, sha}]: the snapshot refs the server holds for the repository (none: [])
+  async function snapshotRefs(name) {
+    const { owner: o } = local();
+    let data;
+    try { data = await api('GET', `/repos/${o}/${name}/git/refs/${SNAP_REFS}`); } catch (e) { if (e.status === 404) return []; throw e; }
+    if (!Array.isArray(data)) throw err(502, 'the git server did not list the uncommitted-work snapshots of the repository');
+    return data.map((x) => ({ ref: x?.ref, sha: x?.object?.sha })).filter((x) => typeof x.ref === 'string' && x.ref.startsWith(`refs/${SNAP_REFS}/`) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(x.sha ?? ''));
+  }
+  // dropSnapshots(name) — every snapshot ref of the repository deleted, by a receive-pack request that holds nothing but delete commands (the
+  // same route Caddy's internal site lets through for create()); then the server is asked again: one that is still there is an error
+  async function dropSnapshots(name) {
+    const { token, owner: o } = local();
+    const refs = await snapshotRefs(name);
+    if (!refs.length) return 0;
+    const cmds = refs.map((r, i) => pkt(`${r.sha} ${'0'.repeat(r.sha.length)} ${r.ref}${i === 0 ? '\0 report-status' : ''}\n`)).join('');
+    let res, text = '';
+    try {
+      res = await fetchImpl(`${base}/${o}/${name}.git/git-receive-pack`, { method: 'POST', body: `${cmds}0000`, redirect: 'error', signal: AbortSignal.timeout(60000),
+        headers: { Authorization: `Basic ${Buffer.from(`${o}:${token}`).toString('base64')}`, 'Content-Type': 'application/x-git-receive-pack-request', Accept: 'application/x-git-receive-pack-result' } });
+      text = await res.text().catch(() => '');
+    } catch { /* below: the refs are looked at again */ }
+    let left = [];
+    try { left = await snapshotRefs(name); } catch (e) { throw err(502, `no mirror was made: the uncommitted-work snapshots of ${o}/${name} could not be checked (${e?.message ?? e})`); }
+    if (left.length) throw err(409, `no mirror was made: ${o}/${name} holds ${left.length} snapshot${left.length === 1 ? '' : 's'} of uncommitted work (${left.slice(0, 3).map((x) => x.ref).join(', ')}) that a mirror would copy to the other host, and they could not be taken off${res && !res.ok ? ` (HTTP ${res.status})` : ''}`);
+    return refs.length;
+  }
+
   // add({direction, repo, remote, interval, syncOnCommit}) -> the mirror (as list shows it)
   async function add(b) {
     const { owner } = local();
@@ -147,8 +184,10 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     if (direction === 'push') {
       if (interval !== '0s' && Number.parseInt(interval, 10) < 0) throw err(400, 'interval');
       try { await api('GET', `/repos/${owner}/${repo}`); } catch (e) { throw e.status === 404 ? err(404, `no repository ${owner}/${repo} on the built-in server: push to it first (a push creates it)`) : e; }
+      await dropSnapshots(repo);   // (before: a mirror made with one there would carry it)
       const m = await api('POST', `/repos/${owner}/${repo}/push_mirrors`, { remote_address: r.web, remote_username: r.h.username || 'x-access-token', remote_password: r.secret,
         interval, sync_on_commit: b?.syncOnCommit !== false });
+      await dropSnapshots(repo).catch(() => {});   // (and after: one that was on its way is taken off, and the mirror's next push takes it off the other host)
       return view(owner, repo, m);
     }
     const created = await api('POST', '/repos/migrate', { clone_addr: r.web, auth_username: r.h.username || 'x-access-token', auth_password: r.secret, mirror: true, private: true,
@@ -201,6 +240,7 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     const old = Array.isArray(ms) ? ms.find((m) => m && m.remote_name === name) : null;
     if (!old) throw err(404, `no mirror ${name} of ${owner}/${repo} (./stack git-server mirror list)`);
     const r = remoteFor(String(old.remote_address || '').replace(/\/\/[^/@]*@/, '//'));
+    await dropSnapshots(repo);
     const made = await api('POST', `/repos/${owner}/${repo}/push_mirrors`, { remote_address: r.web, remote_username: r.h.username || 'x-access-token', remote_password: r.secret,
       interval: interval ?? (typeof old.interval === 'string' && /^[0-9hms]{2,20}$/.test(old.interval) ? old.interval : '8h0m0s'), sync_on_commit: b?.syncOnCommit ?? old.sync_on_commit === true });
     return { owner, repo, name, r, mirror: made };
@@ -300,5 +340,5 @@ export function makeMirrors({ store = new GitHosts(), fetchImpl = globalThis.fet
     for (const m of await list()) { try { set.add(new URL(m.remote).hostname); } catch { /* not a URL */ } }
     return [...set].sort();
   }
-  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror };
+  return { list, add, change, resolve, sync, remove, hosts, owner, nameFree, create, protect, defaultBranch, hasPushMirror, snapshotRefs };
 }

@@ -688,3 +688,50 @@ test('Claude\'s own git through the broker: only while the code container keeps 
   assert.equal(fs.existsSync(path.join(GTMP, 'claude/cred.sock')), false, 'the socket goes with the broker');
   assert.notEqual((await claudeGit()).code, 0);
 });
+
+test('git.net snapshot (JON-1014): the snapshot commit goes to refs/devos/snapshots/<branch>, forced, replacing the last; the branches of the server and of the project are untouched; a null takes the ref off', { skip: !OPENSSL && 'no openssl' }, async (t) => {
+  if (sandboxSkip(t, 'node')) return;
+  const bare = workspaceClone();
+  const url = REAL();
+  const snap = (text) => {
+    fs.writeFileSync(path.join(WS, 'wip.txt'), text);
+    const idx = path.join(ROOT, 'snap-index');
+    fs.rmSync(idx, { force: true });
+    const env = { ...PLAIN, GIT_INDEX_FILE: idx };
+    execFileSync(GIT, ['read-tree', 'HEAD'], { cwd: WS, env });
+    execFileSync(GIT, ['update-index', '--add', 'wip.txt'], { cwd: WS, env });
+    const tree = execFileSync(GIT, ['write-tree'], { cwd: WS, env }).toString().trim();
+    return execFileSync(GIT, [...ID, 'commit-tree', tree, '-p', 'HEAD', '-m', 'snap'], { cwd: WS, env }).toString().trim();
+  };
+  const heads = () => git(WS, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/stash');
+  const serverBranches = () => git(bare, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads');
+  const mineBefore = heads(), theirsBefore = serverBranches();
+  const a = snap('first\n');
+  let r = await op({ op: 'git.net', action: 'snapshot', remote: 'origin', url, branch: 'main', dst: 'main', snapshot: a, auth: tokenAuth() }, credAnswer);
+  assert.equal(r.result.ok, true, JSON.stringify(r.result));
+  assert.equal(git(bare, 'rev-parse', 'refs/devos/snapshots/main').trim(), a, 'the snapshot is on the server');
+  assert.equal(git(WS, 'rev-parse', 'refs/devos/snapshots/main').trim(), a, 'and the same ref here, which keeps the commit');
+  // the next one replaces it (forced: it is not a descendant of the first)
+  const b = snap('second\n');
+  git(WS, 'update-ref', 'refs/devos/scratch', b);   // (so a is not a parent of b: b is built on HEAD)
+  r = await op({ op: 'git.net', action: 'snapshot', remote: 'origin', url, branch: 'main', dst: 'main', snapshot: b, auth: tokenAuth() }, credAnswer);
+  assert.equal(r.result.ok, true, JSON.stringify(r.result));
+  assert.equal(git(bare, 'rev-parse', 'refs/devos/snapshots/main').trim(), b);
+  assert.equal(git(bare, 'for-each-ref', 'refs/devos/').split('\n').filter(Boolean).length, 1, 'one ref a branch, no pile-up');
+  assert.equal(heads(), mineBefore, 'no branch of the project moved');
+  assert.equal(serverBranches(), theirsBefore, 'no branch of the server moved');
+  assert.equal(git(WS, 'stash', 'list').trim(), '');
+  // a commit that is not here, a bad id, and no `snapshot` at all: refused before anything is sent
+  good.log.length = 0;
+  for (const bad of ['f'.repeat(40), 'nope', undefined]) {
+    r = await op({ op: 'git.net', action: 'snapshot', remote: 'origin', url, branch: 'main', dst: 'main', ...(bad === undefined ? {} : { snapshot: bad }), auth: tokenAuth() }, credAnswer);
+    assert.ok(r.result.error, `${bad}: ${JSON.stringify(r.result)}`);
+  }
+  assert.equal(good.log.length, 0, 'nothing reached the server');
+  // null: the ref goes, here and there
+  r = await op({ op: 'git.net', action: 'snapshot', remote: 'origin', url, branch: 'main', dst: 'main', snapshot: null, auth: tokenAuth() }, credAnswer);
+  assert.equal(r.result.ok, true, JSON.stringify(r.result));
+  assert.equal(git(bare, 'for-each-ref', 'refs/devos/').trim(), '');
+  assert.equal(spawnSync(GIT, ['rev-parse', '--verify', '-q', 'refs/devos/snapshots/main'], { cwd: WS, env: PLAIN }).status, 1);
+  assert.equal(serverBranches(), theirsBefore);
+});
