@@ -170,6 +170,9 @@ export class Imports {
   // --- the picked sessions (stage): tmpfs, an hour at most ---
   stagePath(pid, id = '') { return path.join(this.stageDir, pid, id); }
   sweep() {
+    // (never throws: what cannot be removed now is left for the next sweep — it runs before a look, a pick and a copy,
+    // and must never fail them, JON-449)
+    const gone = (p) => { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* the next sweep */ } };
     let pids = [];
     try { pids = fs.readdirSync(this.stageDir).filter((n) => PID.test(n)); } catch { return; }
     for (const pid of pids) {
@@ -180,11 +183,11 @@ export class Imports {
         if (id.startsWith('.')) {
           let st = null;
           try { st = fs.lstatSync(this.stagePath(pid, id)); } catch { continue; }
-          if (Date.now() - st.mtimeMs > LIMITS.stageMs) fs.rmSync(this.stagePath(pid, id), { recursive: true, force: true });
+          if (Date.now() - st.mtimeMs > LIMITS.stageMs) gone(this.stagePath(pid, id));
           continue;
         }
         const m = readJson(path.join(this.stagePath(pid, id), 'meta.json'), 1 << 20);
-        if (!m || !UUID.test(id) || this.now() - (m.at || 0) > LIMITS.stageMs) fs.rmSync(this.stagePath(pid, id), { recursive: true, force: true });
+        if (!m || !UUID.test(id) || this.now() - (m.at || 0) > LIMITS.stageMs) gone(this.stagePath(pid, id));
       }
     }
   }

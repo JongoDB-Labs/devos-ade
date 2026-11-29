@@ -192,13 +192,16 @@ export class Setup {
 
   // --- the items opened (stage): tmpfs, an hour at most ---
   sweep() {
+    // (never throws: what cannot be removed now is left for the next sweep — it runs before a list, an open and a plan,
+    // and must never fail them, JON-449)
+    const gone = (p) => { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* the next sweep */ } };
     let keys = [];
     try { keys = fs.readdirSync(this.stageDir); } catch { return; }
     for (const k of keys) {
       const p = path.join(this.stageDir, k);
-      if (k.startsWith('.')) { let st = null; try { st = fs.lstatSync(p); } catch { continue; } if (Date.now() - st.mtimeMs > LIMITS.stageMs) fs.rmSync(p, { recursive: true, force: true }); continue; }
+      if (k.startsWith('.')) { let st = null; try { st = fs.lstatSync(p); } catch { continue; } if (Date.now() - st.mtimeMs > LIMITS.stageMs) gone(p); continue; }
       const m = readJsonFile(path.join(p, 'meta.json'), 4 << 20);
-      if (!KEY.test(k) || !m || m.key !== k || this.now() - (m.at || 0) > LIMITS.stageMs) fs.rmSync(p, { recursive: true, force: true });
+      if (!KEY.test(k) || !m || m.key !== k || this.now() - (m.at || 0) > LIMITS.stageMs) gone(p);
     }
   }
   stagedBytes() {

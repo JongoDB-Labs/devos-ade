@@ -670,3 +670,19 @@ test('linear on hostile input: paths, programs, MCP secrets, URLs, the reader\'s
   assert.equal(plan.addressKind('https://mcp.example.com/x'), 'public');
   assert.throws(() => parseIndex('{"t":"head","v":1,"tools":{}}\n'), /cut short/);
 });
+
+test('the setup stage sweep never fails a list, an open or a plan: what cannot be removed now waits (JON-449)', () => {
+  const p = path.join(setup.stageDir, 'left-behind');
+  fs.mkdirSync(p, { recursive: true });
+  const rm = fs.rmSync;
+  fs.rmSync = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  try {
+    assert.doesNotThrow(() => setup.sweep());
+    assert.doesNotThrow(() => setup.staged());
+  } finally {
+    fs.rmSync = rm;
+  }
+  assert.ok(fs.existsSync(p), 'left for the next sweep');
+  setup.sweep();
+  assert.ok(!fs.existsSync(p), 'removed by the next one');
+});

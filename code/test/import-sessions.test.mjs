@@ -831,3 +831,19 @@ test('a partial compaction whose preserved turns hold a thinking-only entry: its
     assert.ok(!(f instanceof Error) && typeof f?.sessionId === 'string', `${form}: forked (${f instanceof Error ? f.message : ''})`);
   }
 });
+
+test('the stage sweep never fails what it runs before: what cannot be removed now waits for the next sweep (JON-449)', () => {
+  const id = crypto.randomUUID(), p = imports.stagePath('p_00000001', id);
+  fs.mkdirSync(p, { recursive: true });
+  fs.writeFileSync(path.join(p, 'meta.json'), JSON.stringify({ at: 0 }));
+  const rm = fs.rmSync;
+  fs.rmSync = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  try {
+    assert.doesNotThrow(() => imports.sweep());
+  } finally {
+    fs.rmSync = rm;
+  }
+  assert.ok(fs.existsSync(p), 'left for the next sweep');
+  imports.sweep();
+  assert.ok(!fs.existsSync(p), 'removed by the next one');
+});
