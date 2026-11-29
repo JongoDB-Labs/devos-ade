@@ -2962,6 +2962,43 @@ def ui_keep_auto_commit(ctx):
             st, _ = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{KEEP_AC}/contents/{f}")
             expect(st == 404, f"{f} reached the server: HTTP {st}")
         expect(len(commits()) == before, "a commit was made with a file that could not be checked")
+        # a file git calls binary under an ordinary name (a UTF-16 config: a NUL between its letters) holding a token: read again
+        # as text and scanned, so nothing is committed (JON-1149: before, it went to the server unscanned)
+        c.api("DELETE", f"/api/fs?path={KEEP_AC}/big.txt")
+
+        def upload(name, data):
+            up = page.evaluate("""async ([d, n, b]) => { const body = Uint8Array.from(atob(b), (ch) => ch.charCodeAt(0));
+                const r = await fetch('/api/fs/upload?dir=' + encodeURIComponent(d), { method: 'POST', headers: { 'X-Filename': n }, body });
+                return { status: r.status, json: await r.json() }; }""", [KEEP_AC, name, base64.b64encode(data).decode()])
+            expect(up["status"] == 200 and up["json"].get("path") == f"{KEEP_AC}/{name}", f"upload {name}: {up}")
+
+        upload("settings.cfg", ("\ufeff" + f"token = {key}\n").encode("utf-16-le"))
+        c.turn(sid, f"Use the Write tool to create the file /workspace/{KEEP_AC}/other.txt containing the word fine. Do not run git.")
+        t = notice_with("settings.cfg")
+        expect("Auto-sync paused" in t and "settings.cfg" in t and "secret" in t, f"no notice naming the UTF-16 file: {t!r}")
+        time.sleep(5)
+        for f in ("settings.cfg", "small.txt", "other.txt"):
+            st, _ = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{KEEP_AC}/contents/{f}")
+            expect(st == 404, f"{f} reached the server: HTTP {st}")
+        expect(len(commits()) == before, "a commit was made with a token in a file git calls binary")
+        see(page.get_by_test_id("keep-last-error")).to_contain_text("settings.cfg", timeout=30000)
+        see(page.get_by_test_id("keep-last-error")).to_be_visible()
+        shot(page, "ka2-code-git-panel-autocommit-binary-paused")
+        # an ordinary binary (an image) holds nothing secret-shaped: scanned, then committed with the rest, and the notice goes
+        c.api("DELETE", f"/api/fs?path={KEEP_AC}/settings.cfg")
+        upload("logo.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes((i * 37) % 256 for i in range(2048)))
+        c.turn(sid, f"Use the Write tool to create the file /workspace/{KEEP_AC}/last.txt containing the word done. Do not run git.")
+        end = time.time() + 60
+        while time.time() < end and len(commits()) == before:
+            time.sleep(2)
+        expect(len(commits()) == before + 1, f"no commit after the image turn: {len(commits())} vs {before}")
+        for f in ("logo.png", "small.txt", "other.txt", "last.txt"):
+            st, _ = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{KEEP_AC}/contents/{f}")
+            expect(st == 200, f"{f} is not on the server: HTTP {st}")
+        end = time.time() + 30
+        while time.time() < end and (c.api("GET", f"/api/projects/{pid}/keep")["json"].get("lastError") or ""):
+            time.sleep(2)
+        expect(not c.api("GET", f"/api/projects/{pid}/keep")["json"].get("lastError"), "the paused notice stayed after a clean commit")
         # This check keeps the Git panel open across several agent turns, so the panel's own polling of /api/git/status
         # (and the keep view) can transiently 429/409/404 under the shared test host's load — load artifacts, not product
         # faults. Tolerate those here (as checks_run.py does); the security assertions above are explicit expects, so this
