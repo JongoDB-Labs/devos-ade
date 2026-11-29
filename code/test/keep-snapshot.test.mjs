@@ -274,3 +274,20 @@ test('a mirror found: every snapshot ref the server lists is taken off, even one
   assert.ok(f.logs.some((l) => /could not be asked to sync/.test(l)), f.logs.join('|'));
   assert.match(f.projects.localgit(f.id).snapOff, /push mirror/);
 });
+
+test('plan refuses a snapshot unless the remote is the built-in git server', async () => {
+  const hosts = new GitHosts({ dir: path.join(ROOT, `plan${++n}`) });
+  hosts.addLocalGit({ ca: CA, token: LTOK, account: 'devos' });
+  hosts.add({ kind: 'github', auth: 'token', token: 'x'.repeat(20), username: 'octo' });
+  const url = (u) => ({ result: { repo: true, root: '', branch: 'main', head: sha('a'), state: null, rewrites: 0, remotes: [{ name: 'origin', urls: [u], pushUrls: [] }],
+    branches: [{ name: 'main', head: sha('a'), upstream: null }], remoteBranches: [], remoteHeads: {} } });
+  let u = 'https://github.com/octo/app.git';
+  const remote = makeGitRemote({ call: async () => url(u), store: hosts });
+  await assert.rejects(remote.plan({ action: 'snapshot', repo: 'app', remote: 'origin', branch: 'main', snapshot: sha('c') }), (e) => e.status === 400 && /built-in git server/.test(e.message));
+  u = URL;
+  const pl = await remote.plan({ action: 'snapshot', repo: 'app', remote: 'origin', branch: 'main', snapshot: sha('c') });
+  assert.equal(pl.host.builtin, 'localgit');
+  // an ordinary push to the other host is still planned
+  u = 'https://github.com/octo/app.git';
+  assert.ok((await remote.plan({ action: 'push', repo: 'app', remote: 'origin', branch: 'main' })).planId);
+});

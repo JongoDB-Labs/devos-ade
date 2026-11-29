@@ -374,6 +374,8 @@ export function makeGitRemote({ call: sandboxCall, openBroker = null, store = ne
     let p;
     try { p = parseRemoteUrl(url); } catch (e) { throw err(400, `${name}'s URL is not used from here: ${e.message}`); }
     const h = store.match(p);
+    // (a snapshot of uncommitted work goes to the built-in git server only: never to a host the project was connected to)
+    if (action === 'snapshot' && h?.builtin !== LOCALGIT.id) throw err(400, `${name} is not on the built-in git server: a snapshot of uncommitted work is kept there only`);
     if (!h && (push || p.scheme === 'ssh')) {
       throw err(400, `${p.host}${p.port ? `:${p.port}` : ''} is not a connected git host: connect it (Git hosts) with ${p.scheme === 'https' ? 'a sign-in or an access token' : 'an SSH key'} to ${push ? 'push' : action} over ${p.scheme}`);
     }

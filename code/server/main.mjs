@@ -657,7 +657,12 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
       if (p === '/api/git/remote' && m === 'GET') return send(res, 200, await g().state(q.get('repo') ?? ''));
       if (p === '/api/git/remote' && m === 'POST') return send(res, 200, await g().remoteSet(await readJson(req)));
       if (p === '/api/git/branch' && m === 'POST') return send(res, 200, await g().branch(await readJson(req)));
-      if (p === '/api/git/plan' && m === 'POST') return send(res, 200, await g().plan(await readJson(req)));
+      if (p === '/api/git/plan' && m === 'POST') {
+        const b = await readJson(req);
+        // (a snapshot of uncommitted work is keep.mjs's own to ask for; the page never does, so the page cannot push one anywhere)
+        if (b?.action === 'snapshot') throw new HttpError(400, 'action: fetch, pull, push or publish');
+        return send(res, 200, await g().plan(b));
+      }
       if (p === '/api/git/clone' && m === 'POST') return send(res, 200, await g().clonePlan(await readJson(req)));
       if (p === '/api/git/run' && m === 'POST') return send(res, 200, await g().run(await readJson(req)));
     }

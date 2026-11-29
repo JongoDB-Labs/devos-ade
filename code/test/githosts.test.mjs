@@ -385,6 +385,10 @@ test('the routes: adding a host, a token, a key or Claude\'s use only locally; r
   assert.equal(r.status, 200, 'operations work over remote access (the credential stays here)');
   assert.ok(!JSON.stringify(r.json).includes(TOKEN));
   assert.equal((await req('POST', '/api/git/plan', { action: 'push', repo: '../x' })).status, 400);
+  // the page never asks for a snapshot of uncommitted work (keep.mjs's own call does, not through this route)
+  r = await req('POST', '/api/git/plan', { action: 'snapshot', branch: 'main', snapshot: 'a'.repeat(40) });
+  assert.equal(r.status, 400);
+  assert.match(JSON.stringify(r.json), /fetch, pull, push or publish/);
   assert.equal((await req('POST', '/api/git/clone', { url: 'file:///etc' })).status, 400);
   assert.equal((await req('POST', '/api/git/run', { planId: 'nope' })).status, 409);
   assert.equal((await req('DELETE', `/api/git/hosts/${id}`, undefined, true)).status, 200);
