@@ -1173,7 +1173,8 @@ export class SessionManager {
       s.close('reset');
       let has = false;
       try { has = (await this.transcriptExists(id, s.cwd, s.plan ? (s.account ? `plan:${s.account}` : true) : false)) === true; } catch { has = false; }
-      await this.prepare(s.cwd).catch(() => {});   // (its folder's settings decided for the new process; failing: not applied)
+      // (its folder's settings decided for the new process, on the session's own account — JON-1057; failing: not applied)
+      await this.prepare(s.cwd, s.account ?? null).catch(() => {});
       if (this.sessions.has(id)) throw new Error('already a session here');   // (one opened meanwhile)
       const ns = new Session(this, { id, model: s.model, mode: s.mode, effort: s.effort, taskStop: s.taskStop, resume: has ? id : undefined, hasTranscript: has,
         budget: s.budget ? { ...s.budget } : undefined, cwd: s.cwd, plan: s.plan, account: s.account });

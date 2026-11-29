@@ -411,7 +411,12 @@ export class Projects {
       if (account === null) return { ...(planHash === undefined ? {} : { planHash }), ...(same && before.planHashes ? { planHashes: before.planHashes } : {}),
         ...(agentHash === undefined ? {} : { agentHash }) };
       const kept = same ? { ...(before.planHashes ?? {}) } : {};
-      if (planHash === undefined) delete kept[account]; else kept[account] = planHash;
+      // (this account's entry goes to the newest end; at the cap the oldest goes, never the one just trusted)
+      delete kept[account];
+      if (planHash !== undefined) {
+        for (const k of Object.keys(kept).slice(0, Math.max(0, Object.keys(kept).length - PLAN_ACCOUNTS_MAX + 1))) delete kept[k];
+        kept[account] = planHash;
+      }
       const hashes = planHashesOf(kept);
       return { ...(same && before.planHash !== undefined ? { planHash: before.planHash } : {}), ...(hashes ? { planHashes: hashes } : {}),
         ...(agentHash === undefined ? {} : { agentHash }) };

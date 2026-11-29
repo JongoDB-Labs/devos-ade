@@ -168,6 +168,24 @@ test('trust per account (JON-1057): a named account has its own plan hash; an ol
   assert.deepEqual(s.get(a.id).trust, { hash: H, at: 1_700_000_000_000, epoch: TRUST_EPOCH, planHash: P1 }, 'a malformed map: dropped, the rest as it was (old records have none)');
 });
 
+test('trust per account (JON-1057): at the cap, the account just trusted is kept and the oldest entry goes; a name like constructor is a plain entry', () => {
+  const s = store();
+  const a = s.add({ root: 'cloned' });
+  const H = 'c'.repeat(64), PW = 'e'.repeat(64), P9 = '9'.repeat(64);
+  for (let k = 0; k < 8; k++) s.trust(a.id, H, PW, undefined, { account: `a${k}` });
+  assert.deepEqual(Object.keys(s.get(a.id).trust.planHashes), ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7']);
+  // (trusting again moves an account to the newest end)
+  s.trust(a.id, H, PW, undefined, { account: 'a0' });
+  const t = s.trust(a.id, H, P9, undefined, { account: 'ninth' }).trust.planHashes;
+  assert.equal(t.ninth, P9, 'the account just trusted is never the one dropped');
+  assert.deepEqual(Object.keys(t), ['a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a0', 'ninth']);
+  // (a name that is also an object's own key: an entry like any other, never read through the prototype)
+  const c = s.trust(a.id, H, P9, undefined, { account: 'constructor' }).trust.planHashes;
+  assert.equal(c.constructor, P9);
+  assert.equal(Object.keys(c).length, 8);
+  assert.equal(JSON.parse(fs.readFileSync(s.jsonFile, 'utf8')).projects[0].trust.planHashes.constructor, P9);
+});
+
 test('carryTrust: v0.23.0\'s trust (epoch 2) carried over only while it is still the one stored — compared and written at once', () => {
   const s = store();
   const a = s.add({ root: 'old' });

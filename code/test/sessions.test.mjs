@@ -233,6 +233,22 @@ test('a new conversation (conversation_reset): after the turn the old process en
   mgr.closeAll();
 });
 
+test('a new conversation in a plan session on another account: its folder\'s settings are decided on that account (JON-1057)', async () => {
+  const seen = [];
+  const none = { state: 'none', sources: ['user'], strictMcp: false, project: null, hash: null };
+  const decideSettings = async (cwd, account) => { seen.push([cwd, account ?? null]); return { ...none, plan: { ...none } }; };
+  const { mgr } = manager({ planAllowed: true, decideSettings, transcriptExists: async () => false });
+  const s = mgr.get(mgr.open({ harness: 'claude', account: 'work', cwd: '/workspace/app' }).id);
+  assert.equal(s.account, 'work');
+  seen.length = 0;
+  s.prompt({ text: 'reset:00000000-0000-4000-8000-0000000000ab' });
+  await tick(60);
+  assert.equal(mgr.get('00000000-0000-4000-8000-0000000000ab')?.account, 'work');
+  // (every decision for the new process: on that account, never the first account's)
+  assert.ok(seen.length >= 1 && seen.every(([cwd, account]) => cwd === '/workspace/app' && account === 'work'), JSON.stringify(seen));
+  mgr.closeAll();
+});
+
 test('a new conversation under the id of a session here is not taken over', async () => {
   const resets = [];
   const { mgr, events } = manager({ onReset: (a, b) => resets.push([a.id, b.id]), transcriptExists: async () => true });
