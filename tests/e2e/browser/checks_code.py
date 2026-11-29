@@ -62,12 +62,25 @@ def need_haiku():
         raise Skip("no Haiku model enabled (the Code page's checks use Haiku only)")
 
 
+def csp_directives(csp: str) -> list[str]:
+    """The directives of a policy as browsers read it (CSP3's parse), each as "name source …" with single spaces: one with
+    any character beyond ASCII is dropped whole, names and sources are split on ASCII whitespace alone, the name is
+    lowercased as ASCII, and the first of a name counts (a later one is left out)."""
+    out, seen = [], set()
+    for d in (csp or "").split(";"):
+        parts = [t for t in d.translate(str.maketrans("\t\n\f\r", "    ")).split(" ") if t]
+        if d.isascii() and parts and parts[0].lower() not in seen:
+            seen.add(parts[0].lower())
+            out.append(" ".join([parts[0].lower()] + parts[1:]))
+    return out
+
+
 def csp_problems(csp: str) -> list[str]:
-    """What the code host's Content-Security-Policy (the main Caddy's code_page) lacks."""
+    """What the code host's Content-Security-Policy (the main Caddy's code_page) lacks, as browsers read it."""
     want = ["default-src 'none'", "script-src 'self'", f"connect-src 'self' ws://code.{HOST}:* wss://code.{HOST}:*",
             "img-src 'self' data: blob:", "media-src blob:", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "object-src 'none'", f"frame-ancestors {origin()}",
             f"frame-src 'self' http://terminal.{HOST}:{PORT} https://terminal.{HOST}:* http://*.{ENV.get('PREVIEW_DOMAIN') or 'preview.invalid'}:{PORT}", "require-trusted-types-for 'script'", "trusted-types bn-worker"]
-    parts = [p.strip() for p in csp.split(";")]
+    parts = csp_directives(csp)
     probs = [w for w in want if w not in parts]
     if not any(re.fullmatch(r"style-src 'self' 'nonce-[0-9a-f-]{36}'", p) for p in parts):
         probs.append("style-src: not 'self' plus one nonce")

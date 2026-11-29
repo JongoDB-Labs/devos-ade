@@ -97,14 +97,16 @@ chat_csp() {
 # (script-src-elem / -attr, style-src-elem / -attr, worker-src, child-src, fenced-frame-src, prefetch-src), and any other
 # directive with only keywords ('none', 'self' …), data: or blob: — never *, http:, https: or a host (one that only
 # narrows, added later, does not break the check); else the first directive missing, different or widening, and 1.
-# The first of a directive given twice counts, as it does for browsers. report-uri: only paths of the page's own origin
+# Read as browsers read it (CSP3's parse): a directive with any byte beyond ASCII is dropped whole, names and sources are
+# split on ASCII whitespace alone (space, tab, form feed, CR, LF), names are lowercased, and the first of a directive
+# given twice counts. report-uri: only paths of the page's own origin
 # (/ and then neither / nor \ — never //…, /\…, any \, another host or a scheme: a report carries what was refused); report-to: a group's name, as before
 # (where its reports go is the Reporting-Endpoints header's, which the stack never sends).
 CHAT_CSP_WIDENING="script-src-elem script-src-attr style-src-elem style-src-attr worker-src child-src fenced-frame-src prefetch-src"
 CHAT_CSP_NO_SOURCES="sandbox report-to upgrade-insecure-requests block-all-mixed-content require-trusted-types-for trusted-types"
 chat_csp_check() {
   local served want d name got wanted='' t toks
-  served="$(printf '%s\n' "$1" | tr ';' '\n' | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')"
+  served="$(printf '%s' "$1" | LC_ALL=C tr '\t\n\f\r' '    ' | tr ';' '\n' | LC_ALL=C awk '/[\200-\377]/ { next } NF { $1 = tolower($1); print }')"
   want="$(chat_csp "$2" "$3" | tr ';' '\n' | sed 's/^ //; s/ $//')"
   while IFS= read -r d; do
     [ -n "$d" ] || continue

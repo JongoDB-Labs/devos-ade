@@ -96,10 +96,12 @@ def csp_differs(served: str, wanted: str) -> list[str]:
     http:, https:). Another directive that only narrows it may come with it (sandbox, trusted-types, one added later
     with keywords alone): that does not break a check (lib/portal.sh chat_csp_check: the same rule)."""
     def parse(p):
+        # (as browsers read it — CSP3's parse: a directive with any character beyond ASCII is dropped whole, its name and
+        # sources are split on ASCII whitespace alone, the name lowercased as ASCII, and the first of a name counts)
         out = {}
         for d in (p or "").split(";"):
-            parts = d.split()
-            if parts and parts[0].lower() not in out:
+            parts = [t for t in d.translate(str.maketrans("\t\n\f\r", "    ")).split(" ") if t]
+            if d.isascii() and parts and parts[0].lower() not in out:
                 out[parts[0].lower()] = " ".join(parts[1:])
         return out
     have, want = parse(served), parse(wanted)

@@ -44,10 +44,12 @@ def csp_differs(served: str, wanted: str) -> list[str]:
     it — a directive that widens one of them, or one with a host, *, http: or https: (tests/e2e/browser/common.py: the
     same rule)."""
     def parse(p):
+        # (as browsers read it — CSP3's parse: a directive with any character beyond ASCII is dropped whole, its name and
+        # sources are split on ASCII whitespace alone, the name lowercased as ASCII, and the first of a name counts)
         out = {}
         for d in (p or "").split(";"):
-            parts = d.split()
-            if parts and parts[0].lower() not in out:
+            parts = [t for t in d.translate(str.maketrans("\t\n\f\r", "    ")).split(" ") if t]
+            if d.isascii() and parts and parts[0].lower() not in out:
                 out[parts[0].lower()] = " ".join(parts[1:])
         return out
     have, want = parse(served), parse(wanted)

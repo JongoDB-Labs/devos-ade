@@ -492,6 +492,45 @@ print([ns["csp_differs"](w + "; " + e, w) for e in ("report-uri /csp-report", "r
   assert_contains "$t" "want_ref='|no-referrer'"
 }
 
+test_csp_checks_read_a_policy_as_browsers_do() {
+  # (CSP3's parse, in ./stack test's check and in the e2e's copies — JON-449: ASCII whitespace alone separates, tabs,
+  # form feeds, CR and LF too; a directive with a character beyond ASCII is dropped whole, as browsers drop it; names are
+  # read in any case; the first of a name counts)
+  local w o=http://p.localhost h=chat.p.localhost nb tab ff cr
+  w="$(chat_csp "$o" "$h")"; nb="$(printf '\302\240')"; tab="$(printf '\t')"; ff="$(printf '\f')"; cr="$(printf '\r')"
+  chat_csp_check "$(printf '%s' "$w" | sed "s/; /;$tab/g; s/ 'self'/$ff'self'/g")$cr" "$o" "$h" || return 1
+  chat_csp_check "$(printf '%s' "$w" | sed 's/img-src/IMG-SRC/')" "$o" "$h" || return 1
+  # (one browsers drop for a character beyond ASCII never counts: not as the first img-src, nor as Chat's frame-ancestors,
+  # which browsers would then not have at all)
+  chat_csp_check "img-src *$nb; $w" "$o" "$h" || return 1
+  assert_eq "$(chat_csp_check "$(printf '%s' "$w" | sed "s|frame-ancestors $o|frame-ancestors $o$nb|")" "$o" "$h")" "frame-ancestors"
+  # (an ASCII control character separates nothing: a widening source beside it still counts)
+  assert_eq "$(chat_csp_check "$w; manifest-src * $(printf '\013')" "$o" "$h")" "manifest-src"
+  # (the e2e's copies decide the same)
+  local py r
+  for py in "$STACK_DIR/tests/e2e/browser/common.py" "$STACK_DIR/tests/e2e/remote/harness.py"; do
+    r="$(python3 -I -c 'import sys, ast
+src = open(sys.argv[1]).read(); tree = ast.parse(src)
+fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "csp_differs")
+ns = {}; exec(compile(ast.Module([fn], []), "x", "exec"), ns)
+w, o = sys.argv[2], sys.argv[3]; nb = " "
+print([ns["csp_differs"](p, w) for p in (w.replace("; ", ";\t").replace(" \x27self\x27", "\f\x27self\x27") + "\r", "img-src *" + nb + "; " + w,
+  w.replace("frame-ancestors " + o, "frame-ancestors " + o + nb), w + "; manifest-src * \x0b")])' "$py" "$w" "$o")"
+    assert_eq "$r" "[[], [], ['frame-ancestors'], ['manifest-src']]"
+  done
+  # (and the Code page's: a looser first script-src, or a frame-ancestors browsers drop, is never taken for the one wanted)
+  r="$(python3 -I -c 'import sys, ast, re
+src = open(sys.argv[1]).read(); tree = ast.parse(src)
+fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("csp_directives", "csp_problems")]
+ns = {"re": re, "HOST": "p.localhost", "PORT": "80", "ENV": {}, "origin": lambda: "http://p.localhost"}
+exec(compile(ast.Module(fns, []), "x", "exec"), ns)
+want = [x for x in ns["csp_problems"]("") if not x.startswith("style-src")]
+good = "; ".join(want) + "; style-src \x27self\x27 \x27nonce-" + "0" * 36 + "\x27"
+print([ns["csp_problems"](p) for p in (good, good.replace("; ", ";\t"), "script-src *; " + good,
+  good.replace("frame-ancestors http://p.localhost", "frame-ancestors http://p.localhost "))])' "$STACK_DIR/tests/e2e/browser/checks_code.py")"
+  assert_eq "$r" "[[], [], [\"script-src 'self'\"], ['frame-ancestors http://p.localhost']]"
+}
+
 test_compose_open_webui_artifacts_policy_is_the_artifact_viewers() {
   # Open WebUI writes IFRAME_CSP into an artifact's document: the Code page's artifact viewer's policy (its HTML
   # runner's, caddy/artifact-on.caddy) without what a policy in a document cannot set (sandbox, frame-ancestors).
