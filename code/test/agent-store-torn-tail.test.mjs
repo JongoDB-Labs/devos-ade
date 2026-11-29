@@ -8,7 +8,7 @@ import path from 'node:path';
 import { AgentStore } from '../server/agents/store.mjs';
 import { tmp } from './helpers.mjs';
 
-const ID = '22222222-2222-4222-8222-222222222222';
+const ID = '22222222-2222-4222-8222-22222222222a';
 const mk = () => {
   const dir = tmp('bnt');
   const s = new AgentStore({ dir });
