@@ -1569,14 +1569,15 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
   else record subscriptions signin-gemini FAIL "$(( $(now) - t0 ))" "no Google link in: $(printf '%s' "$out" | tr '\n' ' ' | tail -c 300)"; fi
   # Claude Code's trust question (JON-518): not asked in /workspace itself (bn-terminal records it), asked in a git repository
   # made under /workspace that carries a .claude/settings.json (a clone's hooks and MCP servers must not run unasked).
-  # tmux as the sandbox's user, a few seconds each, ended with the server: no key is pressed, so no model request is made
+  # tmux as the sandbox's user, ended with the server: no key is pressed, so no model request is made. Each folder has a
+  # tmux server of its own (the one ended just before may still be going away), and its screen is read once it settled
+  # (its prompt line, its trust question, or its sign-in), at most 40 s: a fixed wait read Claude Code with only its banner
+  # drawn on a busy host. (No comment inside the quoted script below: an apostrophe there ends the quote, and the rest of
+  # the script then runs in this shell; tests/test_common.sh checks for it.)
   t0="$(now)"
   out="$(docker exec -e TERM=xterm-256color "$tc" sh -c 'R=/workspace/e2e-jon518-repo; rm -rf "$R"; mkdir -p "$R/.claude" || exit 1
     git -C "$R" init -q; printf "{\"permissions\":{\"allow\":[\"Bash(echo e2e-jon518)\"]}}\n" > "$R/.claude/settings.json"
     for d in /workspace "$R"; do
-      # (a tmux server of its own for each folder: the one ended just before may still be going away. Its screen is read
-      # once it settled — its prompt line, its trust question, or its sign-in — at most 40 s: a fixed wait read a busy
-      # host's Claude Code with only its banner drawn)
       s="e2e-trust-$(basename "$d")"; i=0
       tmux -L "$s" -f /dev/null new-session -d -s t -x 200 -y 50 -c "$d" claude
       while [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1))

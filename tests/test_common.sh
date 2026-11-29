@@ -128,6 +128,36 @@ test_no_case_inside_a_command_substitution() {
   assert_eq "$hits" ""
 }
 
+# A comment line inside a quoted script (sh -c '...', perl -e '...') that has an apostrophe in it ends the quote there: the
+# rest of the script then runs in the calling shell, and bash -n still passes (release run 0.84.0a: a test stack was torn
+# down halfway). _comments_ending_a_quote FILE... -> FILE:LINE of each such comment line
+_comments_ending_a_quote() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+for path in sys.argv[1:]:
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        continue
+    for m in re.finditer(r"(?<![\w-])-[ce] '", text):
+        end = text.find("'", m.end())
+        if end < 0:
+            continue
+        start = text.rfind("\n", 0, end) + 1
+        if "\n" in text[m.end():end] and text[start:end].lstrip().startswith("#"):
+            print(f"{path}:{text.count(chr(10), 0, end) + 1}")
+PY
+}
+
+test_no_comment_ends_a_quoted_script() {
+  local hits bad="$TMP/quoted.sh"
+  hits="$(_comments_ending_a_quote "$T_ROOT"/lib/*.sh "$T_ROOT/stack" "$T_ROOT/setup.sh" "$T_ROOT"/bin/* "$T_ROOT"/tests/e2e/*.sh)"
+  assert_eq "$hits" ""
+  # (and it finds one: the shape that ran in 0.84.0a)
+  printf '%s\n' "out=\"\$(sh -c 'a=1" "  # the host's screen" "  echo \$a' 2>/dev/null)\"" > "$bad"
+  assert_eq "$(_comments_ending_a_quote "$bad")" "$bad:2"
+}
+
 test_every_test_runs_with_a_home_of_its_own() {
   # tests/run.sh: setup (the Code page's ~/bedrock-now-workspace) or devos-claude (~/.claude-bedrock) run by a test
   # must never reach your real home folder
