@@ -671,7 +671,7 @@ assert "BN_CODE" not in t["environment"]
 assert ("code-socket", "/run/bn-code", None) in [(v.get("source"), v["target"], v.get("read_only")) for v in t["volumes"]], t["volumes"]
 assert "fedcba9876543210fedcba9876543210" not in json.dumps(t) and "code-link" not in t["networks"]
 assert k["environment"]["CODE_MODE"] == "on" and k["environment"]["CODE_PROXY_SECRET"] == "fedcba9876543210fedcba9876543210"
-assert k["environment"]["CODE_ORIGIN"] == "http://code.devos-ade.localhost:80", k["environment"]["CODE_ORIGIN"]
+assert k["environment"]["CODE_ORIGIN"] == "http://code.devos-ade.localhost", k["environment"]["CODE_ORIGIN"]   # (no ":80", JON-1378)
 assert "code-link" in k["networks"] and "terminal-link" in k["networks"] and "default" in k["networks"]
 on_link = sorted(n for n, v in s.items() if "code-link" in (v.get("networks") or {}))
 assert on_link == ["caddy", "code"], on_link
@@ -756,7 +756,7 @@ test_caddy_code_site_snippets_and_remote_blocks() {
   assert_eq "$(printf '%s\n' "$site" | grep -o 'import [a-z_]*' | tr '\n' ' ')" \
     "import local_tls import local_request import not_from_preview import code_unlock import code_auth import code_portal import code_upstream import code_page "
   assert_contains "$site" 'import code_upstream {$PORTAL_ORIGIN} {$TERMINAL_HOST} 0'
-  assert_contains "$site" 'import code_page {$PORTAL_ORIGIN} {$TERMINAL_HOST} {$LOCAL_SCHEME:http}://*.{$PREVIEW_DOMAIN:preview.invalid}:{$PORTAL_PORT:80}'
+  assert_contains "$site" 'import code_page {$PORTAL_ORIGIN} {$TERMINAL_HOST} {$LOCAL_SCHEME:http}://*.{$PREVIEW_DOMAIN:preview.invalid}{$PORT_SUFFIX}'
   assert_contains "$site" "reverse_proxy code-upstream:8095"
   auth="$(awk '/^\(code_auth\)/,/^}/' "$STACK_DIR/caddy/Caddyfile" | grep -v '^[[:space:]]*import upstream_keepalive$')"
   assert_eq "$(printf '%s\n' "$auth" | sed -n 2,6p | tr -d '\t' | tr '\n' '|')" "request_header -X-Bn-Code-Proxy|request_header -X-Bn-Csp-Nonce|request_header -X-Bn-Portal-Origin|request_header -X-Bn-Terminal-Host|request_header -X-Bn-Remote|"

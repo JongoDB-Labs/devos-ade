@@ -175,6 +175,20 @@ test_the_aws_key_check_runs_for_another_key_or_region_and_once_a_day() {
   assert_contains "$(sed -n '/^cmd_setup() {/,/^}/p' "$T_ROOT/lib/commands.sh")" 'upd_gate aws "AWS key check"'
 }
 
+# JON-1378: the settings step writes the browser origins Caddy's frame rules read (save_portal_origin: CODE_ORIGIN,
+# PORT_SUFFIX). A release that changes how they are written must run that step on its first update, or .env keeps the
+# old ones and the Code page's terminal panel is refused its frame.
+test_a_release_that_changes_the_origins_runs_the_settings_step() {
+  local fn   # (not f: _um_setup's loop sets f)
+  for fn in save_portal_origin portal_port_suffix; do
+    _um_setup; _um_run > /dev/null
+    assert_not_contains "$(_um_run update)" "settings"
+    eval "$fn() { echo changed-in-this-release; }"
+    assert_contains "$(_um_run update)" "settings"
+    unset -f "$fn"; . "$T_ROOT/lib/portal.sh"
+  done
+}
+
 test_remote_access_on_always_runs_the_settings_step() {
   _um_setup; _um_run > /dev/null
   remote_on() { return 0; }; _um_run > /dev/null

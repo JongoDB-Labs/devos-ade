@@ -402,8 +402,12 @@ test_the_caddy_snippets_on_and_off() {
 }
 
 test_the_addresses_in_the_apps_follow_the_scheme() {
-  # the code container's origin and the sandbox's frame sources come from the same variable as Caddy's
-  assert_contains "$(cat "$STACK_DIR/compose.code.yaml")" 'CODE_ORIGIN: ${BN_LOCAL_SCHEME:-http}://'
+  # the code container's origin follows the scheme like every app address: ./stack writes it (save_portal_origin,
+  # JON-1378), the compose file only passes it on
+  assert_contains "$(cat "$STACK_DIR/compose.code.yaml")" 'CODE_ORIGIN: ${CODE_ORIGIN:-'
+  ( ENV_FILE="$TMP/tls-origin.env"; printf 'PORTAL_HOST=devos-ade.localhost\nPORTAL_PORT=8800\nPORTAL_HTTPS=true\n' > "$ENV_FILE"
+    save_portal_origin; [ "$(get_env CODE_ORIGIN)" = https://code.devos-ade.localhost:8800 ] && [ "$(get_env PORT_SUFFIX)" = :8800 ] ) ||
+    { echo "CODE_ORIGIN or PORT_SUFFIX does not follow HTTPS" >&2; return 1; }
   # ... which dc sets from PORTAL_HTTPS, as on/off settings read (before _tls_env, which stubs dc)
   local out="$TMP/dc-env" v
   docker() { [ "${1:-} ${2:-}" = "compose version" ] || env > "$out"; }

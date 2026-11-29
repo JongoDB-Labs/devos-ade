@@ -935,6 +935,13 @@ else
   grep -E '^(PORTAL_PORT|LITELLM_PORT|SHARED_MCP_PORT|TERMINAL_WORKSPACE)=' "$OUT/after/addresses" > "$OUT/ports-after"
   check ports-unchanged "$(cmp -s "$OUT/ports-before" "$OUT/ports-after" && echo 0 || echo 1)" "$(diff "$OUT/ports-before" "$OUT/ports-after" | head -3 | tr '\n' ' ')"
 fi
+# JON-1378: the update wrote the Code page's origin by the portal's rule (no ":80" at port 80, the port otherwise), and the
+# running Caddy, whose frame rules read it, has it: the origin of the portal with code. before its host (the default CODE_HOST)
+po="$(get_env PORTAL_ORIGIN)"; want="${po/:\/\//://code.}"; wsuf=''
+case "$po" in *://*:[0-9]*) wsuf=":${po##*:}" ;; esac
+got="$(get_env CODE_ORIGIN)|$(get_env PORT_SUFFIX)"
+cad="$(cd "$STACK" && timeout 30 docker compose -p "$PROJECT" exec -T caddy sh -c 'printf "%s|%s" "$CODE_ORIGIN" "$PORT_SUFFIX"' </dev/null 2>/dev/null || true)"
+check code-origin-written "$([ -n "$po" ] && [ -z "$(get_env CODE_HOST)" ] && [ "$got" = "$want|$wsuf" ] && [ "$cad" = "$got" ] && echo 0 || echo 1)" "CODE_ORIGIN|PORT_SUFFIX in .env: $got, in Caddy: ${cad:-unreadable} (want $want|$wsuf)"
 for k in $KEYS; do
   f="keys-${k//:/-}"; n="$(wc -l < "$OUT/before/$f" | tr -d ' ')"
   gone="$(comm -23 "$OUT/before/$f" "$OUT/after/$f" | wc -l | tr -d ' ')"

@@ -145,6 +145,12 @@ portal_scheme() { if https_on; then echo https; else echo http; fi; }
 # portal_url [SUB] -> <scheme>://<app_host SUB>[:PORTAL_PORT] — ":80" is left out of an http address, never from an https one
 portal_url() { _portal_url_at "$(portal_port)" "${1:-}"; }
 
+# portal_port_suffix -> the ":PORT" every browser-facing origin carries, or "" for plain HTTP on port 80 — where the
+# browser (and _portal_url_at) leave it off. Caddy builds the preview/artifact wildcard origins (which are not a single
+# host, so portal_url cannot) by appending this, so they match the Origin the browser sends. Same rule as _portal_url_at:
+# a stray ":80" is a different origin, and a cross-origin / CSP frame-ancestors check then fails (JON-1127).
+portal_port_suffix() { local p; p="$(portal_port)"; if [ "$p" = 80 ] && ! https_on; then echo ""; else echo ":$p"; fi; }
+
 # portal_app_name [NAME] -> the installed web app's name: "DevOS ADE" (PRODUCT_NAME) for the default address, else
 # "DevOS ADE (<project>[, port N])" (no ":" or "/": the name becomes a file name). Same rule as app_name in portal/portal/webapp.py (the manifest).
 # NAME instead of PRODUCT_NAME: the same rule for another name (PRODUCT_LEGACY_NAME, lib/open.sh).
@@ -156,9 +162,16 @@ portal_app_name() {
   if [ -n "$label" ]; then printf '%s (%s)\n' "$base" "$label"; else printf '%s\n' "$base"; fi
 }
 
-# save_portal_origin — PORTAL_ORIGIN (= portal_url) in .env, for Caddy's frame-ancestors, and CHAT_ORIGIN (=
-# portal_url chat), Open WebUI's CORS_ALLOW_ORIGIN; rewritten whenever the host or port is decided (and at every up).
-save_portal_origin() { set_env PORTAL_ORIGIN "$(portal_url)"; set_env CHAT_ORIGIN "$(portal_url chat)"; set_env GIT_ORIGIN "$(portal_url git)"; }
+# save_portal_origin — the browser-facing origins in .env, rewritten whenever the host or port is decided (and at every
+# up): PORTAL_ORIGIN (= portal_url), CHAT_ORIGIN (Open WebUI's CORS_ALLOW_ORIGIN), GIT_ORIGIN, CODE_ORIGIN (Caddy's
+# frame-ancestors for the terminal panel, previews and the artifact viewer), and PORT_SUFFIX (the ":PORT", empty on
+# port 80, for the preview/artifact wildcard origins Caddy builds inline). All one rule, so none carries a stray ":80"
+# that the browser does not (JON-1127).
+save_portal_origin() {
+  set_env PORTAL_ORIGIN "$(portal_url)"; set_env CHAT_ORIGIN "$(portal_url chat)"
+  set_env GIT_ORIGIN "$(portal_url git)"; set_env CODE_ORIGIN "$(portal_url code)"
+  set_env PORT_SUFFIX "$(portal_port_suffix)"
+}
 
 # setup_portal_host — PORTAL_HOST in .env: kept if set (validated), else derived from the project name.
 setup_portal_host() {

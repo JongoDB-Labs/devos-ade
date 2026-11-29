@@ -82,9 +82,44 @@ test_up_rewrites_portal_origin() {
   cmd_up 2>/dev/null
   assert_eq "$(get_env PORTAL_ORIGIN)" "http://mine.localhost:8900"
   assert_eq "$(get_env CHAT_ORIGIN)" "http://chat.mine.localhost:8900"   # Open WebUI's CORS_ALLOW_ORIGIN
+  assert_eq "$(get_env CODE_ORIGIN)" "http://code.mine.localhost:8900"   # Caddy's frame-ancestors (the terminal panel, previews, artifacts)
   printf 'CHAT_HOST=talk.localhost\nPORTAL_PORT=80\n' >> "$ENV_FILE"
   cmd_up 2>/dev/null
   assert_eq "$(get_env CHAT_ORIGIN)" "http://talk.localhost"
+  assert_eq "$(get_env CODE_ORIGIN)" "http://code.mine.localhost"        # (no stray :80 at the default port — JON-1127)
+}
+
+# JON-1127: on plain HTTP at port 80 the browser sends no ":80", and _portal_url_at leaves it off. Every browser-facing
+# origin ./stack writes (PORTAL/CHAT/GIT/CODE_ORIGIN) and the one Caddy builds inline (the preview/artifact wildcard,
+# via PORT_SUFFIX) must agree, or a cross-origin / CSP frame-ancestors check fails — the Code page's terminal panel,
+# previews, the artifact viewer, and the Chat->Code hand-off. The e2e never caught it: it runs on a high port (where
+# both sides carry the port), never 80.
+test_browser_origins_omit_port_80_consistently() {
+  printf 'PORTAL_HOST=devos-ade.localhost\nPORTAL_PORT=80\n' > "$ENV_FILE"
+  assert_eq "$(portal_port_suffix)" ""
+  save_portal_origin
+  assert_eq "$(get_env CODE_ORIGIN)" "http://code.devos-ade.localhost"
+  assert_eq "$(get_env CODE_ORIGIN)" "$(portal_url code)"               # the same rule as every other origin
+  assert_eq "$(get_env PORT_SUFFIX)" ""                                 # Caddy's inline preview/artifact origins
+  # a non-default port: every origin carries it, exactly as the browser does
+  set_env PORTAL_PORT 8800
+  assert_eq "$(portal_port_suffix)" ":8800"
+  save_portal_origin
+  assert_eq "$(get_env CODE_ORIGIN)" "http://code.devos-ade.localhost:8800"
+  assert_eq "$(get_env PORT_SUFFIX)" ":8800"
+  # and over HTTPS the port is kept whatever it is (the browser keeps it off 443 only; local HTTPS is never on 443)
+  printf 'PORTAL_HOST=devos-ade.localhost\nPORTAL_PORT=80\nPORTAL_HTTPS=true\n' > "$ENV_FILE"
+  assert_eq "$(portal_port_suffix)" ":80"
+}
+
+# JON-1127: the Caddy files must build their inline browser-facing origins with {$PORT_SUFFIX} (empty at port 80),
+# never a hardcoded :{$PORTAL_PORT} — which would be a different origin than the browser's at port 80. (Redirect
+# targets in legacy-on.caddy may still carry it: a 308 Location is normalized by the browser, not origin-compared.)
+test_caddy_files_use_port_suffix_in_origins() {
+  for f in code-on artifact-on; do
+    ! grep -nE ':\{\$PORTAL_PORT' "$STACK_DIR/caddy/$f.caddy" ||
+      { echo "caddy/$f.caddy still builds an origin with :{\$PORTAL_PORT} (use {\$PORT_SUFFIX}) — JON-1127" >&2; return 1; }
+  done
 }
 
 test_open_webui_answers_cross_origin_requests_from_chat_only() {

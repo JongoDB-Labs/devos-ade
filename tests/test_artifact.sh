@@ -51,7 +51,7 @@ test_the_viewers_policies_sandbox_it_without_network() {
     done
     assert_not_contains "$c" "allow-same-origin"
     # no host but the viewer's own runner file (the static page's one script)
-    assert_not_contains "$(printf '%s' "$c" | sed 's#http://\*\.artifact\.{\$PREVIEW_DOMAIN}:{\$PORTAL_PORT:80}/artifact/static\.js##')" "http:"
+    assert_not_contains "$(printf '%s' "$c" | sed 's#http://\*\.artifact\.{\$PREVIEW_DOMAIN}{\$PORT_SUFFIX}/artifact/static\.js##')" "http:"
     assert_not_contains "$c" "https:"
   done <<EOF
 $csps
@@ -63,12 +63,12 @@ EOF
   # an HTML file first shows without its scripts: the static page runs one script file, the runner, and nothing inline
   static="$(_site | awk '/^\t*@static \{/,/^\t*\}$/' ; _site | grep -A3 'reverse_proxy @static' | grep Content-Security-Policy)"
   assert_contains "$static" 'path /artifact/static.html'
-  assert_contains "$static" "script-src {\$LOCAL_SCHEME:http}://*.artifact.{\$PREVIEW_DOMAIN}:{\$PORTAL_PORT:80}/artifact/static.js;"
+  assert_contains "$static" "script-src {\$LOCAL_SCHEME:http}://*.artifact.{\$PREVIEW_DOMAIN}{\$PORT_SUFFIX}/artifact/static.js;"
   assert_not_contains "$static" "unsafe-inline' 'unsafe"
   assert_not_contains "$static" "script-src 'self'"
   # the Code page frames the previews' site (which the artifact hosts are under) and nothing new
   # on the portal's port only: a framed page of sandbox content cannot navigate its frame to another port of loopback
-  assert_contains "$(cat "$STACK_DIR/caddy/code-on.caddy")" 'import code_page {$PORTAL_ORIGIN} {$TERMINAL_HOST} {$LOCAL_SCHEME:http}://*.{$PREVIEW_DOMAIN:preview.invalid}:{$PORTAL_PORT:80}'
+  assert_contains "$(cat "$STACK_DIR/caddy/code-on.caddy")" 'import code_page {$PORTAL_ORIGIN} {$TERMINAL_HOST} {$LOCAL_SCHEME:http}://*.{$PREVIEW_DOMAIN:preview.invalid}{$PORT_SUFFIX}'
   assert_contains "$(awk '/^\(code_page\)/,/^}/' "$STACK_DIR/caddy/Caddyfile")" 'http://{args[1]}:{$PORTAL_PORT:80} https://{args[1]}:* {args[2]};'
   assert_not_contains "$(awk '/^\(code_page\)/,/^}/' "$STACK_DIR/caddy/Caddyfile")" 'http://{args[1]}:*'
   assert_contains "$(grep -A3 'CODE_ORIGIN:' "$STACK_DIR/compose.code.yaml")" 'PORTAL_PORT: ${PORTAL_PORT:-80}'
