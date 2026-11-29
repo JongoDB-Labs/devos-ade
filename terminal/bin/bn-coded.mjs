@@ -71,6 +71,11 @@
 //                   its thread id and account — never a path from a request, never through a link, and nothing else in
 //                   CODEX_HOME (its login is never opened). codex.running: whether a process of the sandbox's user has that
 //                   thread's rollout open (Codex still running it in the terminal)
+//   cli.sessions / cli.load / cli.running  (tool: copilot, grok or gemini)
+//                   the same for Copilot CLI's, Grok Build's and Gemini CLI's own sessions (~/.copilot/session-state, ~/.grok/sessions,
+//                   ~/.gemini/tmp, or the tool's own folder variable, and each ~/.subscriptions/TOOL/NAME): listed, one read by its id and
+//                   account, and whether a process of the sandbox's user has one open (the tool running it in the terminal); bounded,
+//                   no link followed, nothing else of the tool's folder read (its login is never opened)
 //   sessions.import / sessions.export
 //                   a transcript the code container copies into the store (one of yours from the computer, checked on
 //                   the Code page; or a fork for Continue in this project): into the store folder of a working folder
@@ -1053,6 +1058,353 @@ export function codexRunning(id, account, opts = {}) {
       let real = to;
       try { real = fs.realpathSync(to); } catch { /* (deleted: "… (deleted)": not the file) */ }
       if (want.has(real) || want.has(to)) return { running: true, pid: Number(n) };
+    }
+  }
+  return { running: false };
+}
+
+// --- The sessions that Copilot CLI, Grok Build and Gemini CLI keep of their own (JON-1499), the same use as Codex's: listed for the
+// --- Code page's history, one read by its id and account, and whether one still runs. Formats as the pinned tools write them
+// --- (checked against real sessions of Copilot CLI 1.0.107, Grok Build 1.0.67, Gemini CLI 0.65.0):
+// ---   copilot  <COPILOT_HOME>/session-state/<id>/workspace.yaml (id, cwd, name) + events.jsonl ({type, data, timestamp}: session.start,
+// ---            user.message, assistant.message, tool.execution_start / _complete …; system.message is its system prompt: never read on)
+// ---   grok     <GROK_HOME>/sessions/<URL-encoded folder>/<id>/summary.json (info.id, info.cwd, generated_title …) + updates.jsonl
+// ---            (ACP session/update notifications as Grok sent them; its "_x.ai/…" lines are left out)
+// ---   gemini   <GEMINI_CLI_HOME>/.gemini/tmp/<short id>/chats/session-*.jsonl (a metadata line {sessionId, projectHash, kind}, message
+// ---            records, "$set" / "$patch" / "$rewindTo" lines; legacy session-*.json whole) and tmp/<short id>/.project_root, which
+// ---            is checked against projectHash (sha256 of the folder) — the folder is never taken from a folder name
+// --- Each tool's folder is its own variable's (COPILOT_HOME, GROK_HOME, GEMINI_CLI_HOME) or the default, then each account's
+// --- ~/.subscriptions/TOOL/NAME. Only the session files are read — never a login, a setting or anything else of the tool's folder. ---
+const CLI_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const CLI_TOOLS = Object.freeze(['copilot', 'grok', 'gemini']);
+const CLI_DIRS = 400, CLI_FILES = 5000, CLI_ACCOUNTS = 8, CLI_SMALL = 64 << 10;
+const absPath = (v) => typeof v === 'string' && v.length > 1 && v.length <= 1024 && v.startsWith('/') && path.posix.normalize(v) === v && !v.endsWith('/') && !/[\x00-\x1f\x7f]/.test(v);
+const oneLine = (v, n) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n) : '');
+// cliHomes(tool, {home, root, env}) -> [{account, store}]: the folder each account keeps its sessions in
+function cliHomes(tool, { home = os.homedir(), root = SUBS_ROOT, env = process.env } = {}) {
+  if (!CLI_TOOLS.includes(tool)) throw new Error('no such tool');
+  const own = (name, fallback) => (absPath(env[name]) ? env[name] : fallback);
+  const first = tool === 'copilot' ? own('COPILOT_HOME', path.join(home, '.copilot'))
+    : tool === 'grok' ? own('GROK_HOME', path.join(home, '.grok')) : path.join(own('GEMINI_CLI_HOME', home), '.gemini');
+  const sub = tool === 'copilot' ? 'session-state' : tool === 'grok' ? 'sessions' : 'tmp';
+  const out = [];
+  if (isRealDir(first)) out.push({ account: null, store: path.join(first, sub) });
+  let names = [];
+  try { if (isRealDir(path.join(root, tool))) names = fs.readdirSync(path.join(root, tool)).filter((n) => ACCOUNT_NAME.test(n)).sort(); } catch { names = []; }
+  for (const n of names) {
+    const d = accountDir(tool, n, root);
+    if (d) out.push({ account: n, store: path.join(tool === 'gemini' ? path.join(d, '.gemini') : d, sub) });
+  }
+  return out.slice(0, CLI_ACCOUNTS + 1);
+}
+const realNames = (dir, max, re) => {
+  try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && re.test(e.name)).map((e) => e.name).slice(0, max); } catch { return []; }
+};
+const lstatFile = (p, maxSize = Infinity) => { try { const st = fs.lstatSync(p); return st.isFile() && st.size <= maxSize ? st : null; } catch { return null; } };
+// the folders of a store, the newest first, at most max (a Grok store folder per working folder, a Gemini one per project)
+function newestDirs(dir, max, re) {
+  const rows = [];
+  for (const n of realNames(dir, CLI_FILES, re)) { try { rows.push([n, fs.lstatSync(path.join(dir, n)).mtimeMs]); } catch { /* gone */ } }
+  return rows.sort((a, b) => b[1] - a[1]).slice(0, max).map((r) => r[0]);
+}
+// openRead(file) -> a descriptor of a plain file (never through a link), or null
+function openRead(file) {
+  try { return fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return null; }
+}
+// cliSmallFile(file, max) -> a file's text (at most max bytes; a bigger one is not read), or null
+function cliSmallFile(file, max = CLI_SMALL) {
+  const fd = openRead(file);
+  if (fd === null) return null;
+  try { const st = fs.fstatSync(fd); return st.isFile() && st.size <= max ? readSlice(fd, 0, st.size).toString('utf8') : null; } catch { return null; } finally { fs.closeSync(fd); }
+}
+// headTail(fd, size) -> the parsed lines of the first and of the last 64 KiB of a file (the tail empty for a short one)
+function headTail(fd, size) {
+  const span = 64 << 10;
+  return { head: lines(readSlice(fd, 0, Math.min(size, span))), tail: size > span ? lines(readSlice(fd, Math.max(span, size - span), Math.min(span, size - span))) : [] };
+}
+// workspace.yaml of Copilot: flat "key: value" lines, a value as is or in quotes
+function flatYaml(text) {
+  const out = {};
+  for (const line of String(text ?? '').split('\n').slice(0, 200)) {
+    const m = line.match(/^([a-z_]{1,40}): ?(.*)$/);
+    if (!m) continue;
+    let v = m[2].trim();
+    if (/^(["']).*\1$/.test(v) && v.length >= 2) { try { v = v[0] === '"' ? JSON.parse(v) : v.slice(1, -1).replace(/''/g, "'"); } catch { v = v.slice(1, -1); } }
+    out[m[1]] = v;
+  }
+  return out;
+}
+// the words of a user's message, by tool: Copilot's data.content, Grok's user_message_chunk, Gemini's parts (not what Gemini adds
+// itself: its own resume list passes over a message that is empty or starts with /, ?, <session_context> or <hook_context>)
+const geminiIgnored = (t) => !t || t.startsWith('/') || t.startsWith('?') || t.startsWith('<session_context>') || t.startsWith('<hook_context>');
+const partsText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p && typeof p.text === 'string').map((p) => p.text).join('') : '');
+const copilotPrompt = (e) => (e.type === 'user.message' && e.data && typeof e.data.content === 'string' ? e.data.content.trim() : '');
+const geminiPrompt = (e) => { if (e.type !== 'user') return ''; const t = partsText(e.content).trim(); return geminiIgnored(t) ? '' : t; };
+// Grok's prompt: consecutive user_message_chunk lines are one prompt (a prompt is all of a run of them)
+function grokPrompts(list) {
+  const out = []; let run = null;
+  for (const e of list) {
+    const u = e.method === 'session/update' && e.params && e.params.update;
+    if (u && u.sessionUpdate === 'user_message_chunk' && u.content && u.content.type === 'text' && typeof u.content.text === 'string') { run = (run ?? '') + u.content.text; continue; }
+    if (run !== null) { out.push(run.trim()); run = null; }
+  }
+  if (run !== null) out.push(run.trim());
+  return out.filter(Boolean);
+}
+// cliCandidates(tool, home) -> [[path to date by, id (null: read from the file), stat, extra]] the files of one account's store looked at,
+// bounded (CLI_DIRS folders, CLI_FILES files); none through a link
+function cliCandidates(tool, store, { dirs = CLI_DIRS, files = CLI_FILES } = {}) {
+  const out = [];
+  if (!isRealDir(store)) return out;
+  if (tool === 'copilot') {
+    for (const id of realNames(store, files, UUID)) {
+      const st = lstatFile(path.join(store, id, 'events.jsonl'));
+      if (st && out.length < files) out.push([path.join(store, id, 'events.jsonl'), id, st, { dir: path.join(store, id) }]);
+    }
+  } else if (tool === 'grok') {
+    for (const cwdDir of newestDirs(store, dirs, /^[^/\0]{1,1000}$/)) {
+      for (const id of realNames(path.join(store, cwdDir), files, UUID)) {
+        if (out.length >= files) return out;
+        const dir = path.join(store, cwdDir, id), st = lstatFile(path.join(dir, 'summary.json'), CLI_SMALL);
+        if (st) out.push([path.join(dir, 'updates.jsonl'), id, st, { dir, summary: path.join(dir, 'summary.json') }]);
+      }
+    }
+  } else {
+    for (const short of newestDirs(store, dirs, /^[A-Za-z0-9._-]{1,100}$/)) {
+      const chats = path.join(store, short, 'chats');
+      if (!isRealDir(chats)) continue;
+      let names = [];
+      try { names = fs.readdirSync(chats).filter((n) => /^session-[A-Za-z0-9._:-]{1,150}\.jsonl?$/.test(n)); } catch { continue; }
+      for (const n of names) {
+        const st = lstatFile(path.join(chats, n), n.endsWith('.json') ? 1 << 20 : Infinity);
+        if (st && out.length < files) out.push([path.join(chats, n), null, st, { dir: path.join(store, short) }]);
+      }
+    }
+  }
+  return out;
+}
+// the folder a Gemini project is in: tmp/<short id>/.project_root, which must hash to the chat's projectHash
+function geminiRoot(dir, hash) {
+  const t = cliSmallFile(path.join(dir, '.project_root'), 2048);
+  const root = typeof t === 'string' ? t.trim() : '';
+  return absPath(root) && typeof hash === 'string' && crypto.createHash('sha256').update(root).digest('hex') === hash ? root : null;
+}
+// geminiRecords(fd, size) -> {meta, messages, whole}: a Gemini chat file read as Gemini reads it (a metadata line, message records, $set,
+// $patch and $rewindTo lines; a legacy .json whole): the last 3 MiB of a long file
+function geminiRecords(fd, size, legacy) {
+  const n = Math.min(size, MAX_TRANSCRIPT);
+  const buf = readSlice(fd, size - n, n);
+  let list;
+  if (legacy) { try { const j = JSON.parse(buf.toString('utf8')); list = j && typeof j === 'object' && !Array.isArray(j) ? [{ ...j, messages: undefined }, ...(Array.isArray(j.messages) ? j.messages : [])] : []; } catch { list = []; } } else list = lines(buf);
+  let meta = {};
+  const messages = new Map();
+  const patch = (u) => {
+    const m = u && typeof u.id === 'string' ? messages.get(u.id) : null;
+    if (!m) return;
+    if (u.content !== undefined) m.content = u.content;
+    if (Array.isArray(u.toolCalls) && Array.isArray(m.toolCalls)) for (const t of u.toolCalls) { const c = m.toolCalls.find((x) => x && t && x.id === t.id); if (c && 'result' in t) c.result = t.result; }
+  };
+  for (const e of list) {
+    if (typeof e.$rewindTo === 'string') {
+      let found = false;
+      for (const id of [...messages.keys()]) { if (id === e.$rewindTo) found = true; if (found) messages.delete(id); }
+      if (!found) messages.clear();
+    } else if (e.$patch && typeof e.$patch === 'object') {
+      if (typeof e.$patch.id === 'string') patch(e.$patch);
+      for (const u of Array.isArray(e.$patch.updates) ? e.$patch.updates.slice(0, 5000) : []) patch(u);
+      for (const id of Array.isArray(e.$patch.removeIds) ? e.$patch.removeIds.slice(0, 5000) : []) messages.delete(id);
+    } else if (e.$set && typeof e.$set === 'object') {
+      const { messages: legacyMsgs, ...rest } = e.$set;
+      meta = { ...meta, ...rest };
+      if (Array.isArray(legacyMsgs)) { messages.clear(); for (const m of legacyMsgs.slice(0, 20000)) if (m && typeof m.id === 'string') messages.set(m.id, m); }
+    } else if (typeof e.id === 'string' && typeof e.type === 'string') {
+      messages.set(e.id, e);
+      if (messages.size > 20000) messages.delete(messages.keys().next().value);
+    } else if (typeof e.sessionId === 'string' && typeof e.projectHash === 'string') meta = { ...meta, ...e };
+  }
+  return { meta, messages: [...messages.values()], whole: n === size };
+}
+/** cliSessions(tool, {home, root, env, …}) -> the most recent sessions of every account of the tool, with what a list shows: [{id (the
+ *  tool's own session id), account (null: the first), mtimeMs, size, createdAt, cwd, outside?, title?, firstPrompt, lastPrompt}] — each
+ *  read for at most 64 KiB of each end, placed by the folder it records (a folder of the workspace or of this computer; outside: any
+ *  other, read only), Chat's folders, sub-agents' sessions and ones without a prompt left out, a session once (the newest of its files) */
+export function cliSessions(tool, opts = {}) {
+  const stats = [];
+  const rowsMax = opts.rows ?? MAX_SESSIONS;
+  for (const { account, store } of cliHomes(tool, opts)) for (const c of cliCandidates(tool, store, opts)) stats.push([account, ...c]);
+  stats.sort((a, b) => b[3].mtimeMs - a[3].mtimeMs);
+  const rows = [], seen = new Set();
+  for (const [account, file, id0, st, extra] of stats) {
+    if (rows.length >= rowsMax) break;
+    if (id0 !== null && seen.has(`${account}:${id0}`)) continue;
+    let fd = null;
+    try {
+      fd = openRead(file);
+      let row = null;
+      if (tool === 'copilot') {
+        if (fd === null) continue;
+        const size = fs.fstatSync(fd).size, { head, tail } = headTail(fd, size);
+        const y = flatYaml(cliSmallFile(path.join(extra.dir, 'workspace.yaml'), 16 << 10));
+        const start = head.find((e) => e.type === 'session.start' && e.data && typeof e.data === 'object');
+        if (!start || start.data.sessionId !== id0 || (y.id !== undefined && y.id !== id0)) continue;
+        const cwd = storeCwdOk(y.cwd) ? y.cwd : start.data.context && storeCwdOk(start.data.context.cwd) ? start.data.context.cwd : null;
+        if (!cwd) continue;
+        const ps = head.concat(tail).map(copilotPrompt).filter(Boolean);
+        if (!ps.length) continue;
+        row = { id: id0, size, cwd, firstPrompt: ps[0], lastPrompt: ps[ps.length - 1], title: oneLine(y.name, 200), createdAt: oneLine(y.created_at || start.data.startTime, 40) };
+      } else if (tool === 'grok') {
+        const sum = cliSmallFile(extra.summary, CLI_SMALL);
+        let s = null;
+        try { s = JSON.parse(sum); } catch { s = null; }
+        const info = s && typeof s === 'object' ? s.info : null;
+        if (!info || info.id !== id0 || !storeCwdOk(info.cwd) || fd === null) continue;
+        if ([s.parent_session_id, s.parent_id, info.parent_session_id, info.parent_id].some((p) => p !== undefined && p !== null && p !== '')) continue;
+        const size = fs.fstatSync(fd).size, { head, tail } = headTail(fd, size);
+        const first = grokPrompts(head), last = tail.length ? grokPrompts(tail) : first;
+        if (!first.length) continue;
+        row = { id: id0, size, cwd: info.cwd, firstPrompt: first[0], lastPrompt: (last.length ? last : first)[last.length ? last.length - 1 : first.length - 1], title: oneLine(s.generated_title || s.session_summary, 200), createdAt: oneLine(s.created_at, 40) };
+      } else {
+        if (fd === null) continue;
+        const legacy = file.endsWith('.json');
+        const size = fs.fstatSync(fd).size;
+        let meta, prompts;
+        if (legacy) { const r = geminiRecords(fd, size, true); meta = r.meta; prompts = r.messages.map(geminiPrompt).filter(Boolean); } else {
+          const { head, tail } = headTail(fd, size);
+          meta = {};
+          for (const e of head.concat(tail)) { if (e.$set && typeof e.$set === 'object') { const { messages: _m, ...rest } = e.$set; meta = { ...meta, ...rest }; } else if (typeof e.sessionId === 'string' && typeof e.projectHash === 'string' && !('id' in e)) meta = { ...meta, ...e }; }
+          prompts = head.map(geminiPrompt).filter(Boolean).concat(tail.map(geminiPrompt).filter(Boolean));
+        }
+        if (typeof meta.sessionId !== 'string' || !CLI_ID.test(meta.sessionId) || meta.kind === 'subagent' || !prompts.length) continue;
+        const cwd = geminiRoot(extra.dir, meta.projectHash);
+        if (!cwd || seen.has(`${account}:${meta.sessionId}`)) continue;
+        row = { id: meta.sessionId, size, cwd, firstPrompt: prompts[0], lastPrompt: prompts[prompts.length - 1], title: oneLine(meta.summary, 200), createdAt: oneLine(meta.startTime, 40) };
+      }
+      if (!row || !storeCwdOk(row.cwd) || inChatDir(row.cwd)) continue;
+      const out = { id: row.id, account, mtimeMs: st.mtimeMs, size: row.size, cwd: row.cwd, firstPrompt: row.firstPrompt.slice(0, 500), lastPrompt: row.lastPrompt.slice(0, 500) };
+      if (row.createdAt) out.createdAt = row.createdAt;
+      if (row.title) out.title = row.title;
+      if (!cwdOk(row.cwd)) out.outside = true;
+      seen.add(`${account}:${row.id}`);
+      rows.push(out);
+    } catch { /* unreadable: left out */ } finally { if (fd !== null) fs.closeSync(fd); }
+  }
+  return rows;
+}
+// what is kept of one record, by tool: the fields the page reads and no others (a system prompt, usage and settings are left behind)
+const cliCap = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+const plainJson = (v, n) => { try { const s = JSON.stringify(v ?? {}); return s.length <= n ? JSON.parse(s) : { cut: true }; } catch { return {}; } };
+const COPILOT_KEPT = new Set(['user.message', 'assistant.message', 'assistant.reasoning', 'tool.execution_start', 'tool.execution_complete']);
+function copilotEntry(e) {
+  if (!e || !COPILOT_KEPT.has(e.type) || !e.data || typeof e.data !== 'object') return null;
+  const d = e.data, out = { type: e.type, timestamp: cliCap(e.timestamp, 40), data: {} };
+  if (e.type === 'user.message') out.data.content = cliCap(d.content, 200000);
+  else if (e.type === 'assistant.message') {
+    out.data.content = cliCap(d.content, 200000);
+    if (typeof d.reasoningText === 'string') out.data.reasoningText = cliCap(d.reasoningText, 100000);
+    out.data.toolRequests = (Array.isArray(d.toolRequests) ? d.toolRequests.slice(0, 50) : []).filter((t) => t && typeof t.toolCallId === 'string')
+      .map((t) => ({ toolCallId: cliCap(t.toolCallId, 200), name: cliCap(t.name, 200), arguments: plainJson(t.arguments, 64 << 10) }));
+  } else if (e.type === 'assistant.reasoning') out.data.content = cliCap(d.content, 100000);
+  else if (e.type === 'tool.execution_start') Object.assign(out.data, { toolCallId: cliCap(d.toolCallId, 200), toolName: cliCap(d.toolName, 200), arguments: plainJson(d.arguments, 64 << 10) });
+  else {
+    const r = d.result && typeof d.result === 'object' ? d.result : {};
+    Object.assign(out.data, { toolCallId: cliCap(d.toolCallId, 200), success: d.success === true, result: { content: cliCap(r.content, 100000) } });
+  }
+  return out;
+}
+const grokEntry = (e) => {
+  const u = e && e.method === 'session/update' && e.params && e.params.update;
+  if (!u || typeof u !== 'object' || typeof u.sessionUpdate !== 'string') return null;
+  const { _meta, ...rest } = u;
+  const s = JSON.stringify(rest);
+  return s.length > 256 << 10 ? null : { timestamp: typeof e.timestamp === 'number' ? e.timestamp : null, update: rest };
+};
+function geminiText(parts) {
+  if (typeof parts === 'string') return parts;
+  return (Array.isArray(parts) ? parts : parts ? [parts] : []).map((p) => (p && typeof p.text === 'string' ? p.text : p && p.functionResponse ? partResponse(p.functionResponse) : '')).filter(Boolean).join('\n');
+}
+function partResponse(fr) {
+  const r = fr && fr.response && typeof fr.response === 'object' ? fr.response : {};
+  return typeof r.output === 'string' ? r.output : typeof r.error === 'string' ? r.error : '';
+}
+function geminiEntry(m) {
+  if (!m || (m.type !== 'user' && m.type !== 'gemini')) return null;
+  const out = { id: cliCap(m.id, 200), timestamp: cliCap(m.timestamp, 40), type: m.type, content: cliCap(m.type === 'user' ? partsText(m.content) : geminiText(m.content), 200000) };
+  if (m.type === 'gemini') {
+    out.model = cliCap(m.model, 128);
+    out.thoughts = (Array.isArray(m.thoughts) ? m.thoughts.slice(0, 200) : []).filter((t) => t && typeof t === 'object').map((t) => ({ subject: cliCap(t.subject, 300), description: cliCap(t.description, 20000) }));
+    out.toolCalls = (Array.isArray(m.toolCalls) ? m.toolCalls.slice(0, 100) : []).filter((t) => t && typeof t.id === 'string' && typeof t.name === 'string').map((t) => ({
+      id: cliCap(t.id, 200), name: cliCap(t.name, 200), args: plainJson(t.args, 64 << 10), status: cliCap(t.status, 40), result: cliCap(geminiText(t.result), 100000) }));
+  }
+  return out;
+}
+// the entries of the last 3 MiB, whole lines, as many as fit in one answer
+function fit(entries, cut) {
+  let room = MAX_TRANSCRIPT, from = entries.length;
+  while (from > 0 && (room -= JSON.stringify(entries[from - 1]).length) >= 0) from--;
+  return { entries: entries.slice(from), truncated: cut || from > 0 };
+}
+/** cliLoad(tool, id, account, {home, root, env}) -> {entries, truncated, cwd?}: one session's record (the last 3 MiB of it), found by its
+ *  id in the account's store — never by a path from the request — as compact entries of the tool's own kind: Copilot's events
+ *  ({type, timestamp, data}), Grok's session updates ({timestamp, update}), Gemini's messages (after its $patch / $rewindTo lines) */
+export function cliLoad(tool, id, account, opts = {}) {
+  if (!CLI_TOOLS.includes(tool)) throw new Error('no such tool');
+  if (!CLI_ID.test(String(id))) throw new Error('bad session id');
+  if (account !== null && account !== undefined && (typeof account !== 'string' || !ACCOUNT_NAME.test(account))) throw new Error('no such account');
+  const home = cliHomes(tool, opts).find((h) => h.account === (account ?? null));
+  if (!home) throw new Error('no such account');
+  let found = null;
+  for (const [file, cid, st, extra] of cliCandidates(tool, home.store, opts).sort((a, b) => b[2].mtimeMs - a[2].mtimeMs)) {
+    if (cid !== null) { if (cid === id) { found = [file, st, extra]; break; } continue; }
+    const fd = openRead(file);
+    if (fd === null) continue;
+    try { const legacy = file.endsWith('.json'), size = fs.fstatSync(fd).size, r = geminiRecords(fd, legacy ? size : Math.min(size, CLI_SMALL), legacy); if (r.meta.sessionId === id) { found = [file, st, extra]; break; } } catch { /* next */ } finally { fs.closeSync(fd); }
+  }
+  if (!found) return { entries: null };
+  const fd = openRead(found[0]);
+  if (fd === null) return { entries: null };
+  try {
+    const size = fs.fstatSync(fd).size, n = Math.min(size, MAX_TRANSCRIPT);
+    if (tool === 'gemini') {
+      const r = geminiRecords(fd, size, found[0].endsWith('.json'));
+      const cwd = geminiRoot(found[2].dir, r.meta.projectHash);
+      return { ...fit(r.messages.map(geminiEntry).filter(Boolean), !r.whole), ...(cwd ? { cwd } : {}) };
+    }
+    const all = lines(readSlice(fd, size - n, n));
+    const entries = all.map(tool === 'copilot' ? copilotEntry : grokEntry).filter(Boolean);
+    return fit(entries, n < size);
+  } finally { fs.closeSync(fd); }
+}
+/** cliRunning(tool, id, account, {home, root, env, procDir, uid}) -> {running, pid?} | {running: false, checked: false}: whether a process
+ *  of this sandbox's user other than bn-coded's own children has the session's files open — the tool still running it in the
+ *  Terminal (Copilot keeps inuse.PID.hold in the session's folder, Grok its events.jsonl there; Gemini CLI holds nothing open
+ *  between writes: not told, checked false). Found as cliLoad finds it; links of /proc/<pid>/fd only read, never opened. */
+export function cliRunning(tool, id, account, opts = {}) {
+  if (!CLI_TOOLS.includes(tool)) throw new Error('no such tool');
+  if (!CLI_ID.test(String(id))) throw new Error('bad session id');
+  if (account !== null && account !== undefined && (typeof account !== 'string' || !ACCOUNT_NAME.test(account))) throw new Error('no such account');
+  if (tool === 'gemini') return { running: false, checked: false };
+  const home = cliHomes(tool, opts).find((h) => h.account === (account ?? null));
+  if (!home) throw new Error('no such account');
+  const dirs = [];
+  for (const [, cid, , extra] of cliCandidates(tool, home.store, opts)) if (cid === id) { try { dirs.push(fs.realpathSync(extra.dir)); } catch { /* gone */ } }
+  if (!dirs.length) return { running: false };
+  const procDir = opts.procDir ?? '/proc', uid = opts.uid ?? process.getuid();
+  const mine = new Set();
+  try { for (const n of fs.readdirSync(CHILDREN)) mine.add(n); } catch { /* none */ }
+  let pids = [];
+  try { pids = fs.readdirSync(procDir).filter((n) => /^[1-9][0-9]{0,9}$/.test(n)); } catch { return { running: false, checked: false }; }
+  let budget = 262144;
+  for (const n of pids.slice(0, 16384)) {
+    if (mine.has(n) || Number(n) === process.pid) continue;
+    try { if (fs.statSync(path.join(procDir, n)).uid !== uid) continue; } catch { continue; }
+    let fds = [];
+    try { fds = fs.readdirSync(path.join(procDir, n, 'fd')).slice(0, 4096); } catch { continue; }
+    for (const f of fds) {
+      if (--budget < 0) return { running: false };
+      let to;
+      try { to = fs.readlinkSync(path.join(procDir, n, 'fd', f)); } catch { continue; }
+      if (!to.startsWith('/')) continue;
+      if (dirs.some((d) => to.startsWith(`${d}/`))) return { running: true, pid: Number(n) };
     }
   }
   return { running: false };
@@ -6471,6 +6823,10 @@ export function serve(sock) {
         case 'codex.sessions': return finish(T.RESULT, { sessions: codexSessions() });
         case 'codex.load': Promise.resolve(codexLoad(req.id, req.account ?? null)).then((r) => finish(T.RESULT, r), (e) => fail(e.message)); return undefined;
         case 'codex.running': return finish(T.RESULT, codexRunning(req.id, req.account ?? null));
+        // (Copilot CLI, Grok Build and Gemini CLI's own sessions: tool is one of them, never a path)
+        case 'cli.sessions': return finish(T.RESULT, { sessions: cliSessions(String(req.tool)) });
+        case 'cli.load': return finish(T.RESULT, cliLoad(String(req.tool), req.id, req.account ?? null));
+        case 'cli.running': return finish(T.RESULT, cliRunning(String(req.tool), req.id, req.account ?? null));
         case 'sessions.title': return finish(T.RESULT, sessionsTitle(req.id, req.title, req.cwd, storeArg(req.store)));
         case 'sessions.delete': return finish(T.RESULT, sessionsDelete(req.id, req.cwd, storeArg(req.store)));
         // (a copy into the store — its data follows as STDIN frames; and one read whole, for a fork into another folder)
