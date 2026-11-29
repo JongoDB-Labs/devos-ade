@@ -697,6 +697,8 @@ docker events --filter "label=com.docker.compose.project=$PROJECT" --filter type
   --filter event=create --filter event=start --filter event=die --filter event=destroy --filter event=health_status \
   --format '{{.TimeNano}}|{{index .Actor.Attributes "com.docker.compose.service"}}|{{.Action}}' > "$LOGS/update-events.log" 2>&1 &
 EV_PID=$!
+# (the model check's fingerprint before the update: what its answers depend on — lib/commands.sh probe_fingerprint; compared, never printed)
+PROBE_FP_BEFORE="$(sed -n 's/^fingerprint=//p' "$STACK/.state/models/probe.mark" 2>/dev/null)"
 UPD_T0="$(now)"
 nonce="$(openssl rand -hex 16)"
 mkdir -p "$STACK/.state/requests"
@@ -836,9 +838,29 @@ fi
 while IFS="$(printf '\t')" read -r l t; do say "step  ${t:-?}  $l"; done < "$OUT/steps.tsv"
 UPD_S=$((UPD_T1 - UPD_T0))
 check update-time-bound "$([ "$UPD_S" -le "$UPGRADE_COLD_MAX_S" ] && echo 0 || echo 1)" "Update now took ${UPD_S}s from the request to the helper's end (bound ${UPGRADE_COLD_MAX_S}s; the first update to this code runs every step)"
+# The model check again (JON-1239): an update checks the models again only when what their answers depend on changed — the
+# fingerprint (LiteLLM's pin, the probe's code, the catalog, the AWS key's lines) — as a new LiteLLM does; never with the same one.
+# Its two steps (LiteLLM started on the full catalog, the check) are bounded on their own (UPGRADE_RECHECK_MAX_S) and left out
+# of the prepared bound below; LiteLLM's start on the models found stays in it (any new LiteLLM image is started once).
+UPGRADE_RECHECK_MAX_S="${UPGRADE_RECHECK_MAX_S:-120}"
+step_secs() { case "$1" in *m*s) echo $(( 10#${1%%m*} * 60 + 10#$(printf '%s' "${1#*m}" | tr -d s) )) ;; *s) echo $(( 10#${1%s} )) ;; *) echo 0 ;; esac; }
+RECHECK_S=0; RECHECK_RAN=0
+while IFS="$(printf '\t')" read -r l t; do
+  case "$l" in 'LiteLLM (full catalog, for probing)' | 'Model check')
+    case "$t" in [0-9]*s) RECHECK_RAN=1; RECHECK_S=$((RECHECK_S + $(step_secs "$t"))) ;; esac ;;
+  esac
+done < "$OUT/steps.tsv"
+PROBE_FP_AFTER="$(sed -n 's/^fingerprint=//p' "$STACK/.state/models/probe.mark" 2>/dev/null)"
+# (checked when it ran: a kept check may rewrite a mark of an older formula with today's fingerprint, and a release from before
+# the mark has none — then it is due)
+if [ "$RECHECK_RAN" = 1 ]; then
+  check model-check-only-when-due "$({ [ -z "$PROBE_FP_BEFORE" ] || [ "$PROBE_FP_BEFORE" != "$PROBE_FP_AFTER" ]; } && echo 0 || echo 1)" "the update checked the models again (${RECHECK_S}s), and what their answers depend on had changed (the fingerprint moved)"
+  check model-check-time-bound "$([ "$RECHECK_S" -le "$UPGRADE_RECHECK_MAX_S" ] && echo 0 || echo 1)" "the model check again took ${RECHECK_S}s (bound ${UPGRADE_RECHECK_MAX_S}s)"
+fi
 if [ "$PREPARED" = 1 ]; then
-  # an Update now on a release prepared ahead: the tighter bound, the job says so, and what was prepared is cleaned up
-  check prepared-update-time-bound "$([ "$UPD_S" -le "$UPGRADE_PREPARED_MAX_S" ] && echo 0 || echo 1)" "Update now on a prepared release took ${UPD_S}s (bound ${UPGRADE_PREPARED_MAX_S}s)"
+  # an Update now on a release prepared ahead: the tighter bound (the model check again, when due, timed apart above), the job
+  # says so, and what was prepared is cleaned up
+  check prepared-update-time-bound "$([ $((UPD_S - RECHECK_S)) -le "$UPGRADE_PREPARED_MAX_S" ] && echo 0 || echo 1)" "Update now on a prepared release took ${UPD_S}s$([ "$RECHECK_RAN" = 1 ] && echo ", $((UPD_S - RECHECK_S))s without the model check again")"" (bound ${UPGRADE_PREPARED_MAX_S}s)"
   check prepared-apply-said "$(grep -q 'update: prepared ahead' "$LOGS/update-job.log" && echo 0 || echo 1)" "the job's log says the release was prepared ahead"
   check prepared-no-prepare-steps "$(grep -q '==> Prepare: ' "$LOGS/update-job.log" && echo 1 || echo 0)" "no Prepare step in the job: it was done before the click"
   check prepared-cleaned-up "$([ ! -f "$STACK/.state/update/prepare/state" ] && ! docker image inspect "${PROJECT}-prep/portal:local" >/dev/null 2>&1 && echo 0 || echo 1)" "the record and the ${PROJECT}-prep names are gone after the update"
