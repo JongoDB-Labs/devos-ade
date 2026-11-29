@@ -658,16 +658,21 @@ test('mediaOf: magic numbers; git.file {text: true} says media from the real con
   assert.equal(coded.mediaOf(T('BM')), 'image');
   assert.equal(coded.mediaOf(B(0, 0, 1, 0, 1, 0)), 'image');
   assert.equal(coded.mediaOf(T('II*\0')), 'image');
-  assert.equal(coded.mediaOf(T('wOF2')), 'font');
+  assert.equal(coded.mediaOf(Buffer.concat([Buffer.from('wOF2'), B(0, 1, 0, 0), Buffer.alloc(8)])), 'font');
   assert.equal(coded.mediaOf(B(0, 1, 0, 0, 0)), 'font');
   assert.equal(coded.mediaOf(T('OTTO')), 'font');
-  assert.equal(coded.mediaOf(Buffer.concat([Buffer.alloc(4), Buffer.from('ftypisom')])), 'video');
+  assert.equal(coded.mediaOf(Buffer.concat([B(0, 0, 0, 0x18), Buffer.from('ftypisom'), Buffer.alloc(4)])), 'video');
   assert.equal(coded.mediaOf(B(0x1a, 0x45, 0xdf, 0xa3)), 'video');
-  assert.equal(coded.mediaOf(T('ID3')), 'audio');
+  assert.equal(coded.mediaOf(Buffer.concat([Buffer.from('ID3'), B(4, 0, 0, 0, 0, 0, 0x7f, 0x7f)])), 'audio');
+  assert.equal(coded.mediaOf(Buffer.concat([B(0xff, 0xfb, 0x90, 0x00), Buffer.alloc(8)])), 'audio');
+  assert.equal(coded.mediaOf(Buffer.concat([Buffer.from('BM'), Buffer.alloc(14)])), 'image');
   assert.equal(coded.mediaOf(T('OggS')), 'audio');
   assert.equal(coded.mediaOf(T('fLaC')), 'audio');
   assert.equal(coded.mediaOf(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE')])), 'audio');
   for (const x of ['%PDF-1.7', 'PK\x03\x04', 'SQLite format 3\0', 'RIFF\0\0\0\0AVI ', '']) assert.equal(coded.mediaOf(T(x)), null, x);
+  // text that starts like a weak signature is not media
+  for (const x of ['BMW,make,model\n1,2,3\n', 'ID3 tags list\nmore\n', 'OTTO von Bismarck\n', 'GIF8 notes here\n', 'fLaC is a codec\n', 'OggS is a container\n', 'wOFF notes are here\n', 'xxxxftyp is a box name'])
+    assert.equal(coded.mediaOf(Buffer.from(x)), null, x);
   baseRepo();
   const png = Buffer.concat([B(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0), Buffer.alloc(40, 7)]);
   const ask = async (req) => { const r = await coded.gitFile(noop, req, O); return r.media; };

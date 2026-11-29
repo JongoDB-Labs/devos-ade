@@ -456,3 +456,13 @@ test('a whole small file: a non-media binary with a short heuristic secret pause
   const ok = fakeGit({ untracked: [{ path: 'ff.png' }], binary: ['ff.png'], lines: { 'ff.png': [ff] }, answer: (o) => (o.text === true ? { files: [entry('ff.png', [ff])], media: 'image' } : undefined) });
   assert.equal((await autoCommit({ git: ok, repo: '' })).committed, true);
 });
+
+test('an untracked text file over the cap that starts like a weak media signature ("BMW,") pauses: no NUL in what was read', async () => {
+  const csv = Buffer.from('BMW,make,model\n'.repeat(20000));
+  const git = fakeGit({ untracked: [{ path: 'cars.csv' }], answer: (o) => (o.text === true
+    ? { files: [entry('cars.csv', csv.subarray(0, 256 << 10).toString('latin1').split('\n'), { cut: true })], truncated: true, media: 'image' }
+    : { files: [], truncated: true }) });
+  const out = await autoCommit({ git, repo: '' });
+  assert.equal(out.committed, false);
+  assert.match(out.paused, /cars\.csv could not be checked for secrets/);
+});

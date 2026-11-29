@@ -118,7 +118,8 @@ async function asText(git, repo, scope, path) {
   if (!got || got.bad) return unchecked(ascii(path));
   const found = scanAdded(got, text.media);
   if (found.length) return hit(ascii(path), found[0].kind);
-  return MEDIA.includes(text.media) ? null : unchecked(ascii(path));
+  // (media committed unread needs real binary data in what WAS read: a NUL; a text file with a weak signature, a CSV starting "BMW,", pauses)
+  return MEDIA.includes(text.media) && addedText(got).includes('\0') ? null : unchecked(ascii(path));
 }
 async function checkedFile(git, repo, req, want = [], first = null) {
   const answer = first ?? await git.file(repo, req);

@@ -2848,16 +2848,24 @@ export async function gitLog({ git = GIT, deadlineMs = GIT_PANEL_DEADLINE, root 
 
 // mediaOf(head) -> 'image' | 'font' | 'audio' | 'video' | null: what a file is by its first bytes (magic numbers; pure). Only media is
 // committed by the Code page's auto-commit when it could not be read whole (JON-1149): a database or an archive is not.
+const b4 = (h, o, v) => h.length >= o + v.length && v.every((x, i) => h[o + i] === x);
 export function mediaOf(h) {
   if (!Buffer.isBuffer(h) || h.length < 4) return null;
   const at = (o, str) => h.length >= o + str.length && h.toString('latin1', o, o + str.length) === str;
   const b = (...v) => v.every((x, i) => h[i] === x);
-  if (b(0x89, 0x50, 0x4e, 0x47) || b(0xff, 0xd8, 0xff) || at(0, 'GIF8') || (at(0, 'RIFF') && at(8, 'WEBP')) || at(0, 'BM') || b(0, 0, 1, 0)
+  // (a signature short or text-like enough to start a text file -- "BMW,..." a CSV, "ID3 tags" a note -- is checked a second time, in the bytes that follow)
+  const zero = (from, to) => h.length >= to && [...h.subarray(from, to)].every((x) => x === 0);
+  const bmp = at(0, 'BM') && zero(6, 10);
+  const gif = at(0, 'GIF8') && (at(4, '7a') || at(4, '9a'));
+  if (b(0x89, 0x50, 0x4e, 0x47) || b(0xff, 0xd8, 0xff) || gif || (at(0, 'RIFF') && at(8, 'WEBP')) || bmp || b(0, 0, 1, 0)
     || at(0, 'II*\0') || at(0, 'MM\0*')) return 'image';
-  if (at(0, 'wOFF') || at(0, 'wOF2') || b(0, 1, 0, 0) || at(0, 'OTTO')) return 'font';
-  if (at(4, 'ftyp')) return 'video';
-  if (b(0x1a, 0x45, 0xdf, 0xa3)) return 'video';
-  if (at(0, 'ID3') || b(0xff, 0xfb) || b(0xff, 0xf3) || b(0xff, 0xf2) || (at(0, 'RIFF') && at(8, 'WAVE')) || at(0, 'OggS') || at(0, 'fLaC')) return 'audio';
+  const woff = (at(0, 'wOFF') || at(0, 'wOF2')) && (b4(h, 4, [0, 1, 0, 0]) || at(4, 'OTTO') || at(4, 'true'));
+  if (woff || b(0, 1, 0, 0) || (at(0, 'OTTO') && h.length > 4 && h[4] === 0)) return 'font';
+  const ftyp = at(4, 'ftyp') && h.length >= 12 && h.readUInt32BE(0) >= 8 && h.readUInt32BE(0) <= 256 && [...h.subarray(8, 12)].every((x) => x >= 0x20 && x <= 0x7e);
+  if (ftyp || b(0x1a, 0x45, 0xdf, 0xa3)) return 'video';
+  const mp3 = h[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(h[1]) && h.length > 2 && (h[2] >> 4) !== 0xf && ((h[2] >> 2) & 3) !== 3;
+  const id3 = at(0, 'ID3') && h.length >= 10 && [2, 3, 4].includes(h[3]) && [...h.subarray(6, 10)].every((x) => x < 0x80);
+  if (id3 || mp3 || (at(0, 'RIFF') && at(8, 'WAVE')) || (at(0, 'OggS') && h.length > 4 && h[4] === 0) || (at(0, 'fLaC') && h.length > 4 && (h[4] & 0x7f) === 0)) return 'audio';
   return null;
 }
 // the first 16 bytes of the working file (never through a link), or null
@@ -2901,6 +2909,7 @@ export async function gitFile(send, req, { git = GIT, deadlineMs = GIT_PANEL_DEA
     return true;
   } });
   if (!r.stopped && (r.timedOut || r.code !== 0)) return { repo: false, reason: r.timedOut ? GIT_REASONS.diffNoAnswer : `git diff: ${gitWhy(r)}` };
+  // (the head is read apart from the patch: a file changed between the two is seen again by the auto-commit's last look at the index; accepted)
   let media, said = asText || scope === 'snapshot';
   if (said) {
     let head = null;
