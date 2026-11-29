@@ -2745,6 +2745,14 @@ def ui_keep_uncommitted_work(ctx):
         st, refs = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/git/refs/devos/snapshots")
         return refs if st == 200 and isinstance(refs, list) else []
 
+    def heads():
+        """The server's branches as git has them, {name: commit} (the branch list of Forgejo's own database is filled in a while
+        after a push: read right after one, it may not have main yet)."""
+        st, refs = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/git/refs/heads")
+        if st != 200 or not isinstance(refs, list):
+            return {}
+        return {r["ref"][len("refs/heads/"):]: r["object"]["sha"] for r in refs if str(r.get("ref", "")).startswith("refs/heads/")}
+
     def push_and_wait(pid, want, secs=90):
         """Push now (which keeps the snapshot too) until the snapshot ref is the commit `want` says (a function of the refs), or fail."""
         end, last = time.time() + secs, []
@@ -2768,8 +2776,9 @@ def ui_keep_uncommitted_work(ctx):
         while time.time() < end and checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/contents/base.txt?ref=main")[0] != 200:
             time.sleep(2)
         expect(checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/contents/base.txt?ref=main")[0] == 200, "the base commit did not reach the server")
-        st, br0 = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/branches")
-        main_sha0 = next(b["commit"]["id"] for b in br0 if b["name"] == "main")
+        h0 = heads()
+        expect(list(h0) == ["main"], f"the server's branches after the base commit: {h0}")
+        main_sha0 = h0["main"]
         expect(not snapshot_refs(), "a clean tree has a snapshot")
         expect(keep_view(pid).get("snapshot") is None, "a clean tree says something is kept")
         # the work: an edit of a tracked file, a new file, a .env and a file holding a token — none of it committed
@@ -2787,8 +2796,8 @@ def ui_keep_uncommitted_work(ctx):
         for name in (".env", "leak.txt"):
             expect(got(name, snap)[0] == 404, f"{name} is in the snapshot")
         expect(got("new.txt", "main")[0] == 404, "the uncommitted file is on main")
-        st, br1 = checks_git.forgejo(ctx, "GET", f"/api/v1/repos/{owner}/{d}/branches")
-        expect([b["name"] for b in br1] == ["main"] and br1[0]["commit"]["id"] == main_sha0, f"a branch of the server moved or appeared: {br1}")
+        h1 = heads()
+        expect(h1 == {"main": main_sha0}, f"a branch of the server moved or appeared: {h1}")
         v = keep_view(pid)
         expect(v.get("snapshot") and v["snapshot"]["branch"] == "main", f"the project does not say it keeps the work: {v.get('snapshot')}")
         left = " | ".join(v.get("snapLeft") or [])
@@ -2800,6 +2809,9 @@ def ui_keep_uncommitted_work(ctx):
         page.keyboard.press("Control+Shift+G")
         see(page.get_by_test_id("keep-snapshot")).to_contain_text("Uncommitted work kept", timeout=60000)
         see(page.get_by_test_id("keep-snapshot-left")).to_contain_text(".env", timeout=30000)
+        # (on screen, not only in the page: the shot must show it)
+        see(page.get_by_test_id("keep-snapshot")).to_be_visible()
+        see(page.get_by_test_id("keep-snapshot-left")).to_be_visible()
         shot(page, "ku1-code-git-panel-uncommitted-work-kept")
         # a later edit replaces the ref: one ref, a new commit
         put("new.txt", "a new file, edited again\n")
