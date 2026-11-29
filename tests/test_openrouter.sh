@@ -269,7 +269,7 @@ test_owui_sync_batches_creates_updates_and_deletes() {
   # llama: a user renamed it and added a tag (kept); openrouter/free: up to date (own icon); old one: ours, gone → deleted;
   # user/own: not ours → untouched.
   OWUI_BASE='[{"id":"or/meta-llama/llama-3.3-70b-instruct","name":"My Llama","params":{"temperature":0.2},"meta":{"description":"old","tags":[{"name":"OpenRouter"},{"name":"mine"}],"bedrock_now":"openrouter"}},
- {"id":"or/openrouter/free","name":"Free Models Router · OpenRouter","meta":{"profile_image_url":"https://example.test/own.png","description":"OpenRouter · free · 200K context · free models may log prompts (see OpenRouter privacy settings)","tags":[{"name":"OpenRouter"},{"name":"Free"},{"name":"openrouter"}],"bedrock_now":"openrouter"}},
+ {"id":"or/openrouter/free","name":"Free Models Router · OpenRouter","meta":{"profile_image_url":"https://example.test/own.png","description":"OpenRouter · free · 200K context · free models may log prompts (see OpenRouter privacy settings)","tags":[{"name":"OpenRouter"},{"name":"Free"},{"name":"openrouter"}],"devos_ade":"openrouter"}},
  {"id":"or/old/model","name":"x · OpenRouter","meta":{"bedrock_now":"openrouter"}},
  {"id":"or/user/own","name":"mine","meta":{}}]'
   out="$(openrouter_sync_owui 2>&1)"
@@ -292,7 +292,7 @@ test_owui_sync_creates_in_chunks_and_no_change_is_one_get() {
   imp="$(grep '^POST /api/v1/models/import ' "$TMP/owui" | cut -d' ' -f3-)"
   assert_eq "$(printf '%s' "$imp" | python3 -c 'import json, sys
 m = json.load(sys.stdin)["models"]; d = [x for x in m if x["id"] == "or/google/gemma-4-31b-it:free"][0]
-print(len(m), d["name"], d["base_model_id"], d["meta"]["bedrock_now"], d["access_grants"][0]["principal_id"])')" \
+print(len(m), d["name"], d["base_model_id"], d["meta"]["devos_ade"], d["access_grants"][0]["principal_id"])')" \
     "7 Gemma 4 31B (free) · OpenRouter None openrouter *"
   # Feed back what was created: the next run is one GET + one diff, no POSTs.
   OWUI_BASE="$(printf '%s' "$imp" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["models"]))')"; export OWUI_BASE
@@ -311,6 +311,35 @@ test_owui_sync_after_remove_cleans_up_only_with_marker() {
   openrouter_sync_owui 2>/dev/null
   assert_contains "$(cat "$TMP/owui")" 'POST /api/v1/models/model/delete {"id": "or/a/b"}'
   [ ! -e "$STATE_DIR/openrouter-owui-synced" ]
+}
+
+# The marker's old spelling (meta.bedrock_now, up to v0.84.0): an entry that carries it is ours (re-marked as meta.devos_ade, the
+# old key dropped), one that carries both keeps the new, and a model of the user's is never touched or deleted.
+test_owui_sync_moves_the_old_marker_to_the_new_name() {
+  _with_cache 'OPENROUTER_MODELS=or/openrouter/free,or/meta-llama/llama-3.3-70b-instruct
+'
+  _stub_owui || return $?
+  OWUI_BASE='[{"id":"or/openrouter/free","name":"Free Models Router · OpenRouter","meta":{"description":"OpenRouter · free · 200K context · free models may log prompts (see OpenRouter privacy settings)","tags":[{"name":"OpenRouter"},{"name":"Free"},{"name":"openrouter"}],"bedrock_now":"openrouter"}},
+ {"id":"or/meta-llama/llama-3.3-70b-instruct","name":"Llama","meta":{"bedrock_now":"openrouter","devos_ade":"openrouter"}},
+ {"id":"or/gone/old","name":"x · OpenRouter","meta":{"bedrock_now":"openrouter"}},
+ {"id":"or/gone/new","name":"y · OpenRouter","meta":{"devos_ade":"openrouter"}},
+ {"id":"or/user/own","name":"mine","meta":{"bedrock_now":"someone else"}},
+ {"id":"mine/own","name":"mine","meta":{"bedrock_now":"openrouter"}},
+ {"id":"or/mine/plain","name":"plain","meta":{}}]'
+  out="$(openrouter_sync_owui 2>&1)"
+  imp="$(grep '^POST /api/v1/models/import ' "$TMP/owui" | cut -d' ' -f3-)"
+  assert_eq "$(printf '%s' "$imp" | python3 -c 'import json, sys
+for d in sorted(json.load(sys.stdin)["models"], key=lambda m: m["id"]): print(d["id"], d["meta"].get("devos_ade"), "bedrock_now" in d["meta"])')" \
+"or/meta-llama/llama-3.3-70b-instruct openrouter False
+or/openrouter/free openrouter False"
+  assert_contains "$(cat "$TMP/owui")" 'POST /api/v1/models/model/delete {"id": "or/gone/old"}'
+  assert_contains "$(cat "$TMP/owui")" 'POST /api/v1/models/model/delete {"id": "or/gone/new"}'
+  assert_eq "$(grep -c '/api/v1/models/model/delete' "$TMP/owui")" 2
+  assert_not_contains "$(cat "$TMP/owui")" "or/user/own"; assert_not_contains "$(cat "$TMP/owui")" "mine/own"; assert_not_contains "$(cat "$TMP/owui")" "or/mine/plain"
+  # fed back: nothing is left to change
+  OWUI_BASE="$(printf '%s' "$imp" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["models"]))')"; export OWUI_BASE
+  : > "$TMP/owui"; out="$(openrouter_sync_owui 2>&1)"
+  assert_contains "$out" "0 updated, 2 unchanged, 0 removed"
 }
 
 # --- logos ---

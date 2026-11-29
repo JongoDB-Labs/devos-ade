@@ -1076,7 +1076,7 @@ OPENWEBUI_API_KEY=sk-ow
   imp="$(grep '^POST /api/v1/models/import ' "$TMP/owui" | cut -d' ' -f3-)"
   assert_eq "$(printf '%s' "$imp" | python3 -c 'import json, sys
 m = {x["id"]: x for x in json.load(sys.stdin)["models"]}
-print(m["xl/qwen3.8-27b"]["name"], [t["name"] for t in m["xl/qwen3.8-27b"]["meta"]["tags"]], m["xl/gpt-5-mini"]["name"], m["xl/gpt-5-mini"]["meta"]["bedrock_now"])')" \
+print(m["xl/qwen3.8-27b"]["name"], [t["name"] for t in m["xl/qwen3.8-27b"]["meta"]["tags"]], m["xl/gpt-5-mini"]["name"], m["xl/gpt-5-mini"]["meta"]["devos_ade"])')" \
     "My Qwen ['Experiential Labs', 'Qwen', 'mine'] gpt-5-mini · Experiential Labs explabs"
   assert_contains "$(cat "$TMP/owui")" 'POST /api/v1/models/model/delete {"id": "xl/old-model"}'
   assert_not_contains "$(cat "$TMP/owui")" "or/a/b"; assert_not_contains "$(cat "$TMP/owui")" "xl/hand-made"

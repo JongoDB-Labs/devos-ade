@@ -363,11 +363,11 @@ _or_cost_prices_sum() { openrouter_cost_prices_entries | cksum; }
 # Python run inside the open-webui container by openrouter_sync_owui (and lib/explabs.sh explabs_sync_owui). stdin:
 # openrouter_owui_models lines, a "---icons---" line, or_icon_lines, a "---existing---" line, then GET
 # /api/v1/models/base JSON. argv[1]: our icon hashes (owui_our_icon_hashes). argv[2..5], whose entries these are
-# (OpenRouter's without them): the meta.bedrock_now marker, the id prefix, the name suffix and the comma list of the
+# (OpenRouter's without them): the meta.devos_ade marker (meta.bedrock_now up to v0.84.0: still read as ours, and moved to the new name when the entry is written; dropping that read is for a later release), the id prefix, the name suffix and the comma list of the
 # tags the sync owns. stdout: "IMPORT <json>" lines (POST /api/v1/models/import bodies, ≤100 models each: new entries
 # and changed ones as complete objects), 'DELETE {"id": …}' lines (our entries with that prefix that are no longer
 # offered; the JSON is the POST body for /api/v1/models/model/delete, posted as it is) and one "UNCHANGED <n>" line.
-# Our entries carry meta.bedrock_now="openrouter" (or argv[2]); only those are ever deleted. A user's own name
+# Our entries carry meta.devos_ade="openrouter" (or argv[2]); only those are ever deleted. A user's own name
 # (anything not ending in " · OpenRouter", or argv[4]), extra tags, params, knowledge and access grants are kept. The
 # logo is set while the icon is unset, Open WebUI's default or one of ours (a data: URI whose sha256 is in argv[1]);
 # an icon the user picked stays.
@@ -400,7 +400,7 @@ for line in want_txt.splitlines():
     tag_list = [{"name": t} for t in tags.split(",") if t]
     cur = by_id.get(mid)
     if cur is None:
-        meta = {"description": desc, "tags": tag_list, "bedrock_now": MARK}
+        meta = {"description": desc, "tags": tag_list, "devos_ade": MARK}
         if icon:
             meta["profile_image_url"] = icon
         out.append({"id": mid, "name": name, "base_model_id": None, "params": {}, "access_grants": public, "is_active": True,
@@ -410,7 +410,8 @@ for line in want_txt.splitlines():
     before = json.dumps(d, sort_keys=True)
     meta = d["meta"] = d.get("meta") if isinstance(d.get("meta"), dict) else {}
     meta["description"] = desc
-    meta["bedrock_now"] = MARK
+    meta.pop("bedrock_now", None)
+    meta["devos_ade"] = MARK
     cn = d.get("name") or ""
     if cn in ("", mid) or cn.endswith(SUFFIX):
         d["name"] = name
@@ -428,7 +429,7 @@ for m in existing:
     if not isinstance(m, dict):
         continue
     mid, meta = str(m.get("id") or ""), m.get("meta") if isinstance(m.get("meta"), dict) else {}
-    if mid.startswith(PREFIX) and meta.get("bedrock_now") == MARK and mid not in wanted:
+    if mid.startswith(PREFIX) and MARK in (meta.get("devos_ade"), meta.get("bedrock_now")) and mid not in wanted:
         print("DELETE " + json.dumps({"id": mid}))
 print("UNCHANGED %d" % unchanged)'
 
