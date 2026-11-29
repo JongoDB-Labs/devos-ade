@@ -5,6 +5,7 @@ remote access unless REMOTE_TERMINAL=true, and the portal offers the tab only wh
 import html
 import json
 import re
+import time
 from dataclasses import replace
 
 import httpx
@@ -179,6 +180,15 @@ def test_local_session_alone_auto_unlocks_the_terminal(tc):
     assert verify(tc, {COOKIE: tok, TERMINAL_COOKIE: ut}).status_code == 200
     # not a browser navigation (the WebSocket, an XHR) with only the session: a bare 401 (waits for the nav to set it)
     assert verify(tc, {COOKIE: tok}, WS).status_code == 401
+    # a subresource (an <img> same-site content embeds), not a top-level navigation -> refused, never minted (JON-1142,
+    # as the Code page's: the guard is shared, session_unlock). Each half of the guard on its own: the mode, then the
+    # destination
+    for mode, dest in (("no-cors", "image"), ("navigate", "image"), ("no-cors", "empty")):
+        r = tc.get("/auth/terminal-session-unlock", params={"next": "/"},
+                   headers={"Host": TERM_HOST, "Origin": TERM, "X-Portal-Proxy": PROXY,
+                            "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest, "Cookie": f"{COOKIE}={tok}"})
+        tc.cookies.clear()
+        assert r.status_code == 403 and _cookie(r, TERMINAL_COOKIE) is None, (mode, dest)
     # the loop-guard fallback still shows the password form, with its CSP
     r = verify(tc, {COOKIE: tok, "bn_su": "1"})
     assert r.status_code == 401 and "x-portal-user" not in r.headers
@@ -255,6 +265,32 @@ def test_unlock_expires_after_twelve_hours():
     now[0] += 2
     assert not unlocks.valid(tok)
     assert TERMINAL_MAX_AGE == 12 * 3600
+
+
+def test_an_unlock_is_bound_to_its_site():
+    # JON-1142 (from JON-1140): a local unlock never passes the remote password step-up, and a remote one is not a local
+    # one, for the terminal's unlocks and the Code page's alike; one app's unlock is never the other's, on either site
+    sessions = Sessions(SECRET, PW)
+    for app in ("terminal", "code"):
+        unlocks = TerminalUnlocks(SECRET, sessions, app=app)
+        local, remote = unlocks.issue(), unlocks.issue(remote=True)
+        assert unlocks.valid(local) and not unlocks.valid(local, remote=True), app
+        assert unlocks.valid(remote, remote=True) and not unlocks.valid(remote), app
+    term, code = TerminalUnlocks(SECRET, sessions), TerminalUnlocks(SECRET, sessions, app="code")
+    for site in (False, True):
+        assert not code.valid(term.issue(remote=site), remote=site) and not term.valid(code.issue(remote=site), remote=site)
+
+
+def test_an_unlock_signed_before_the_site_binding_is_local_only():
+    # (one signed before JON-1140 has no "r": it was minted on the local site, so it stays valid there for the rest of its
+    # 12 hours, and never on the remote site)
+    sessions = Sessions(SECRET, PW)
+    unlocks = TerminalUnlocks(SECRET, sessions)
+    legacy = unlocks._ser.dumps({"v": 1, "fp": sessions.fingerprint, "iat": time.time(), "u": ""})
+    assert unlocks.valid(legacy) and not unlocks.valid(legacy, remote=True)
+    # (and a payload that says the remote site, hand-signed the same way, is remote only: "r" is read, not assumed)
+    remote = unlocks._ser.dumps({"v": 1, "fp": sessions.fingerprint, "iat": time.time(), "u": "", "r": True})
+    assert unlocks.valid(remote, remote=True) and not unlocks.valid(remote)
 
 
 def test_unlock_tokens_are_signed_and_bound():

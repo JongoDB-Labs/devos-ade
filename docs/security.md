@@ -1227,6 +1227,17 @@ reaches is the container — with the three exceptions under *Threat model*.
   **Sign out** revokes it with every session. Caddy asks the web app on every request with
   `/auth/verify?app=terminal`, fixed in the Caddyfile, so no request header can turn it into another app's
   check; the unlock form posts only with the terminal host's own `Origin`.
+  **On this computer the web app session is enough** (local single sign-on, v0.59.1): a page load proven local — it came
+  through our own Caddy, which adds a secret header no browser can — with a valid session and no unlock is sent to
+  the terminal host's `/.bn/session-unlock`, which mints the same unlock without the password (the Code page's host
+  has its own). It mints only for a page load or a frame (`Sec-Fetch-Mode: navigate`, destination `document`,
+  `iframe` or none), never for an `<img>`, a script or a `fetch` (tested, each header on its own). Its unlock says it
+  is local and never passes the remote site's check, where the password is always asked again; an unlock signed
+  before v0.59.1, which says neither, counts as local only (tested).
+  *By design:* a frame may mint it, because the Code page frames its own terminal panel and previews. So a page on a
+  local site of this stack (a preview, say) could make your browser mint your own unlock in a hidden frame. That only
+  sets your own cookie, which no page can read; using it still needs the terminal host's own `Origin` for the
+  WebSocket (and the code host's for every change), which such a page cannot send. It gives that page nothing.
 - [x] **No other website can drive it, nothing else can reach it.** A WebSocket handshake — recognised by its
   `Sec-WebSocket-Key`/`Upgrade` headers or any spelling of the `/ws` path — must come with the terminal host's own
   `Origin`, checked twice: by the web app before Caddy proxies anything (a missing, foreign, web app or app Origin
