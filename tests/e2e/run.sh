@@ -1744,8 +1744,8 @@ JS
     # the Code page's sessions and the Terminal's shells (the terminal container) and in Chat (its sandbox), with no
     # container recreated. Each run starts the CLI as bn-coded does, through the launcher, over ACP, signed in with a made-up
     # token against a stand-in Code Assist server on the loopback (CODE_ASSIST_ENDPOINT), and reads the project off the
-    # loadCodeAssist and generateContent bodies it received; a control run without the project file shows no project, and an
-    # exported GOOGLE_CLOUD_PROJECT must lose to the setting (tests/e2e/gemini-project.py)
+    # loadCodeAssist and generateContent bodies it received; a control run without the project file shows no project, and in
+    # the Terminal's own way a project exported in the shell stays (the setting is the default; tests/e2e/gemini-project.py)
     t0="$(now)"; gp=e2e-gemini-proj-1663
     tid0="$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)"; sid0="$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)"
     if st config set GEMINI_CODE_ASSIST_PROJECT "$gp" > "$LOGS/gemini-project-set.log" 2>&1; then
