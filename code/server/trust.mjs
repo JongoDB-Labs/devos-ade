@@ -773,7 +773,7 @@ export function withheldText(d) {
 // bn-coded's own reasons for not showing a project's settings whole (project.settings' over: its fixed texts and the
 // shapes with its limits in them): as they are; anything else is the sandbox's words, apart (code/test checks every
 // over bn-coded writes matches)
-export const OVER = new RegExp('^(more than \\d+ MiB in all|too much to show|a folder that could not be read|folders more than \\d+ deep|more than \\d+ files'
+export const OVER = new RegExp('^(more than \\d+ MiB in all|too much to show|too many files to list|a folder that could not be read|folders more than \\d+ deep|more than \\d+ files'
   + '|a linked git worktree or a submodule( above it)? \\(Claude Code reads another checkout\'s configuration then\\))$');
 
 // The hash recorded for a part with nothing in it (Claude Code's, when only the other tools have files): never one a

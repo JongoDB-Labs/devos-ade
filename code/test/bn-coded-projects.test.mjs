@@ -1251,6 +1251,16 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
   const w = await call({ op: 'paths.plain', paths: [`${D}/src/a.js`, `${D}/.git/HEAD`] });
   assert.deepEqual(w.plain, [false, false]);
   assert.equal(w.why, 'workspace');
+  // a folder of this computer with no repository in it here: one around it on the computer would not be visible in
+  // the sandbox, so nothing is plain (JON-449: asked, not recorded — a note from the Mac would not change the verdict)
+  // (an earlier test made HOST a repository: with it, its own paths are plain; with its .git away, nothing is)
+  assert.deepEqual((await call({ op: 'paths.plain', root: HOST, paths: [`${HOST}/a.js`] })).plain, [true], 'a repository in it');
+  fs.renameSync(path.join(HOST, '.git'), path.join(HOST, '.git-away'));
+  try {
+    const h = await call({ op: 'paths.plain', root: HOST, paths: [`${HOST}/a.js`] });
+    assert.deepEqual(h.plain, [false]);
+    assert.equal(h.why, 'host-outer-repo');
+  } finally { fs.renameSync(path.join(HOST, '.git-away'), path.join(HOST, '.git')); }
   // refusals: a root that is not a project folder, too many paths, no list
   assert.ok((await call({ op: 'paths.plain', root: `${D}/link`, paths: [] })).error);
   assert.ok((await call({ op: 'paths.plain', root: D, paths: Array.from({ length: 201 }, () => `${D}/a`) })).error);

@@ -4175,7 +4175,7 @@ never reads, copies, keeps, passes on or relays a login.**
   plain files, as with Claude Code's own Accept edits: the watchlist shows a change to them only where it watches them
   (`package.json` when a hook runs package scripts). The Workspace itself has no trust step, so there every edit asks; a folder of this computer
   with no repository in it here asks too (a repository around it on your computer is not visible in the sandbox;
-  `./stack project` could note one when you add the folder — it does not yet). Then nothing is plain either while an
+  noting one when you add the folder would not change that, so it is not noted). Then nothing is plain either while an
   entry named like a guarded one (below) is a link in the project's folder, the git root, a folder between them or a
   folder on a path's way. A path is never plain inside another repository on its way — a folder below the project's
   with a `.git` (a vendored or nested repository, a submodule: git runs that one's hooks and config when you commit
