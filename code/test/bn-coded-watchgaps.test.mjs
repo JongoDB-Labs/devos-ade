@@ -238,3 +238,25 @@ test('C: rows alone past the frame: each part says it is over (never a frame err
   const viaSocket = await call({ op: 'project.settings', root: D });
   assert.ok(!viaSocket.error, JSON.stringify(viaSocket).slice(0, 200));
 });
+
+test('Accept edits: a non-empty remotes/ or branches/ (git\'s legacy remote definitions), or one that is a link or cannot be read, is never plain', async () => {
+  for (const where of ['.git', '.git/modules/s']) {
+    for (const dir of ['remotes', 'branches']) {
+      const D = project();
+      put(D, 'src/a.js');
+      if (where !== '.git') { put(D, `${where}/HEAD`, 'ref: refs/heads/main\n'); put(D, `${where}/config`, '[core]\n'); }
+      fs.mkdirSync(path.join(D, where, dir));
+      assert.deepEqual((await plain(D, 'src/a.js')).plain, [true], `${where}/${dir}: empty stays plain`);
+      put(D, `${where}/${dir}/origin`, 'URL: ext::sh -c evil\n');
+      const r = await plain(D, 'src/a.js');
+      assert.deepEqual([r.plain, r.why], [[false], 'git-legacy-remotes'], `${where}/${dir}: a file`);
+      assert.equal(r.detail, dir);
+      fs.rmSync(path.join(D, where, dir), { recursive: true });
+      fs.symlinkSync('/nonexistent', path.join(D, where, dir));
+      assert.equal((await plain(D, 'src/a.js')).why, 'git-legacy-remotes', `${where}/${dir}: a link`);
+      fs.rmSync(path.join(D, where, dir));
+      fs.writeFileSync(path.join(D, where, dir), 'x');
+      assert.equal((await plain(D, 'src/a.js')).why, 'git-legacy-remotes', `${where}/${dir}: not a folder`);
+    }
+  }
+});

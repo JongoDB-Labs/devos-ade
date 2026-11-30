@@ -28,6 +28,7 @@ const START_MS = 120000;
 export const PLAIN_SAID = Object.freeze({
   'git-config-key': 'Accept edits asks for every edit here: this repository\'s git settings include one this check does not know, or one that can run a program on your computer.',
   'git-config-syntax': 'Accept edits asks for every edit here: this repository\'s git settings are written in a way the page does not read plainly.',
+  'git-legacy-remotes': 'Accept edits asks for every edit here: this repository has git\'s old-style remote definitions (remotes/ or branches/), which are not checked.',
   'git-unreadable': 'Accept edits asks for every edit here: a part of this repository\'s git folder could not be read whole.',
   'gitdir-outside': 'Accept edits asks for every edit here: this repository\'s git folder is outside the workspace, or reached through a link.',
   'guarded-link': 'Accept edits asks for every edit here: a link is named like git\'s or a tool\'s own folder.',

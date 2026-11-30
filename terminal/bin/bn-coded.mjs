@@ -4374,6 +4374,19 @@ export function gitPlainVerdict(root, look = folderLook()) {
     const r = h ? hookTree(path.join(g, h), 0) : null;
     if (r) return r;
   }
+  // git's legacy remote definitions (remotes/ and branches/ of every git folder): a URL there is not held to gitUrlPlain as a
+  // config's remotes are — a folder with anything in it, or one that is a link or cannot be read, and nothing is plain
+  for (const g of gitDirs) {
+    for (const n of ['remotes', 'branches']) {
+      const c = child(g, n);
+      if (c === null) return deny('git-legacy-remotes', n);
+      if (c === '') continue;
+      const q = path.join(g, c);
+      let st, list;
+      try { st = fs.lstatSync(q); list = st.isDirectory() ? fs.readdirSync(q) : null; } catch { return deny('git-legacy-remotes', n); }
+      if (list === null || list.length > 0) return deny('git-legacy-remotes', n);
+    }
+  }
   // (and the folders hook managers use by default, whether or not a config here names them: a core.hooksPath in your
   // computer's own git config — which the sandbox never sees — may)
   for (const v of ['.githooks', '.husky', '.husky/_']) if (!hookPaths.includes(v)) hookPaths.push(v);
@@ -4419,7 +4432,7 @@ function folderLook() {
 // git folder leads out of the workspace; a link named like a guarded entry; a link in a folder git runs hooks from;
 // another repository (or what would become one) on the path's way; the Workspace itself; a folder of this computer
 // whose repository is not visible; a path too deep; past the request's time
-export const PLAIN_WHY = Object.freeze(['git-config-key', 'git-config-syntax', 'git-unreadable', 'gitdir-outside', 'guarded-link', 'hook-link', 'nested-repo',
+export const PLAIN_WHY = Object.freeze(['git-config-key', 'git-config-syntax', 'git-unreadable', 'git-legacy-remotes', 'gitdir-outside', 'guarded-link', 'hook-link', 'nested-repo',
   'workspace', 'host-outer-repo', 'too-deep', 'timeout']);
 // paths.plain {root, paths} -> {plain: [bool], why?, detail?, each?: [code|null]}: whether each path an agent says its
 // change touches may be changed without asking (the page's Accept edits). Nothing is plain — why: a PLAIN_WHY code,
