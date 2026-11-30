@@ -6,6 +6,22 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.87.1] - 2026-11-30
+
+### Fixed
+
+- **Chat's "Who answers" bar no longer draws one thing over another.** With a tool such as Grok Build open in Chat,
+  its description started inside the folder menu ("in the workspace") and covered its text. While another choice
+  waited on its button, the folder menu could also run past the bar's edge on a tablet, or be squeezed to a sliver on
+  a phone. When the bar is full, the descriptions now give way first, then the menus and "Open it in …", each down to
+  a width that still reads. On a phone, the labels make way while a button shows, and a choice waiting on its button
+  hides the folder menu until you make or undo it. "Open it in …" shows its whole text when you point at it.
+  (JON-1689)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.87.0] - 2026-11-30
 
 ### Added
