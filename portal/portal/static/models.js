@@ -11,6 +11,7 @@
   const PROV = { bedrock: "Bedrock", openrouter: "OpenRouter", explabs: "Experiential Labs", local: "On this computer", server: "Model server" };
   const PROVS = ["bedrock", "openrouter", "explabs", "local", "server"];
   const KIND = { image: "Image", video: "Video", speech: "Speech", embedding: "Embedding", rerank: "Rerank", other: "Other" };
+  const viewShown = {};  // provider -> how many view-only rows are drawn (PAGE at a time)
   const viewOpen = {};   // provider -> its "to view only" list is open (kept across a redraw)
   const COMPAT = { works: "Works with Claude Code", "chat-only": "Chat only", fails: "Fails in Claude Code", untested: "Not tested with Claude Code" };
   const PAGE = 60;   // rows drawn at a time ("Show more" adds as many)
@@ -272,21 +273,38 @@
   function viewOnly(k, items) {
     const n = items.length, id = `mb-view-${k}`, wrap = el("div", { class: "mb-view" });
     const btn = el("button", { type: "button", class: "quiet mb-view-toggle", "data-testid": `mb-view-toggle-${k}`, "aria-expanded": "false", "aria-controls": id });
-    const list = el("ul", { class: "mb-list mb-view-list", id, "data-testid": `mb-view-list-${k}`, "aria-label": `${PROV[k]} models to view only`, hidden: "" },
-      ...items.map((v) => el("li", { class: "mb-view-row", "data-id": v.id, "data-provider": k },
-        el("p", { class: "mb-name" }, el("span", { class: "mb-title", text: v.name }), v.vendor ? el("span", { class: "note mb-vendor", text: v.vendor }) : null),
-        el("p", { class: "mb-id" }, el("code", { text: v.id })),
-        el("p", { class: "mb-facts" }, el("span", { class: "badge", "data-testid": "mb-view-kind", text: KIND[v.kind] || "Other" }), el("span", { class: "mb-price", text: viewPrice(v) })))));
+    const list = el("ul", { class: "mb-list mb-view-list", id, "data-testid": `mb-view-list-${k}`, "aria-label": `${PROV[k]} models to view only`, hidden: "" });
+    const rowOf = (v) => el("li", { class: "mb-view-row", "data-id": v.id, "data-provider": k, tabindex: "-1" },
+      el("p", { class: "mb-name" }, el("span", { class: "mb-title", text: v.name }), v.vendor ? el("span", { class: "note mb-vendor", text: v.vendor }) : null),
+      el("p", { class: "mb-id" }, el("code", { text: v.id })),
+      el("p", { class: "mb-facts" }, el("span", { class: "badge", "data-testid": "mb-view-kind", text: KIND[v.kind] || "Other" }), el("span", { class: "mb-price", text: viewPrice(v) })));
+    const more = el("button", { type: "button", class: "quiet mb-view-more", "data-testid": `mb-view-more-${k}`, hidden: "" });
+    // rows are built only once the list is opened, PAGE at a time; a redraw of an open list draws the pages it had
+    const draw = () => {
+      const upto = Math.min(viewShown[k] || PAGE, n);
+      list.replaceChildren(...items.slice(0, upto).map(rowOf));
+      more.hidden = upto >= n;
+      more.textContent = `Show ${Math.min(PAGE, n - upto)} more`;
+    };
+    more.addEventListener("click", () => {
+      const had = list.children.length;
+      viewShown[k] = Math.min((viewShown[k] || PAGE) + PAGE, n);
+      draw();
+      const first = list.children[had];
+      if (first) first.focus();   // (the button may vanish: the first new row takes the focus)
+    });
     const intro = el("p", { class: "note mb-view-intro", hidden: "", text: "These are not chat models, so they cannot be added to your pickers. They are listed so you can see what they cost." });
     const set = (open) => {
       viewOpen[k] = open;
       btn.setAttribute("aria-expanded", String(open));
       btn.textContent = `${open ? "Hide" : "Show"} the ${n} model${n === 1 ? "" : "s"} to view only`;
+      if (open && !list.children.length) draw();
       list.hidden = intro.hidden = !open;
+      if (!open) more.hidden = true; else more.hidden = Math.min(viewShown[k] || PAGE, n) >= n;
     };
     btn.addEventListener("click", () => set(!viewOpen[k]));
     set(!!viewOpen[k]);
-    wrap.append(btn, intro, list);
+    wrap.append(btn, intro, list, more);
     return wrap;
   }
 

@@ -843,6 +843,7 @@ def model_browser_view_only(ctx):
     expect(toggle.get_attribute("aria-expanded") == "false", "the view-only list is not closed by default")
     see(lst).to_be_hidden()
     expect(f"{len(view)} model" in toggle.inner_text(), f"the button says {toggle.inner_text()!r}, {len(view)} models expected")
+    expect(lst.locator(".mb-view-row").count() == 0, "view-only rows are in the DOM before the list was first opened")
     # keyboard: focus the button, Enter opens it
     toggle.focus()
     page.keyboard.press("Enter")
@@ -858,7 +859,18 @@ def model_browser_view_only(ctx):
         see(first).to_be_visible()
         see(first.locator('[data-testid="mb-view-kind"]')).to_be_visible()
         n = lst.locator(".mb-view-row").count()
-        expect(n == len(view), f"{n} rows drawn, {len(view)} expected")
+        want = min(len(view), PAGE_ROWS if w == 1440 else 2 * PAGE_ROWS)   # (at 390 px the second page is still drawn)
+        expect(n == want, f"{n} rows drawn, {want} expected (at most {PAGE_ROWS} before Show more)")
+        more = page.locator('[data-testid="mb-view-more-openrouter"]')
+        if len(view) > PAGE_ROWS and w == 1440:
+            see(more).to_be_visible()
+            more.click()
+            n2 = lst.locator(".mb-view-row").count()
+            expect(n2 == min(len(view), 2 * PAGE_ROWS), f"Show more: {n2} rows, {min(len(view), 2 * PAGE_ROWS)} expected")
+            expect(page.evaluate("document.activeElement.classList.contains('mb-view-row')"), "the focus did not move to the first new row")
+            n = n2
+        elif len(view) <= PAGE_ROWS:
+            expect(more.is_hidden(), "Show more is offered with every row drawn")
         expect(lst.locator("button, [data-act]").count() == 0, "a view-only row has a button (Add?)")
         expect(page.locator(f'#mb-list .mb-row[data-id="or/{view[0]["id"]}"]').count() == 0, "a view-only model is among the rows")
         wide = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
