@@ -28,7 +28,7 @@ from common import ENV, OUT, check, expect, origin
 # ellipsizes, which is right, so the layout is measured from the default: a fresh browser's Code page shows the Workspace and
 # reports it.
 _REPORT_JS = """async () => {
-  const r = await fetch('/api/continue', { credentials: 'same-origin', cache: 'no-store' });
+  const r = await fetch('/api/continue', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'devos-ade' } });
   if (!r.ok) return 'HTTP ' + r.status;
   const j = await r.json();
   const rep = j && j.code && j.code.report;

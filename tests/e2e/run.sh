@@ -1044,7 +1044,8 @@ if ! part_on cli; then record cli read-only SKIP 0 "--only $ONLY"; else
   cli helper-status 0 'Update helper: not installed' helper status
   # setup --yes turns Bedrock speech-to-text on when Voxtral's check succeeded (the throwaway's key can use it); since
   # October 2026 AWS refuses audio for the Voxtral models: then browser speech and the notice (lib/stt.sh)
-  cli stt-status 0 'Speech-to-text: on — Bedrock Mistral Voxtral Small.*estimated|^  Bedrock speech-to-text was turned off: AWS no longer accepts audio for the Voxtral models' stt status
+  # (Small, or Mini when Bedrock refused Small's audio at setup and took Mini's: lib/stt.sh stt_up_check, JON-1238)
+  cli stt-status 0 'Speech-to-text: on — Bedrock Mistral Voxtral (Small|Mini).*estimated|^  Bedrock speech-to-text was turned off: AWS no longer accepts audio for the Voxtral models' stt status
   cli remote-status 0 'Remote access: off' remote status
   cli openrouter-status 0 'OpenRouter: off' openrouter status
   # Claude Code's WebSearch: the throwaway's key may not use AgentCore Web Search unless its account has a gateway for it
