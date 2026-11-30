@@ -1740,6 +1740,28 @@ JS
     said="$(tail -n 3 "$LOGS/gemini-chat-lock.txt" | tr '\n' ' ' | cut -c1-600)"
     if printf '%s' "$said" | grep -E '(^| )OK [0-9]+ model requests, 0 tools offered' >/dev/null; then record subscriptions chat-gemini-no-tools PASS "$(( $(now) - t0 ))" "$said"
     else record subscriptions chat-gemini-no-tools FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
+    # Settings › Gemini Code Assist project (JON-1663): set through ./stack config set, it reaches Gemini CLI at its next start in
+    # the Code page's sessions and the Terminal's shells (the terminal container) and in Chat (its sandbox), with no
+    # container recreated. Each run starts the CLI as bn-coded does, through the launcher, over ACP, signed in with a made-up
+    # token against a stand-in Code Assist server on the loopback (CODE_ASSIST_ENDPOINT), and reads the project off the
+    # loadCodeAssist and generateContent bodies it received; a control run without the project file shows no project, and an
+    # exported GOOGLE_CLOUD_PROJECT must lose to the setting (tests/e2e/gemini-project.py)
+    t0="$(now)"; gp=e2e-gemini-proj-1663
+    tid0="$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)"; sid0="$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)"
+    if st config set GEMINI_CODE_ASSIST_PROJECT "$gp" > "$LOGS/gemini-project-set.log" 2>&1; then
+      for gm in code:"$tc" chat:"$sc"; do
+        docker exec -i -e E2E_PROJECT="$gp" "${gm#*:}" timeout 240 python3 - "${gm%%:*}" < "$HERE/gemini-project.py" > "$LOGS/gemini-project-${gm%%:*}.txt" 2>&1 || true
+        said="$(tail -n 2 "$LOGS/gemini-project-${gm%%:*}.txt" | tr '\n' ' ' | cut -c1-600)"
+        if printf '%s' "$said" | grep -E "(^| )OK ${gm%%:*}: " >/dev/null; then record subscriptions "gemini-project-${gm%%:*}" PASS "$(( $(now) - t0 ))" "$said"
+        else record subscriptions "gemini-project-${gm%%:*}" FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
+      done
+      # nothing was recreated for it (same container IDs), and cleared, the file is gone
+      if [ "$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)" = "$tid0" ] && [ "$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)" = "$sid0" ]; then record subscriptions gemini-project-no-restart PASS "$(( $(now) - t0 ))" "the terminal and Chat's sandbox kept their containers"
+      else record subscriptions gemini-project-no-restart FAIL "$(( $(now) - t0 ))" "a container was recreated by the setting"; fi
+      st config set GEMINI_CODE_ASSIST_PROJECT '' > "$LOGS/gemini-project-clear.log" 2>&1 || true
+      if docker exec "$tc" test ! -e /etc/bn-runtime/gemini-project && docker exec "$sc" test ! -e /etc/bn-runtime/gemini-project; then record subscriptions gemini-project-cleared PASS "$(( $(now) - t0 ))" "empty again: no project file in either sandbox"
+      else record subscriptions gemini-project-cleared FAIL "$(( $(now) - t0 ))" "the project file is still there after the setting was cleared"; fi
+    else record subscriptions gemini-project-code FAIL "$(( $(now) - t0 ))" "config set failed: $(tail -n 2 "$LOGS/gemini-project-set.log" | tr '\n' ' ')"; fi
     # (its own Login with Google, for Chat, in Chat's sandbox: a link, never completed)
     t0="$(now)"
     if said="$(signin_link "$sc" gemini 'accounts\.google\.com' chat)"; then record subscriptions signin-gemini-chat PASS "$(( $(now) - t0 ))" "Gemini CLI's own Login with Google, for Chat, in Chat's sandbox as ./stack runs it: printed its link and was still waiting for the code 40 s later${said:+ $said}; ended there, never completed"
