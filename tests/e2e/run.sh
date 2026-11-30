@@ -1571,7 +1571,7 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
   # made under /workspace that carries a .claude/settings.json (a clone's hooks and MCP servers must not run unasked).
   # tmux as the sandbox's user, ended with the server: no key is pressed, so no model request is made. Each folder has a
   # tmux server of its own (the one ended just before may still be going away), and its screen is read once it settled
-  # (its prompt line, its trust question, or its sign-in), at most 40 s: a fixed wait read Claude Code with only its banner
+  # (its prompt line, its trust question, or its sign-in, the same on 3 reads in a row one second apart), at most 60 s (JON-1238): a fixed wait read Claude Code with only its banner
   # drawn on a busy host. (No comment inside the quoted script below: an apostrophe there ends the quote, and the rest of
   # the script then runs in this shell; tests/test_common.sh checks for it.)
   t0="$(now)"
@@ -1580,10 +1580,13 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
     for d in /workspace "$R"; do
       s="e2e-trust-$(basename "$d")"; i=0
       tmux -L "$s" -f /dev/null new-session -d -s t -x 200 -y 50 -c "$d" claude
-      while [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1))
-        tmux -L "$s" capture-pane -p -J -t t 2>/dev/null | grep -E "for shortcuts|trust this folder|Run /login|Not logged in" >/dev/null && break
+      prev=""; same=0
+      while [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1))
+        cur="$(tmux -L "$s" capture-pane -p -J -t t 2>/dev/null)"
+        if [ "$cur" = "$prev" ] && printf "%s" "$cur" | grep -E "for shortcuts|trust this folder|Quick safety check|Run /login|Not logged in" >/dev/null; then same=$((same + 1)); else same=0; fi
+        prev="$cur"
+        [ "$same" -ge 3 ] && break
       done
-      sleep 2
       { echo "== $d"; tmux -L "$s" capture-pane -p -J -t t; } | sed "s/^/shot: /"; tmux -L "$s" kill-server
     done
     rm -rf "$R"' 2>/dev/null)"
@@ -1600,7 +1603,8 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
   t0="$(now)"
   out="$(docker exec -e TERM=xterm-256color "$tc" sh -c 'H="$(mktemp -d)" || exit 1; export HOME="$H"
     printf "sk-e2e-not-a-key\n" | codex login --with-api-key >/dev/null 2>&1
-    tmux -L e2e-codex -f /dev/null new-session -d -s c -x 200 -y 50 "codex; sleep 60"; sleep 12
+    tmux -L e2e-codex -f /dev/null new-session -d -s c -x 200 -y 50 "codex; sleep 60"
+    for i in $(seq 1 45); do sleep 1; tmux -L e2e-codex capture-pane -p -J -t c 2>/dev/null | grep -E "OpenAI Codex|no complete local package" >/dev/null && break; done; sleep 2
     tmux -L e2e-codex capture-pane -p -J -t c; tmux -L e2e-codex kill-server
     ls "$H/.codex/packages" 2>/dev/null | sed "s/^/packages: /"; rm -rf "${H:?}"' 2>/dev/null)"
   if printf '%s' "$out" | grep 'OpenAI Codex' >/dev/null && ! printf '%s' "$out" | grep -E 'no complete local package|^packages: ' >/dev/null; then
@@ -1702,6 +1706,8 @@ JS
     cli subscriptions-status-chat 0 'Codex +[0-9.]+ +no — \./stack subscriptions login codex --chat' subscriptions status --chat
     cli subscriptions-chat-not-cursor 1 'Cursor CLI is not a Chat model' subscriptions login cursor --chat
     t0="$(now)"
+    # (a lane that ran a Codex check before may have left Codex signed in here: signed out the way a person does, so its sign-in prints its link)
+    docker exec "$sc" subscriptions logout codex >/dev/null 2>&1 || true
     if said="$(signin_link "$sc" codex 'auth\.openai\.com/codex/device')"; then record subscriptions signin-codex-chat PASS "$(( $(now) - t0 ))" "Codex's own sign-in, for Chat, in Chat's sandbox: printed its link${said:+ $said}; ended there, never completed"
     else record subscriptions signin-codex-chat FAIL "$(( $(now) - t0 ))" "no device link in two tries: $said"; fi
   else record subscriptions chat-sandbox SKIP 0 "needs the Code page (Chat's sandbox)"; fi

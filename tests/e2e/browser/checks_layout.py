@@ -19,7 +19,39 @@ import os
 from pathlib import Path
 
 import layout_sweep
+from checks_browser import login
+from checks_code import code_frame, unlock_page
 from common import ENV, OUT, check, expect, origin
+
+# Home's "New session in <project>" names the project the Code page last reported for this sign-in (the portal keeps that
+# in memory). A check that ran before in the same lane (a journey) may have left a long-named project there; the label then
+# ellipsizes, which is right, so the layout is measured from the default: a fresh browser's Code page shows the Workspace and
+# reports it.
+_REPORT_JS = """async () => {
+  const r = await fetch('/api/continue', { credentials: 'same-origin', cache: 'no-store' });
+  if (!r.ok) return 'HTTP ' + r.status;
+  const j = await r.json();
+  const rep = j && j.code && j.code.report;
+  return rep ? (rep.project ? rep.project.id : '') : null;
+}"""
+
+
+def _default_project(ctx):
+    """The Code page reports the Workspace (no project named) before anything is measured."""
+    page, _rec = ctx.page("layout-default-project")
+    try:
+        login(page)
+        page.click(".tab[data-tab=code]")
+        unlock_page(code_frame(page, timeout=60))
+        last = None
+        for _ in range(60):   # (the page reports a moment after it loads: 2.5 s, then every 30 s while it changes)
+            last = page.evaluate(_REPORT_JS)
+            if last in ("ws", ""):
+                return
+            page.wait_for_timeout(500)
+        expect(False, f"the Code page did not report the Workspace as its project (the portal has {last!r})")
+    finally:
+        page.close()
 
 
 @check("browser", "layout-no-overlap")
@@ -27,6 +59,8 @@ def layout_no_overlap(ctx):
     mode = "full" if os.environ.get("E2E_LAYOUT", "fast") == "full" else "fast"
     out = OUT / "layout"
     code_on = ENV.get("CODE_ENABLED", "true").strip().lower() not in ("false", "0", "off", "no")
+    if code_on:
+        _default_project(ctx)
     cfg = layout_sweep.Cfg(origin=origin(), password=ENV["PORTAL_PASSWORD"], out=out, code=origin("code") if code_on else None,
                            mode=mode, state_dir=Path("/state") if Path("/state/update-check").is_dir() else None)
     res = layout_sweep.run(ctx.browser, cfg)
