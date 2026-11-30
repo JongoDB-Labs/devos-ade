@@ -16,6 +16,8 @@ import time
 
 from playwright.sync_api import expect as see
 
+import layout_sweep
+
 from common import ENV, HOST, PORT, TARGET_IP, Skip, check, expect, http
 from checks_browser import login, shot
 from checks_terminal import TERM, LOCKED_OK, terminal_frame, unlock_cookie, unlock_in, wait_text, wait_xterm
@@ -234,6 +236,20 @@ def chat_embed(ctx):
     note = page.inner_text("#answers-chat-note")
     expect("Grok Build itself" in note and "never sees it" in note, f"the note says {note!r}")
     shot(page, "s4-chat-embedded-grok")
+    # (the bar as it is with a tool open, at desktop, tablet and phone width: nothing in it drawn over anything else,
+    # by the layout sweep's own measure — its states never open a tool here, JON-1689)
+    size = page.viewport_size or {"width": 1400, "height": 900}
+    try:
+        for w, h in ((size["width"], size["height"]), (834, 1112), (390, 844)):
+            page.set_viewport_size({"width": w, "height": h})
+            see(page.locator("#answers-folder")).to_be_visible()
+            page.wait_for_timeout(300)
+            over = bar_overlaps(page, w, h)
+            expect(not over, f"at {w} px, in the Who answers bar: " + "; ".join(over[:3]))
+            if w != size["width"]:
+                shot(page, f"s4-chat-embedded-grok-{w}")
+    finally:
+        page.set_viewport_size(size)
     page.select_option("#answers-chat", "owui")
     page.click("#answers-chat-go")
     page.wait_for_selector("iframe[data-app=chat]:not([hidden])", timeout=10000)
@@ -241,7 +257,18 @@ def chat_embed(ctx):
     probs = rec.problems(allow=LOCKED_OK + [r"^401 GET " + re.escape(TERM) + r"/\?arg="])
     rec.save()
     expect(not probs, f"errors: {probs[:6]}")
-    return "Chat › Who answers › Grok Build: the tool itself in place of Open WebUI (unlocked in place, at its own device-code sign-in), then Open WebUI again"
+    return ("Chat › Who answers › Grok Build: the tool itself in place of Open WebUI (unlocked in place, at its own device-code sign-in), "
+            "nothing in the bar drawn over anything else at desktop, tablet and phone width, then Open WebUI again")
+
+
+def bar_overlaps(page, w: int, h: int) -> list[str]:
+    """What is drawn over what in the Who answers bar, by the layout sweep's own measure (layout_measure.js), each as
+    "KIND: A / B". The sweep has no state with a tool open in Chat, so the check that opens one asks here (JON-1689)."""
+    d = page.evaluate(layout_sweep.MEASURE, {"vw": w, "vh": h})
+    pairs = [[o["a"]["id"], o["b"]["id"]] for o in d["overlaps"]]
+    ins = page.evaluate("ps => ps.map(([a, b]) => Boolean(window.__lay[a]?.closest('.answers-bar') || window.__lay[b]?.closest('.answers-bar')))", pairs)
+    return [f"{o['kind']}: {o['a']['path']} ({o['a']['text']!r}) / {o['b']['path']} ({o['b']['text']!r})"
+            for o, i in zip(d["overlaps"], ins) if i]
 
 
 def ws_status(cookie: str, path: str) -> int:
