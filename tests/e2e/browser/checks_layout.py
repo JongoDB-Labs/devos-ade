@@ -65,6 +65,45 @@ def _default_project(ctx):
         page.close()
 
 
+# JON-952: two cards piled in one grid cell (their areas named, none defined: Home's tablet pile at 768 to 960 px),
+# inside a scrolling pane as Home's is, once on screen and once below the pane's fold. The measuring code reported only
+# the first: an overlap below the fold was cut to what showed on screen, so a full stage's Home (a Continue card above
+# its cards) hid the pile from browser/layout-no-overlap.
+_PILE_PAGE = """<!doctype html><html><head><style>
+html, body { margin: 0; }
+body { position: fixed; inset: 0; height: 800px; overflow: hidden; display: grid; grid-template-columns: 76px minmax(0, 1fr); font: 16px/1.5 sans-serif; }
+.stage { position: relative; min-width: 0; height: 100%; overflow: hidden; }
+.pane { height: 100%; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.a { grid-area: a; } .b { grid-area: b; }
+section { background: #fff; border: 1px solid #ccc; border-radius: 12px; padding: 16px; }
+</style></head><body><nav></nav><div class="stage"><main class="pane">
+<div style="height: SPACERpx"></div>
+<div class="grid"><section class="a"><h2>Maintenance</h2><p>One-click updates are off</p></section>
+<section class="b"><h2>Claude Code in your terminal</h2><p>Copy the command to start it</p></section></div>
+<div style="height: 1200px"></div></main></div></body></html>"""
+
+
+@check("browser", "layout-measure-below-fold")
+def layout_measure_below_fold(ctx):
+    c = ctx.browser.new_context(viewport={"width": 768, "height": 800}, device_scale_factor=1)
+    try:
+        p = c.new_page()
+        seen = {}
+        for spacer in (0, 900):
+            p.set_content(_PILE_PAGE.replace("SPACER", str(spacer)))
+            top = p.evaluate("() => Math.round(document.querySelector('.a').getBoundingClientRect().top)")
+            expect((top < 800) == (spacer == 0), f"the page did not lay out as meant: the cards' top is at {top} px with a {spacer} px spacer")
+            d = p.evaluate(layout_sweep.MEASURE, {"vw": 768, "vh": 800})
+            seen[spacer] = sorted({o["kind"] for o in d["overlaps"]})
+        expect(seen[0] == ["text over text"], f"two piled cards on screen: {seen[0]} reported (want text over text)")
+        expect(seen[900] == ["text over text"], f"two piled cards below a scrolling pane's fold: {seen[900]} reported (want text "
+               "over text: an overlap a person scrolls to counts)")
+        return "two piled cards are reported on screen and below a scrolling pane's fold"
+    finally:
+        c.close()
+
+
 @check("browser", "layout-no-overlap")
 def layout_no_overlap(ctx):
     mode = "full" if os.environ.get("E2E_LAYOUT", "fast") == "full" else "fast"

@@ -79,6 +79,26 @@
   const makesCB = (s) => s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none' || /paint|layout|strict|content/.test(s.contain || '')
     || /transform|filter/.test(s.willChange || '');
   const chains = new Map();
+  // one step per box, so a box that two chains share is the same step in both: the overlaps' "first box they share"
+  // is found by identity (JON-952: made anew in every chain, a step matched only the window, so an overlap below a
+  // scrolling pane's fold was cut to what shows now and never reported)
+  const steps = new Map();
+  const stepOf = (p, s, clipsX, clipsY) => {
+    let st = steps.get(p);
+    if (st) return st;
+    const r = p.getBoundingClientRect();
+    const bl = parseFloat(s.borderLeftWidth) || 0, bt = parseFloat(s.borderTopWidth) || 0;
+    // the padding box (a scrollbar inside it is not taken off: it is not content)
+    const rect = { l: r.left + bl, t: r.top + bt, r: r.left + bl + p.clientWidth, b: r.top + bt + p.clientHeight };
+    if (!clipsX) { rect.l = -1e6; rect.r = 1e6; }
+    if (!clipsY) { rect.t = -1e6; rect.b = 1e6; }
+    const sx = clipsX && /(auto|scroll)/.test(s.overflowX), sy = clipsY && /(auto|scroll)/.test(s.overflowY);
+    st = { el: p, rect, sx, sy,
+      // its scroll range: what of its content a person can scroll to (from the start of its scrolled area to its end)
+      range: { l: rect.l - p.scrollLeft, t: rect.t - p.scrollTop, r: rect.l - p.scrollLeft + p.scrollWidth, b: rect.t - p.scrollTop + p.scrollHeight } };
+    steps.set(p, st);
+    return st;
+  };
   // SELF: the element's own overflow too (for its text: an ellipsis or a box that hides its own overflow cuts it)
   const chainOf = (e, self) => {
     const key = self ? 'self' : 'kids';
@@ -92,18 +112,7 @@
       if (pos === 'absolute' && s.position === 'static' && !makesCB(s)) continue;
       const paint = /paint|strict|content/.test(s.contain || '');
       const clipsX = s.overflowX !== 'visible' || paint, clipsY = s.overflowY !== 'visible' || paint;
-      if ((clipsX || clipsY) && p !== document.body) {
-        const r = p.getBoundingClientRect();
-        const bl = parseFloat(s.borderLeftWidth) || 0, bt = parseFloat(s.borderTopWidth) || 0;
-        // the padding box (a scrollbar inside it is not taken off: it is not content)
-        const rect = { l: r.left + bl, t: r.top + bt, r: r.left + bl + p.clientWidth, b: r.top + bt + p.clientHeight };
-        if (!clipsX) { rect.l = -1e6; rect.r = 1e6; }
-        if (!clipsY) { rect.t = -1e6; rect.b = 1e6; }
-        const sx = clipsX && /(auto|scroll)/.test(s.overflowX), sy = clipsY && /(auto|scroll)/.test(s.overflowY);
-        out.push({ el: p, rect, sx, sy,
-          // its scroll range: what of its content a person can scroll to (from the start of its scrolled area to its end)
-          range: { l: rect.l - p.scrollLeft, t: rect.t - p.scrollTop, r: rect.l - p.scrollLeft + p.scrollWidth, b: rect.t - p.scrollTop + p.scrollHeight } });
-      }
+      if ((clipsX || clipsY) && p !== document.body) out.push(stepOf(p, s, clipsX, clipsY));
       // what clips P clips E from here on: P's own position decides (a static one inside an absolute E's containing
       // block: that block's)
       if (!(s.position === 'static' && (pos === 'fixed' || pos === 'absolute') && !makesCB(s))) pos = s.position;
@@ -456,7 +465,7 @@
       let ok = false;
       try {
         e.focus({ preventScroll: true });
-        cs.clear(); chains.clear();
+        cs.clear(); chains.clear(); steps.clear();
         const r2 = R(e.getBoundingClientRect());
         const v2 = reachable(r2, chainOf(e), null);
         ok = Boolean(v2 && v2.r - v2.l >= 8 && v2.b - v2.t >= 8);
@@ -464,7 +473,7 @@
       try { if (before && before.focus) before.focus({ preventScroll: true }); else e.blur(); } catch (_) { /* nothing */ }
       for (const [el, x, y] of scrolls) { el.scrollLeft = x; el.scrollTop = y; }
       window.scrollTo(wx, wy);
-      cs.clear(); chains.clear();
+      cs.clear(); chains.clear(); steps.clear();
       if (ok) continue;
       const by = chainOf(e).find((c) => { const w = reachable(r, [c], null); return !w || w.r - w.l < Math.min(8, r.r - r.l) || w.b - w.t < Math.min(8, r.b - r.t); });
       unreachable.push({ ...about(e), box: round(r), why: by ? (by.view ? 'past the edge of a window that does not scroll there' : `clipped by ${one(by.el)}${by.sx || by.sy ? ' (outside its scroll range)' : ' (which does not scroll)'}`) : 'not shown' });
