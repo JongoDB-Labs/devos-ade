@@ -881,6 +881,11 @@ stt_test_checks() {
   case "$health:$hop:$tone" in 200:200:429*)
     _check "speech-to-text health (stt container)" 200 200; _check "speech-to-text reachable from Open WebUI (Caddy :8090)" 200 200
     _skip "$label" "Bedrock is throttling right now — not checked"; return 0 ;; esac
+  # Bedrock too slow (the voice service's 504, or this check's own 120 s limit) says nothing about the voice path, which
+  # answered: not checked, and voice stays as it is (JON-1598: one slow answer during Update now turned it off)
+  case "$health:$hop:$tone" in 200:200:504* | "200:200:000 TimeoutError"*)
+    _check "speech-to-text health (stt container)" 200 200; _check "speech-to-text reachable from Open WebUI (Caddy :8090)" 200 200
+    _skip "$label" "Bedrock did not answer in time — not checked; voice stays as it is"; return 0 ;; esac
   [ "$health" = 200 ] && [ "$hop" = 200 ] || ok=0
   [ -z "$sk" ] || [ "$tone" = 200 ] || ok=0
   choice="$(stt_choice)"

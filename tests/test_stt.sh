@@ -1050,6 +1050,23 @@ test_stack_test_checks_bedrock_speech_to_text() {
   fails=0; out="$(stt_test_checks; echo "fails=$fails")"
   assert_contains "$out" "skip  speech-to-text, 1 s tone"
   assert_contains "$out" "fails=0"
+  # Bedrock too slow to answer (the voice service's 504, or this check's own 120 s limit): not checked, not a failure,
+  # and voice on by default stays on (JON-1598: one slow answer during Update now turned it off)
+  rm -f "$STATE_DIR/stt-choice"
+  for slow in "504 Bedrock did not answer within 120 s — try again" "000 TimeoutError"; do
+    dc() { echo "dc $*" | cut -c1-40 >> "$TMP/slowdcs"; case "$*" in *healthz*) echo 200 ;; ps*) echo abc ;; *) [ -t 0 ] || cat > /dev/null 2>&1; echo "$slow" ;; esac; }
+    fails=0; out="$(stt_test_checks 2>&1; echo "fails=$fails")"
+    assert_contains "$out" "skip  speech-to-text, 1 s tone"
+    assert_contains "$out" "did not answer in time"
+    assert_contains "$out" "fails=0"
+    assert_not_contains "$out" "goes back to browser speech"
+    assert_eq "$(get_env STT_PROVIDER)" "bedrock"
+  done
+  assert_not_contains "$(cat "$TMP/slowdcs")" "dc up -d"
+  stt_set_choice bedrock
+  fails=0; out="$(stt_test_checks 2>&1; echo "fails=$fails")"
+  assert_contains "$out" "skip  speech-to-text, 1 s tone"
+  assert_contains "$out" "fails=0"
   # on by default (no choice): a failure turns it off instead of failing setup or an update; Home follows
   rm -f "$STATE_DIR/stt-choice"
   dc() { echo "dc $*" | cut -c1-40 >> "$TMP/dcs"; case "$*" in *healthz*) echo 200 ;; ps*) echo abc ;; *) [ -t 0 ] || cat > /dev/null 2>&1; echo "403 Bedrock refused voxtral-small" ;; esac; }

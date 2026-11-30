@@ -134,7 +134,8 @@ browser ─(webm/opus, mp4/aac)─▶ Open WebUI ─▶ Caddy :8090 ─▶ stt c
 - `./stack test` checks the stt container, checks that Open WebUI reaches it through Caddy, and sends a
   1-second tone from the open-webui container the way recordings go (~$0.00005, on the setup key). If that
   fails while Bedrock speech-to-text is on by default (not chosen), it goes back to browser speech instead of
-  failing setup or an update.
+  failing setup or an update. When Bedrock is only throttling or too slow to answer (within 120 s), the tone is
+  not checked and voice stays as it is.
 - With server speech-to-text on, the **microphone button uses it too**, not the browser. That also makes
   dictation work where the browser has no speech recognition: Firefox, and installed web apps / iOS
   home-screen apps.
