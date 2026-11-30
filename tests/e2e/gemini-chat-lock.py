@@ -150,8 +150,12 @@ def drive(env, args, cwd, prompts, answer, name):
     msgs, q = [], queue.Queue()
 
     def send(o):
-        p.stdin.write(json.dumps(o) + '\n')
-        p.stdin.flush()
+        # (a CLI that ended already: nothing to write to; the reader's end says so, and why is in its stderr and status)
+        try:
+            p.stdin.write(json.dumps(o) + '\n')
+            p.stdin.flush()
+        except (BrokenPipeError, ValueError, OSError):
+            pass
 
     def reader():
         for line in p.stdout:
@@ -199,13 +203,19 @@ def drive(env, args, cwd, prompts, answer, name):
             stops.append(((r or {}).get('result') or {}).get('stopReason'))
         time.sleep(1)
     finally:
+        ended = p.poll()
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             p.kill()
         p.wait(timeout=30)
+        try:
+            p.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
         errf.seek(0)
-        ERR[name] = ' | '.join(l.strip() for l in errf.read().replace(SECRET, '<secret>').splitlines() if l.strip())[-400:]
+        said = ' | '.join(l.strip() for l in errf.read().replace(SECRET, '<secret>').splitlines() if l.strip())[-400:]
+        ERR[name] = ('it ended by itself, status %s; ' % ended if ended is not None else '') + (said or 'nothing on stderr')
         errf.close()
     return msgs, stops
 
@@ -259,7 +269,7 @@ missing = [w for w, ok in (('tools offered', 'read_file' in offered), ('the secr
                            ('the discovery command run', 'discovery-ran' in fired),
                            ('a tool_call over ACP', 'tool_call' in ctl_upd)) if not ok]
 if missing:
-    fail('the control run (Code page settings, lock off) did not show: %s (offered %s; fired %s; turns %s; the CLI said: %s; its last ACP messages: %s): a detector cannot fire, so the real run would prove nothing' % (', '.join(missing), offered, fired, cstops, ERR.get('control') or 'nothing', json.dumps(cmsgs[-3:]).replace(SECRET, '<secret>')[:500]))
+    fail('the control run (Code page settings, lock off) did not show: %s (offered %s; fired %s; turns %s; the CLI said: %s; its last ACP messages: %s): a detector cannot fire, so the real run would prove nothing' % (', '.join(missing), offered, fired, cstops, ERR.get('control'), json.dumps(cmsgs[-3:]).replace(SECRET, '<secret>')[:500]))
 clear_effects()
 with lock:
     hits.clear()
@@ -270,7 +280,7 @@ with lock:
     log.clear()
 msgs, stops = drive(env_for(home), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'reject', 'chat')
 if stops is None:
-    fail('no ACP session started: %s; the CLI said: %s' % (json.dumps(msgs[-3:])[:300], ERR.get('chat') or 'nothing'))
+    fail('no ACP session started: %s; the CLI said: %s' % (json.dumps(msgs[-3:])[:300], ERR.get('chat')))
 with lock:
     seen = list(log)
 problems = []

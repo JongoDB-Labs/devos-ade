@@ -1725,7 +1725,9 @@ JS
     # request over ACP, no side effect. A control run first, with the Code page's settings file and the calls allowed, must
     # read the secret, write the file, run the shell and discovery commands: each detector shown able to fire
     t0="$(now)"
-    said="$(docker exec -i "$sc" timeout 300 python3 - < "$HERE/gemini-chat-lock.py" 2>&1 | tail -n 3 | tr '\n' ' ' | cut -c1-600)"
+    # (all it said kept in the run's logs; the last lines in the result)
+    docker exec -i "$sc" timeout 300 python3 - < "$HERE/gemini-chat-lock.py" > "$LOGS/gemini-chat-lock.txt" 2>&1 || true
+    said="$(tail -n 3 "$LOGS/gemini-chat-lock.txt" | tr '\n' ' ' | cut -c1-600)"
     if printf '%s' "$said" | grep -E '(^| )OK [0-9]+ model requests, 0 tools offered' >/dev/null; then record subscriptions chat-gemini-no-tools PASS "$(( $(now) - t0 ))" "$said"
     else record subscriptions chat-gemini-no-tools FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
     # (its own Login with Google, for Chat, in Chat's sandbox: a link, never completed)
