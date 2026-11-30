@@ -4159,6 +4159,8 @@ const GIT_SCHEME = /^[A-Za-z0-9][A-Za-z0-9+.-]*:\/\//;
 const gitUrlPlain = (v) => {
   if (typeof v !== 'string' || v === '' || /[\x00-\x1f\x7f]/.test(v)) return false;
   if (GIT_HELPER.test(v)) return false;
+  // (an address or an ssh host that starts with -: read as an option by ssh — git refuses one, a tool of its may not)
+  if (/^-/.test(v) || /^[A-Za-z0-9+.-]+:\/\/([^/@]*@)?\[?-/.test(v)) return false;
   if (GIT_SCHEME.test(v)) return GIT_URL_PREFIXES.some((p) => v.startsWith(p));
   return true;
 };
@@ -4295,9 +4297,10 @@ export function gitPlainVerdict(root, look = folderLook()) {
       if (s.isSymbolicLink()) return false;
       if (!s.isDirectory()) continue;
       if (isGitDir(sub)) {
-        configs.push(path.join(sub, 'config'));
+        // (and its config.worktree: git reads it when the submodule's config sets extensions.worktreeConfig — JON-449)
+        configs.push(path.join(sub, 'config'), path.join(sub, 'config.worktree'));
         gitDirs.push(sub);
-        if (configs.length > GIT_CONFIGS_MAX || !modules(path.join(sub, 'modules'), depth + 1)) return false;
+        if (configs.length > 2 * GIT_CONFIGS_MAX || !modules(path.join(sub, 'modules'), depth + 1)) return false;
       } else if (!modules(sub, depth + 1)) return false;
     }
     return true;

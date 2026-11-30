@@ -1151,6 +1151,8 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
     // (JON-449: git-lfs's API URLs by git's rule too)
     ['an lfs.url helper::', '[lfs]\n\turl = ext::sh -c x\n'], ['an lfs.pushurl of an unknown scheme', '[lfs]\n\tpushurl = gcrypt://h/p\n'],
     ['a bare lfs.url', '[lfs]\n\turl\n'],
+    ['an address that starts with -', '[remote "o"]\n\turl = -oProxyCommand=x:y\n'], ['an ssh host that starts with -', '[lfs]\n\turl = ssh://-oProxyCommand=x/p\n'],
+    ['an ssh host with a user that starts with -', '[remote "o"]\n\tpushurl = ssh://git@-oProxyCommand=x/p\n'],
   ]) {
     fs.writeFileSync(path.join(D, '.git/config'), config + text);
     await asked(what);
@@ -1180,6 +1182,10 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
   put('.git/modules/s/config', '[core]\n\tbare = false\n\thooksPath = githooks\n');
   const sh = await call({ op: 'paths.plain', root: D, paths: [`${D}/src/a.js`, `${D}/s/githooks/pre-commit`] });
   assert.deepEqual([sh.plain, sh.why, sh.detail], [[false, false], 'git-config-key', 'core.hookspath'], 'a submodule\'s own hooksPath');
+  // (and its config.worktree, which git reads when the submodule's config turns it on)
+  put('.git/modules/s/config', '[core]\n\tbare = false\n[extensions]\n\tworktreeConfig = true\n');
+  put('.git/modules/s/config.worktree', '[alias]\n\tx = !sh x\n');
+  assert.equal(await asked('a submodule\'s config.worktree'), 'git-config-key');
   fs.rmSync(path.join(D, '.git/modules'), { recursive: true });
   fs.renameSync(path.join(D, '.git/config'), path.join(D, '.git/config.real'));
   fs.symlinkSync('config.real', path.join(D, '.git/config'));
