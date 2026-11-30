@@ -1561,11 +1561,18 @@ elif [ "$SUBSCRIPTIONS" = 1 ]; then
     if said="$(signin_link "$tc" "$t" "$pat")"; then record subscriptions "signin-$t" PASS "$(( $(now) - t0 ))" "its own sign-in printed its link in the sandbox${said:+ $said}; ended there, never completed"
     else record subscriptions "signin-$t" FAIL "$(( $(now) - t0 ))" "no /$pat/ in two tries: $said"; fi
   done
-  # Gemini CLI signs in inside its own screen: its trust question answered "Don't trust", then its Google link
+  # Gemini CLI signs in inside its own screen: its trust question answered "Don't trust", then its Google link. Each key
+  # waits for the screen it answers (the trust question at most 45 s, the sign-in choices 30 s, the link 45 s), not a fixed
+  # time (JON-1238: 12 s and 8 s were too short on a busy host, and needlessly long on a quiet one). (No comment inside the
+  # quoted script below: an apostrophe there ends the quote; tests/test_common.sh checks for it.)
   t0="$(now)"
-  out="$(docker exec -e TERM=xterm-256color "$tc" sh -c 'tmux -L e2e-gemini -f /dev/null new-session -d -s g -x 200 -y 60 gemini; sleep 12
-    tmux -L e2e-gemini send-keys -t g 3; sleep 1; tmux -L e2e-gemini send-keys -t g Enter; sleep 8
-    tmux -L e2e-gemini capture-pane -p -J -t g; tmux -L e2e-gemini kill-server' 2>/dev/null)"
+  out="$(docker exec -e TERM=xterm-256color "$tc" sh -c 'S="tmux -L e2e-gemini"; $S -f /dev/null new-session -d -s g -x 200 -y 60 gemini
+    shot() { $S capture-pane -p -J -t g 2>/dev/null; }
+    upto() { n=0; while [ "$n" -lt "$1" ]; do sleep 1; n=$((n + 1)); shot | grep -E "$2" >/dev/null && return 0; done; return 1; }
+    upto 45 "[Tt]rust" && sleep 1
+    $S send-keys -t g 3; upto 30 "Login with Google"; $S send-keys -t g Enter
+    upto 45 "accounts[.]google[.]com/o/oauth2"
+    shot; $S kill-server' 2>/dev/null)"
   if printf '%s' "$out" | grep 'accounts.google.com/o/oauth2' >/dev/null; then record subscriptions signin-gemini PASS "$(( $(now) - t0 ))" "its own sign-in (Login with Google, NO_BROWSER) printed its link; ended there, never completed"
   else record subscriptions signin-gemini FAIL "$(( $(now) - t0 ))" "no Google link in: $(printf '%s' "$out" | tr '\n' ' ' | tail -c 300)"; fi
   # Claude Code's trust question (JON-518): not asked in /workspace itself (bn-terminal records it), asked in a git repository
