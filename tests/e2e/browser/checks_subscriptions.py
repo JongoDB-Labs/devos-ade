@@ -236,21 +236,14 @@ def chat_embed(ctx):
     note = page.inner_text("#answers-chat-note")
     expect("Grok Build itself" in note and "never sees it" in note, f"the note says {note!r}")
     shot(page, "s4-chat-embedded-grok")
-    # (the bar as it is with a tool open, at desktop, tablet and phone width: nothing in it drawn over anything else,
-    # by the layout sweep's own measure — its states never open a tool here, JON-1689)
-    size = page.viewport_size or {"width": 1400, "height": 900}
-    try:
-        for w, h in ((size["width"], size["height"]), (834, 1112), (390, 844)):
-            page.set_viewport_size({"width": w, "height": h})
-            see(page.locator("#answers-folder")).to_be_visible()
-            page.wait_for_timeout(300)
-            over = bar_overlaps(page, w, h)
-            expect(not over, f"at {w} px, in the Who answers bar: " + "; ".join(over[:3]))
-            if w != size["width"]:
-                shot(page, f"s4-chat-embedded-grok-{w}")
-    finally:
-        page.set_viewport_size(size)
+    # (the bar with the tool open — its folder menu and its note — and then with another choice waiting on its button, at
+    # desktop, tablet and phone width: nothing in it drawn over anything else, past its edge or squeezed; the layout
+    # sweep never opens a tool here, JON-1689)
+    see(page.locator("#answers-folder")).to_be_visible()
+    bar_fits(page, "Grok Build open", "s4-chat-embedded-grok")
     page.select_option("#answers-chat", "owui")
+    see(page.locator("#answers-chat-go")).to_be_visible()
+    bar_fits(page, "Open WebUI chosen, its button not yet pressed", "s4b-chat-choice-waiting")
     page.click("#answers-chat-go")
     page.wait_for_selector("iframe[data-app=chat]:not([hidden])", timeout=10000)
     expect(page.locator("iframe[data-app=chat-tool]").is_hidden(), "the tool still shows after choosing Open WebUI")
@@ -258,17 +251,48 @@ def chat_embed(ctx):
     rec.save()
     expect(not probs, f"errors: {probs[:6]}")
     return ("Chat › Who answers › Grok Build: the tool itself in place of Open WebUI (unlocked in place, at its own device-code sign-in), "
-            "nothing in the bar drawn over anything else at desktop, tablet and phone width, then Open WebUI again")
+            "its bar whole at desktop, tablet and phone width (the tool open, and a choice waiting), then Open WebUI again")
 
 
-def bar_overlaps(page, w: int, h: int) -> list[str]:
-    """What is drawn over what in the Who answers bar, by the layout sweep's own measure (layout_measure.js), each as
-    "KIND: A / B". The sweep has no state with a tool open in Chat, so the check that opens one asks here (JON-1689)."""
+BAR_FITS = """() => {
+  const bar = document.querySelector('.answers-bar').getBoundingClientRect(), out = [];
+  for (const e of document.querySelectorAll('.answers-bar select, .answers-bar button')) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !e.getClientRects().length) continue;
+    const name = e.id || e.textContent.trim().slice(0, 30);
+    if (r.left < bar.left - 0.5 || r.right > bar.right + 0.5) out.push(`${name} past the bar's edge (${Math.round(r.left)}-${Math.round(r.right)}, the bar ${Math.round(bar.left)}-${Math.round(bar.right)})`);
+    if (r.width < 44) out.push(`${name} only ${Math.round(r.width)} px wide`);
+  }
+  return out;
+}"""
+
+
+def bar_problems(page, w: int, h: int) -> list[str]:
+    """What is wrong in the Who answers bar as it is laid out now: anything drawn over anything else there, by the layout
+    sweep's own measure (layout_measure.js), and a menu or a button past the bar's edge or under 44 px wide. The sweep
+    has no state with a tool open in Chat, so the check that opens one asks here (JON-1689)."""
     d = page.evaluate(layout_sweep.MEASURE, {"vw": w, "vh": h})
     pairs = [[o["a"]["id"], o["b"]["id"]] for o in d["overlaps"]]
     ins = page.evaluate("ps => ps.map(([a, b]) => Boolean(window.__lay[a]?.closest('.answers-bar') || window.__lay[b]?.closest('.answers-bar')))", pairs)
     return [f"{o['kind']}: {o['a']['path']} ({o['a']['text']!r}) / {o['b']['path']} ({o['b']['text']!r})"
-            for o, i in zip(d["overlaps"], ins) if i]
+            for o, i in zip(d["overlaps"], ins) if i] + page.evaluate(BAR_FITS)
+
+
+def bar_fits(page, state: str, shot_name: str) -> None:
+    """The Who answers bar in STATE at the page's own width, a tablet's and a phone's: bar_problems finds nothing (each
+    narrower width shot as SHOT_NAME-WIDTH); the page's size is put back."""
+    size = page.viewport_size or {"width": 1400, "height": 900}
+    try:
+        for w, h in ((size["width"], size["height"]), (834, 1112), (390, 844)):
+            page.set_viewport_size({"width": w, "height": h})
+            see(page.locator("#answers-bar .answers-pick")).to_be_visible()
+            page.wait_for_timeout(300)
+            bad = bar_problems(page, w, h)
+            expect(not bad, f"{state}, at {w} px, in the Who answers bar: " + "; ".join(bad[:3]))
+            if w != size["width"]:
+                shot(page, f"{shot_name}-{w}")
+    finally:
+        page.set_viewport_size(size)
 
 
 def ws_status(cookie: str, path: str) -> int:

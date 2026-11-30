@@ -57,9 +57,14 @@ html.nav-collapsed .nav-chev { transform: scaleX(-1); }   /* « collapses, » ex
 .answers-bar select { max-width: min(46vw, 420px); min-height: 30px; padding: 3px 8px; border: 1px solid var(--line-strong);
   border-radius: var(--r-m); background: var(--surface); color: var(--ink); font: inherit; }
 .answers-folder select { max-width: 180px; }
-/* (the folder's group never narrower than its menu: a group that shrank left its menu standing out of it, and the note
-   after it then drew over the menu, JON-1689; on a phone the group and its menu shrink together, below) */
-.answers-folder { flex: none; }
+/* Chat's bar when it is full (a tool open, its folder, a choice waiting on its button): the notes give way first, then
+   the menus and "Open it in …", each down to a width that still reads, a menu with its group — never one drawn over
+   another, never past the bar's edge (JON-1689). The other buttons' words are short: they stay whole. */
+.answers-chat > .answers-note { flex-shrink: 1000; }
+.answers-chat > .answers-pick, .answers-chat > .answers-folder { flex-shrink: 1; min-width: 5em; }
+.answers-chat > .answers-pick > select, .answers-folder > select { flex-shrink: 1; min-width: 0; }
+#answers-chat-go { min-width: max-content; }
+#answers-chat-reopen { flex-shrink: 1; min-width: 5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Chat's menu (answers.js): on a phone its closed state shows the choice's name only (mobile.css); here it is the menu */
 .answers-pick { position: relative; display: inline-flex; flex: none; min-width: 0; }
 .answers-pick-text { display: none; }

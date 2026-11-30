@@ -378,6 +378,7 @@
     if (!saved.chat.startsWith("tool:")) return;
     cReopen.dataset.tool = saved.chat.slice(5);
     cReopen.textContent = `Open it in ${cFolder.selectedOptions[0]?.textContent || "this folder"}`;
+    cReopen.title = cReopen.textContent;   // (a long folder's name: the button may be cut short, app.css)
     cReopen.hidden = false;
   });
 
@@ -414,6 +415,7 @@
         const id = saved.chat.slice(5), t = d && d.tools.find((x) => x.id === id);
         cReopen.dataset.tool = id;
         cReopen.textContent = `Reopen ${t ? t.name : id}`;
+        cReopen.title = cReopen.textContent;
         cReopen.hidden = false;
         cSelect.value = "owui";
       }

@@ -239,6 +239,11 @@
   .answers-bar .answers-pick select { position: absolute; inset: 0; width: 100%; max-width: none; min-height: 0; opacity: 0; }
   .answers-pick:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .answers-chat .answers-note { display: none; }
+  /* a button beside the menu (a choice waiting on it, or "Open it in …"): the labels make way; a choice waiting hides
+     the folder too, the open tool's (it is back once the choice is made or undone) — the menu narrows further (JON-1689) */
+  .answers-chat:has(> .action:not([hidden])) > label, .answers-chat:has(> .action:not([hidden])) > .answers-folder > label,
+  .answers-chat:has(> #answers-chat-go:not([hidden])) > .answers-folder { display: none; }
+  .answers-chat > .answers-pick { min-width: 3.5em; }
   /* the Terminal's (answers.js): the choice and Open, and the page's Customize — the label and the note make way */
   .answers-term > label, .answers-term .answers-note { display: none; }
 
