@@ -815,6 +815,54 @@ EOF
   assert_contains "$(bash "$S" open bedrock:x 2>&1 </dev/null)" "no account" || true
 }
 
+test_chats_gemini_sign_in_is_google_only_on_a_terminal_and_stops_once_its_login_is_kept() {
+  command -v jq >/dev/null 2>&1 || { echo "jq is not installed here (the sandbox has it)" >&2; return 77; }
+  command -v perl >/dev/null 2>&1 || { echo "perl is not installed here" >&2; return 77; }
+  _sandbox_bin
+  # (script: a stand-in that runs its command in a process group of its own, as script does; gemini: one that says what
+  # it was started with, prints a link, writes its login file a second in, then waits as for the code)
+  cat > "$TMP/sbin/script" <<'EOF'
+#!/bin/sh
+[ "$1" = -qec ] && [ "$3" = /dev/null ] || exit 9
+exec perl -e 'setpgrp(0, 0); exec "/bin/sh", "-c", $ARGV[0]' "$2"
+EOF
+  cat > "$TMP/sbin/gemini" <<'EOF'
+#!/bin/sh
+printf 'ENV settings=%s trust=%s key=%s gca=%s project=%s args=%s.\n' "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-}" "${GEMINI_CLI_TRUST_WORKSPACE:-}" "${GEMINI_API_KEY:-}" "${GOOGLE_GENAI_USE_GCA:-}" "${GOOGLE_CLOUD_PROJECT:-}" "$*"
+printf 'Please visit the following URL to authorize the application:\nhttps://accounts.google.com/o/oauth2/v2/auth?x=1\n'
+echo started >> "$TMP/gemini.log"
+( sleep 1; printf '{"refresh_token":"r"}' > "$HOME/.gemini/oauth_creds.json" ) &
+sleep 30
+EOF
+  chmod +x "$TMP/sbin/script" "$TMP/sbin/gemini"
+  export TMP
+  local S="$STACK_DIR/terminal/bin/subscriptions" out rc=0 t0
+  # its screen on a terminal of script's, with Chat's settings file, the folder untrusted, no API key, Google sign-in
+  # written down first; stopped (its whole group) once its login file is there, long before the stand-in's 30 s
+  t0="$(date +%s)"
+  out="$(BN_CODED_ROLE=chat GEMINI_API_KEY=k GOOGLE_GENAI_USE_GCA=true GOOGLE_CLOUD_PROJECT=p bash "$S" login gemini < /dev/null 2>&1)" || rc=$?
+  assert_eq "$rc" 0
+  assert_contains "$out" "https://accounts.google.com/"
+  assert_contains "$out" "ENV settings=/etc/gemini-cli/chat-settings.json trust=false key= gca= project= args=."
+  assert_contains "$out" "Gemini CLI for Chat: signed in with Google."
+  [ $(( $(date +%s) - t0 )) -lt 20 ] || { echo "the sign-in was not stopped once its login file was there" >&2; return 1; }
+  assert_eq "$(jq -c . "$HOME/.gemini/settings.json")" '{"security":{"auth":{"selectedType":"oauth-personal"}}}'
+  # signed in already: said, and Gemini CLI not started again
+  out="$(BN_CODED_ROLE=chat bash "$S" login gemini < /dev/null 2>&1)" || return 1
+  assert_contains "$out" "already has a Google sign-in"
+  assert_eq "$(grep -c started "$TMP/gemini.log")" 1
+  # it ends without a login: not signed in
+  rm -f "$HOME/.gemini/oauth_creds.json"
+  printf '#!/bin/sh\necho quit\n' > "$TMP/sbin/gemini"
+  out="$( (BN_CODED_ROLE=chat bash "$S" login gemini < /dev/null) 2>&1)" && return 1
+  assert_contains "$out" "no Google sign-in was kept"
+  # the terminal's sign-in is unchanged: its own screen, no settings file of Chat's
+  printf '#!/bin/sh\nprintf "ENV settings=%%s.\\n" "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-}"\n' > "$TMP/sbin/gemini"
+  out="$(bash "$S" login gemini < /dev/null 2>&1)" || true
+  assert_contains "$out" "ENV settings=."
+  assert_not_contains "$out" "Gemini CLI for Chat"
+}
+
 test_a_window_is_named_after_what_runs_in_it() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed here (the sandbox has it)" >&2; return 77; }
   _sandbox_bin

@@ -238,6 +238,45 @@ need_tool() {
   export BN_SUB_ACCOUNT="$A"
 }
 
+# gemini_chat_login — Chat's Gemini CLI sign-in (JON-1424): Login with Google only, with every tool off (Chat's settings
+# file, which outranks the user's). Gemini CLI 0.65.0 asks for the code your browser shows only on a terminal (its
+# one-prompt mode refuses: "the current session is non-interactive"), and ./stack reaches the sandbox without one, so its
+# own screen runs on a terminal of script's. The method is written down first, so it goes straight to the link (no menu,
+# no API key). A watcher stops it once its login file is there (or after 15 minutes): its whole process group, which
+# script makes for it (Gemini CLI runs again as a child of itself, which outlives a signal to the first). -> 0 when that
+# file is there.
+gemini_chat_login() {
+  local g="$HOME/.gemini" pidf w rc=1
+  if [ -s "$g/oauth_creds.json" ]; then
+    printf 'Gemini CLI for Chat already has a Google sign-in. To sign in again, sign out for Chat first (./stack subscriptions logout gemini --chat says how).\n'
+    return 0
+  fi
+  mkdir -p "$g" && jq -n '{security: {auth: {selectedType: "oauth-personal"}}}' > "$g/settings.json.new" && mv "$g/settings.json.new" "$g/settings.json" || return 1
+  pidf="$(mktemp)" || return 1
+  (
+    n=0
+    while [ "$n" -lt 900 ]; do
+      [ -s "$g/oauth_creds.json" ] && [ -s "$pidf" ] && { sleep 2; break; }
+      sleep 1; n=$((n + 1))
+    done
+    if [ -s "$pidf" ]; then
+      kill -TERM -- "-$(cat "$pidf")" 2>/dev/null
+      sleep 3
+      kill -KILL -- "-$(cat "$pidf")" 2>/dev/null
+    fi
+  ) &
+  w=$!
+  ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_GENAI_USE_GCA GOOGLE_CLOUD_PROJECT \
+    && GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json GEMINI_CLI_TRUST_WORKSPACE=false \
+       BN_GEM_PIDF="$pidf" BN_GEM_BIN="$BIN/gemini" script -qec 'printf "%s" "$$" > "$BN_GEM_PIDF"; exec "$BN_GEM_BIN"' /dev/null )
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  [ ! -s "$pidf" ] || kill -KILL -- "-$(cat "$pidf")" 2>/dev/null
+  rm -f "$pidf"
+  [ ! -s "$g/oauth_creds.json" ] || rc=0
+  if [ "$rc" = 0 ]; then printf '\nGemini CLI for Chat: signed in with Google.\n'; else printf '\nGemini CLI for Chat: no Google sign-in was kept.\n'; fi
+  return "$rc"
+}
+
 # login — the tool's own sign-in that works in a sandbox, for T and A (run, not exec'd, by open)
 login() {
   local rc=0
@@ -249,16 +288,8 @@ login() {
            [ "$rc" = 0 ] || printf '\nNo sign-in? Turn on "device code login" in ChatGPT: Settings › Security (a workspace: its admin), then run this again.\n' ;;
     gemini)
       if [ "${BN_CODED_ROLE:-}" = chat ]; then
-        # Chat's sandbox: no screen to open it in. Its own Login with Google, from one prompt with every tool off (Chat's
-        # settings file, which outranks the user's): it prints a link, asks for the code your browser shows, and keeps its
-        # login in ~/.gemini. Google sign-in only: the method is written down once that login is there.
         printf 'Gemini CLI: open the link below in your browser and sign in with Google; then paste the code it shows here and press Enter.\n'
-        ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_CLOUD_PROJECT \
-          && GOOGLE_GENAI_USE_GCA=true GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json GEMINI_CLI_TRUST_WORKSPACE=false \
-             timeout 900 "$BIN/gemini" -p 'Reply with the word ok.' ) || rc=$?
-        if [ "$rc" = 0 ] && [ -s "$HOME/.gemini/oauth_creds.json" ]; then
-          jq -n '{security: {auth: {selectedType: "oauth-personal"}}}' > "$HOME/.gemini/settings.json.new" && mv "$HOME/.gemini/settings.json.new" "$HOME/.gemini/settings.json" || rc=1
-        elif [ "$rc" = 0 ]; then rc=1; fi
+        gemini_chat_login || rc=$?
       else
         printf 'Gemini CLI signs in inside it: choose "Login with Google" (an organisation'"'"'s Gemini Code Assist) — it prints a link and asks for the code your browser shows — or use your own key (GEMINI_API_KEY). Google AI Pro and Ultra no longer work in Gemini CLI.\n'
         "$BIN/gemini" || rc=$?
