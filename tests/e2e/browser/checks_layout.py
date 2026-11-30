@@ -66,22 +66,29 @@ def _default_project(ctx):
 
 
 # JON-952: two cards piled in one grid cell (their areas named, none defined: Home's tablet pile at 768 to 960 px),
-# inside a scrolling pane as Home's is, once on screen and once below the pane's fold. The measuring code reported only
-# the first: an overlap below the fold was cut to what showed on screen, so a full stage's Home (a Continue card above
-# its cards) hid the pile from browser/layout-no-overlap.
+# inside a scrolling pane as Home's is: on screen and below the pane's fold, both reported (the measuring code reported
+# only the first, so a full stage's Home, a Continue card above its cards, hid the pile from browser/layout-no-overlap);
+# and in the part that a box scrolling only sideways hides, which no one can scroll to: not reported.
 _PILE_PAGE = """<!doctype html><html><head><style>
 html, body { margin: 0; }
 body { position: fixed; inset: 0; height: 800px; overflow: hidden; display: grid; grid-template-columns: 76px minmax(0, 1fr); font: 16px/1.5 sans-serif; }
 .stage { position: relative; min-width: 0; height: 100%; overflow: hidden; }
 .pane { height: 100%; overflow-y: auto; padding: 24px; box-sizing: border-box; }
+.strip { height: 120px; overflow-x: auto; overflow-y: hidden; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 .a { grid-area: a; } .b { grid-area: b; }
 section { background: #fff; border: 1px solid #ccc; border-radius: 12px; padding: 16px; }
 </style></head><body><nav></nav><div class="stage"><main class="pane">
 <div style="height: SPACERpx"></div>
-<div class="grid"><section class="a"><h2>Maintenance</h2><p>One-click updates are off</p></section>
-<section class="b"><h2>Claude Code in your terminal</h2><p>Copy the command to start it</p></section></div>
+OPEN<div class="grid"><section class="a"><h2>Maintenance</h2><p>One-click updates are off</p></section>
+<section class="b"><h2>Claude Code in your terminal</h2><p>Copy the command to start it</p></section></div>CLOSE
 <div style="height: 1200px"></div></main></div></body></html>"""
+_PILE_CASES = (
+    # (what, spacer, strip, the cards' place to check, what must be reported)
+    ("on screen", 0, False, "top < 800", ["text over text"]),
+    ("below a scrolling pane's fold", 900, False, "top >= 800", ["text over text"]),
+    ("hidden by a box that scrolls only sideways", 0, True, "top >= strip", []),
+)
 
 
 @check("browser", "layout-measure-below-fold")
@@ -89,17 +96,18 @@ def layout_measure_below_fold(ctx):
     c = ctx.browser.new_context(viewport={"width": 768, "height": 800}, device_scale_factor=1)
     try:
         p = c.new_page()
-        seen = {}
-        for spacer in (0, 900):
-            p.set_content(_PILE_PAGE.replace("SPACER", str(spacer)))
-            top = p.evaluate("() => Math.round(document.querySelector('.a').getBoundingClientRect().top)")
-            expect((top < 800) == (spacer == 0), f"the page did not lay out as meant: the cards' top is at {top} px with a {spacer} px spacer")
+        for what, spacer, strip, place, want in _PILE_CASES:
+            p.set_content(_PILE_PAGE.replace("SPACER", str(spacer)).replace("OPEN", '<div class="strip"><div style="height: 200px"></div>' if strip else "")
+                          .replace("CLOSE", "</div>" if strip else ""))
+            top, sb = p.evaluate("() => [Math.round(document.querySelector('.a').getBoundingClientRect().top), "
+                                 "document.querySelector('.strip') ? Math.round(document.querySelector('.strip').getBoundingClientRect().bottom) : null]")
+            laid = {"top < 800": top < 800, "top >= 800": top >= 800, "top >= strip": sb is not None and top >= sb}[place]
+            expect(laid, f"the page did not lay out as meant ({what}): the cards' top is at {top} px, want {place} (the strip ends at {sb})")
             d = p.evaluate(layout_sweep.MEASURE, {"vw": 768, "vh": 800})
-            seen[spacer] = sorted({o["kind"] for o in d["overlaps"]})
-        expect(seen[0] == ["text over text"], f"two piled cards on screen: {seen[0]} reported (want text over text)")
-        expect(seen[900] == ["text over text"], f"two piled cards below a scrolling pane's fold: {seen[900]} reported (want text "
-               "over text: an overlap a person scrolls to counts)")
-        return "two piled cards are reported on screen and below a scrolling pane's fold"
+            got = sorted({o["kind"] for o in d["overlaps"]})
+            expect(got == want, f"two piled cards {what}: {got or 'nothing'} reported (want {want or 'nothing'}: an overlap counts where a "
+                   "person can scroll to it)")
+        return "two piled cards are reported on screen and below a scrolling pane's fold, not where a box hides them"
     finally:
         c.close()
 
