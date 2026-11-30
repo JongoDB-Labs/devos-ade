@@ -14,7 +14,7 @@ from urllib.parse import quote
 from playwright.sync_api import Error as PwError
 from playwright.sync_api import expect as pw_expect
 
-from common import (CHAT_CSP, CHECKS_RE, ENV, HOST, NET, NETWORK_CHANGED, OUT, PORT, SHOTS, Skip, check, csp_differs, expect, host_of, http, need, origin, portal_login,
+from common import (CHAT_CSP, CHECKS_RE, ENV, HOST, NET, NETWORK_CHANGED, OUT, PORT, SHOTS, TESTED_WITH, Skip, check, csp_differs, expect, host_of, http, need, origin, portal_login,
                     real_helper_running, redact, url_path)
 
 STATE = Path("/state")
