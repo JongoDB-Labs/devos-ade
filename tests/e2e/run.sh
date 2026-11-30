@@ -1748,7 +1748,10 @@ JS
     # the Terminal's own way a project exported in the shell stays (the setting is the default; tests/e2e/gemini-project.py)
     t0="$(now)"; gp=e2e-gemini-proj-1663
     tid0="$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)"; sid0="$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)"
-    if st config set GEMINI_CODE_ASSIST_PROJECT "$gp" > "$LOGS/gemini-project-set.log" 2>&1; then
+    # (through ./stack config apply --stdin, as Settings applies it: ./stack config set asks for the value in a terminal)
+    printf 'set GEMINI_CODE_ASSIST_PROJECT %s\n' "$(printf '%s' "$gp" | openssl base64 -A)" > "$LOGS/gemini-project-set.in"
+    printf 'set GEMINI_CODE_ASSIST_PROJECT \n' > "$LOGS/gemini-project-clear.in"
+    if ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/gemini-project-set.in" ) > "$LOGS/gemini-project-set.log" 2>&1; then
       for gm in code:"$tc" chat:"$sc"; do
         docker exec -i -e E2E_PROJECT="$gp" "${gm#*:}" timeout 240 python3 - "${gm%%:*}" < "$HERE/gemini-project.py" > "$LOGS/gemini-project-${gm%%:*}.txt" 2>&1 || true
         said="$(tail -n 2 "$LOGS/gemini-project-${gm%%:*}.txt" | tr '\n' ' ' | cut -c1-600)"
@@ -1758,7 +1761,7 @@ JS
       # nothing was recreated for it (same container IDs), and cleared, the file is gone
       if [ -n "$tid0" ] && [ -n "$sid0" ] && [ "$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)" = "$tid0" ] && [ "$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)" = "$sid0" ]; then record subscriptions gemini-project-no-restart PASS "$(( $(now) - t0 ))" "the terminal and Chat's sandbox kept their containers"
       else record subscriptions gemini-project-no-restart FAIL "$(( $(now) - t0 ))" "a container was recreated by the setting"; fi
-      st config set GEMINI_CODE_ASSIST_PROJECT '' > "$LOGS/gemini-project-clear.log" 2>&1 || true
+      ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/gemini-project-clear.in" ) > "$LOGS/gemini-project-clear.log" 2>&1 || true
       if docker exec "$tc" test ! -e /etc/bn-runtime/gemini-project && docker exec "$sc" test ! -e /etc/bn-runtime/gemini-project; then record subscriptions gemini-project-cleared PASS "$(( $(now) - t0 ))" "empty again: no project file in either sandbox"
       else record subscriptions gemini-project-cleared FAIL "$(( $(now) - t0 ))" "the project file is still there after the setting was cleared"; fi
     else record subscriptions gemini-project-code FAIL "$(( $(now) - t0 ))" "config set failed: $(tail -n 2 "$LOGS/gemini-project-set.log" | tr '\n' ' ')"; fi
