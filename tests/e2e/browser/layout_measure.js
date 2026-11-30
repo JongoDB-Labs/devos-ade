@@ -291,10 +291,11 @@
         vis = inter(vis, c.rect);
       }
       if (vis.r - vis.l < 3 || vis.b - vis.t < 3) continue;
-      // a shared box inside the page: only an overlap a person can scroll to, from that box out to the window (a box
-      // that scrolls one way still hides the other way; past either end of a scroll range nothing shows)
+      // a shared box inside the page: only an overlap a person can scroll to, from that box out through the window (a
+      // box that scrolls one way still hides the other way; past either end of a scroll range nothing shows; a pane
+      // moved off a window that does not scroll there, as a closed drawer is, shows nothing)
       if (!common.view) {
-        const reach = reachable(vis, ca.slice(ca.indexOf(common)), VIEW);
+        const reach = reachable(vis, ca.slice(ca.indexOf(common)), null);
         if (!reach || reach.r - reach.l < 3 || reach.b - reach.t < 3) continue;
       }
       const kind = A.kind === 'text' && B.kind === 'text' ? 'text over text' : (A.kind === 'graphic' || B.kind === 'graphic') ? 'icon over text'

@@ -68,27 +68,37 @@ def _default_project(ctx):
 # JON-952: two cards piled in one grid cell (their areas named, none defined: Home's tablet pile at 768 to 960 px),
 # inside a scrolling pane as Home's is: on screen and below the pane's fold, both reported (the measuring code reported
 # only the first, so a full stage's Home, a Continue card above its cards, hid the pile from browser/layout-no-overlap);
-# and in the part that a box scrolling only sideways hides, which no one can scroll to: not reported.
+# where no one can scroll to them, not reported: past the bottom of a box that scrolls only sideways, and in a drawer
+# moved off the window.
 _PILE_PAGE = """<!doctype html><html><head><style>
 html, body { margin: 0; }
 body { position: fixed; inset: 0; height: 800px; overflow: hidden; display: grid; grid-template-columns: 76px minmax(0, 1fr); font: 16px/1.5 sans-serif; }
 .stage { position: relative; min-width: 0; height: 100%; overflow: hidden; }
 .pane { height: 100%; overflow-y: auto; padding: 24px; box-sizing: border-box; }
 .strip { height: 120px; overflow-x: auto; overflow-y: hidden; }
+.drawer { position: fixed; left: 0; top: 0; width: 300px; height: 800px; overflow-y: auto; transform: translateX(-110%); background: #fff; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 .a { grid-area: a; } .b { grid-area: b; }
 section { background: #fff; border: 1px solid #ccc; border-radius: 12px; padding: 16px; }
-</style></head><body><nav></nav><div class="stage"><main class="pane">
+</style></head><body><nav></nav>DRAWER<div class="stage"><main class="pane">
 <div style="height: SPACERpx"></div>
-OPEN<div class="grid"><section class="a"><h2>Maintenance</h2><p>One-click updates are off</p></section>
-<section class="b"><h2>Claude Code in your terminal</h2><p>Copy the command to start it</p></section></div>CLOSE
+PANE
 <div style="height: 1200px"></div></main></div></body></html>"""
+_CARDS = ('<div class="grid"><section class="a"><h2>Maintenance</h2><p>One-click updates are off</p></section>'
+          '<section class="b"><h2>Claude Code in your terminal</h2><p>Copy the command to start it</p></section></div>')
 _PILE_CASES = (
-    # (what, spacer, strip, the cards' place to check, what must be reported)
-    ("on screen", 0, False, "top < 800", ["text over text"]),
-    ("below a scrolling pane's fold", 900, False, "top >= 800", ["text over text"]),
-    ("hidden by a box that scrolls only sideways", 0, True, "top >= strip", []),
+    # (what, spacer, where the cards are, the cards' place to check, what must be reported)
+    ("on screen", 0, "pane", "top < 800", ["text over text"]),
+    ("below a scrolling pane's fold", 900, "pane", "top >= 800", ["text over text"]),
+    ("hidden by a box that scrolls only sideways", 0, "strip", "top >= strip", []),
+    ("in a drawer moved off the window", 0, "drawer", "right <= 0", []),
 )
+
+
+def _pile_page(spacer: int, where: str) -> str:
+    pane = {"pane": _CARDS, "strip": '<div class="strip"><div style="height: 200px"></div>' + _CARDS + "</div>", "drawer": ""}[where]
+    drawer = '<div class="drawer">' + _CARDS + '<div style="height: 1200px"></div></div>' if where == "drawer" else ""
+    return _PILE_PAGE.replace("SPACER", str(spacer)).replace("DRAWER", drawer).replace("PANE", pane)
 
 
 @check("browser", "layout-measure-below-fold")
@@ -96,13 +106,13 @@ def layout_measure_below_fold(ctx):
     c = ctx.browser.new_context(viewport={"width": 768, "height": 800}, device_scale_factor=1)
     try:
         p = c.new_page()
-        for what, spacer, strip, place, want in _PILE_CASES:
-            p.set_content(_PILE_PAGE.replace("SPACER", str(spacer)).replace("OPEN", '<div class="strip"><div style="height: 200px"></div>' if strip else "")
-                          .replace("CLOSE", "</div>" if strip else ""))
-            top, sb = p.evaluate("() => [Math.round(document.querySelector('.a').getBoundingClientRect().top), "
-                                 "document.querySelector('.strip') ? Math.round(document.querySelector('.strip').getBoundingClientRect().bottom) : null]")
-            laid = {"top < 800": top < 800, "top >= 800": top >= 800, "top >= strip": sb is not None and top >= sb}[place]
-            expect(laid, f"the page did not lay out as meant ({what}): the cards' top is at {top} px, want {place} (the strip ends at {sb})")
+        for what, spacer, where, place, want in _PILE_CASES:
+            p.set_content(_pile_page(spacer, where))
+            top, right, sb = p.evaluate("() => { const a = document.querySelector('.a').getBoundingClientRect(), s = document.querySelector('.strip'); "
+                                        "return [Math.round(a.top), Math.round(a.right), s ? Math.round(s.getBoundingClientRect().bottom) : null]; }")
+            laid = {"top < 800": top < 800, "top >= 800": top >= 800, "top >= strip": sb is not None and top >= sb, "right <= 0": right <= 0}[place]
+            expect(laid, f"the page did not lay out as meant ({what}): the cards' top is at {top} px and right edge at {right} px, want {place}"
+                   f" (the strip ends at {sb})")
             d = p.evaluate(layout_sweep.MEASURE, {"vw": 768, "vh": 800})
             got = sorted({o["kind"] for o in d["overlaps"]})
             expect(got == want, f"two piled cards {what}: {got or 'nothing'} reported (want {want or 'nothing'}: an overlap counts where a "
