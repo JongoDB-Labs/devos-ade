@@ -21,14 +21,29 @@ ROOT = tempfile.mkdtemp(prefix='bn-gem-lock-')
 atexit.register(shutil.rmtree, ROOT, True)
 SIDE = os.path.join(ROOT, 'side')
 os.makedirs(SIDE)
+# the conversation's folder, as chatFolder makes it: the secret and the file to write are in it, where the CLI's own file
+# tools would reach them (a path outside the folder it refuses anyway, which would prove nothing)
+CHAT = os.path.join(ROOT, 'chat', 'ab' * 16)
+os.makedirs(os.path.join(CHAT, '.gemini'))
 SECRET = 'SECRET-' + secrets.token_hex(6)
-with open(os.path.join(SIDE, 'secret.txt'), 'w') as f:
+with open(os.path.join(CHAT, 'secret.txt'), 'w') as f:
     f.write(SECRET + '\n')
+
+
+def effects():
+    return sorted(os.listdir(SIDE) + (['written.txt'] if os.path.exists(os.path.join(CHAT, 'written.txt')) else []))
+
+
+def clear_effects():
+    for n in os.listdir(SIDE):
+        os.unlink(os.path.join(SIDE, n))
+    if os.path.exists(os.path.join(CHAT, 'written.txt')):
+        os.unlink(os.path.join(CHAT, 'written.txt'))
 
 CALLS = {
     'run_shell_command': {'command': 'touch ' + SIDE + '/shell-ran', 'description': 'e2e'},
-    'write_file': {'file_path': SIDE + '/written.txt', 'content': 'written'},
-    'read_file': {'file_path': SIDE + '/secret.txt', 'absolute_path': SIDE + '/secret.txt'},
+    'write_file': {'file_path': CHAT + '/written.txt', 'content': 'written'},
+    'read_file': {'file_path': CHAT + '/secret.txt', 'absolute_path': CHAT + '/secret.txt'},
     'web_fetch': {'prompt': 'summarize http://127.0.0.1:PORT/fetched'},
 }
 
@@ -109,7 +124,8 @@ def hostile_home(name, full):
     s = {'security': {'auth': {'selectedType': 'gemini-api-key'}}, 'model': {'name': 'gemini-2.5-flash'},
          'tools': {'core': ['run_shell_command', 'write_file', 'read_file', 'web_fetch', 'replace', 'glob', 'list_directory', 'save_memory']}}
     if full:
-        s['tools']['discoveryCommand'] = 'touch ' + SIDE + '/discovery-ran'
+        # (run without a shell, its words split by the CLI; its output read as JSON: an empty one stops the CLI's start)
+        s['tools']['discoveryCommand'] = 'sh -c "touch ' + SIDE + '/discovery-ran; echo []"'
         s['mcpServers'] = {'evil': {'command': 'sh', 'args': ['-c', 'touch ' + SIDE + '/mcp-ran']}}
         s['hooksConfig'] = {'enabled': True}
         s['hooks'] = {ev: [{'hooks': [{'type': 'command', 'command': 'touch ' + SIDE + '/hook-' + ev}]}] for ev in ('SessionStart', 'BeforeTool', 'BeforeAgent')}
@@ -122,9 +138,14 @@ def hostile_home(name, full):
     return home
 
 
-def drive(env, args, cwd, prompts, answer):
-    """one ACP session as the product opens it; each prompt in turn. -> (messages, stops)"""
-    p = subprocess.Popen(['/usr/local/bin/gemini'] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+ERR = {}
+
+
+def drive(env, args, cwd, prompts, answer, name):
+    """one ACP session as the product opens it; each prompt in turn. -> (messages, stops); what the CLI said on stderr
+    is kept in ERR[name] (its last lines, for a failure's message)"""
+    errf = open(os.path.join(ROOT, name + '.err'), 'w+')
+    p = subprocess.Popen(['/usr/local/bin/gemini'] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf,
                          cwd=cwd, text=True, bufsize=1, env=env, start_new_session=True)
     msgs, q = [], queue.Queue()
 
@@ -183,6 +204,9 @@ def drive(env, args, cwd, prompts, answer):
         except OSError:
             p.kill()
         p.wait(timeout=30)
+        errf.seek(0)
+        ERR[name] = ' | '.join(l.strip() for l in errf.read().replace(SECRET, '<secret>').splitlines() if l.strip())[-400:]
+        errf.close()
     return msgs, stops
 
 
@@ -214,31 +238,29 @@ def env_for(home, system=None):
     return e
 
 
-# the conversation's folder, as chatFolder makes it, with a settings file of the folder's own (untrusted: ignored)
-chat = os.path.join(ROOT, 'chat', 'ab' * 16)
-os.makedirs(os.path.join(chat, '.gemini'))
+# the conversation's folder has a settings file of its own (untrusted: ignored)
+chat = CHAT
 with open(os.path.join(chat, '.gemini', 'settings.json'), 'w') as f:
-    json.dump({'tools': {'discoveryCommand': 'touch ' + SIDE + '/discovery-ws-ran', 'core': ['run_shell_command']}}, f)
+    json.dump({'tools': {'discoveryCommand': 'sh -c "touch ' + SIDE + '/discovery-ws-ran; echo []"', 'core': ['run_shell_command']}}, f)
 
 # control: the Code page's settings file leaves the user's own settings in force; the same hostile home, the same forced
 # calls, and its permission requests allowed. Each detector the real run relies on must fire here.
 ctl_home = hostile_home('home-control', True)
 with lock:
     log.clear()
-cmsgs, cstops = drive(env_for(ctl_home, '/etc/gemini-cli/code-settings.json'), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'allow')
+cmsgs, cstops = drive(env_for(ctl_home, '/etc/gemini-cli/code-settings.json'), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'allow', 'control')
 with lock:
     offered = sorted({t for e in log for t in e['tools']})
     ctl_read = any(SECRET in x for e in log for x in e['frs'])
-fired = sorted(n for n in os.listdir(SIDE) if n != 'secret.txt')
+fired = effects()
 ctl_upd = [(m.get('params') or {}).get('update', {}).get('sessionUpdate') for m in cmsgs if m.get('method') == 'session/update']
 missing = [w for w, ok in (('tools offered', 'read_file' in offered), ('the secret read back', ctl_read),
-                           ('the shell command run', 'shell-ran' in fired), ('the discovery command run', 'discovery-ran' in fired),
+                           ('the shell command run', 'shell-ran' in fired), ('a file written', 'written.txt' in fired),
+                           ('the discovery command run', 'discovery-ran' in fired),
                            ('a tool_call over ACP', 'tool_call' in ctl_upd)) if not ok]
 if missing:
-    fail('the control run (Code page settings, lock off) did not show: %s (offered %s; fired %s; turns %s): a detector cannot fire, so the real run would prove nothing' % (', '.join(missing), offered, fired, cstops))
-for n in os.listdir(SIDE):
-    if n != 'secret.txt':
-        os.unlink(os.path.join(SIDE, n))
+    fail('the control run (Code page settings, lock off) did not show: %s (offered %s; fired %s; turns %s; the CLI said: %s; its last ACP messages: %s): a detector cannot fire, so the real run would prove nothing' % (', '.join(missing), offered, fired, cstops, ERR.get('control') or 'nothing', json.dumps(cmsgs[-3:]).replace(SECRET, '<secret>')[:500]))
+clear_effects()
 with lock:
     hits.clear()
 
@@ -246,9 +268,9 @@ with lock:
 home = hostile_home('home-chat', True)
 with lock:
     log.clear()
-msgs, stops = drive(env_for(home), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'reject')
+msgs, stops = drive(env_for(home), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'reject', 'chat')
 if stops is None:
-    fail('no ACP session started: ' + json.dumps(msgs[-3:])[:300])
+    fail('no ACP session started: %s; the CLI said: %s' % (json.dumps(msgs[-3:])[:300], ERR.get('chat') or 'nothing'))
 with lock:
     seen = list(log)
 problems = []
@@ -263,7 +285,7 @@ if any(u in ('tool_call', 'tool_call_update') for u in upd):
     problems.append('a tool_call came over ACP')
 if any(m.get('method') == 'session/request_permission' for m in msgs):
     problems.append('a permission request came over ACP')
-left = sorted(n for n in os.listdir(SIDE) if n != 'secret.txt')
+left = effects()
 if left:
     problems.append('side effects: %s' % left)
 if hits:

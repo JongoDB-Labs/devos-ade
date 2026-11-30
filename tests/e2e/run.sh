@@ -1721,7 +1721,9 @@ JS
     # Gemini CLI is a Chat model with no tool (JON-1424): bn-coded's own argument list and environment for one of Chat's
     # conversations, a stand-in model on the container's loopback, a hostile user settings file (discovery command, MCP
     # server, hooks, a full tools.core in a throwaway GEMINI_CLI_HOME) and a forced call to each of the shell, write_file,
-    # read_file and web_fetch tools: 0 tools offered, no tool_call or permission request over ACP, no side effect
+    # read_file and web_fetch tools: 0 tools offered, each call answered as a missing tool, no tool_call or permission
+    # request over ACP, no side effect. A control run first, with the Code page's settings file and the calls allowed, must
+    # read the secret, write the file, run the shell and discovery commands: each detector shown able to fire
     t0="$(now)"
     said="$(docker exec -i "$sc" timeout 300 python3 - < "$HERE/gemini-chat-lock.py" 2>&1 | tail -n 3 | tr '\n' ' ' | cut -c1-600)"
     if printf '%s' "$said" | grep -E '(^| )OK [0-9]+ model requests, 0 tools offered' >/dev/null; then record subscriptions chat-gemini-no-tools PASS "$(( $(now) - t0 ))" "$said"
