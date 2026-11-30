@@ -803,9 +803,11 @@ def code_ready(p, fresh=True, ws=None):
     p.wait_for_timeout(1000)
 
 
-def code_fresh(p, base):
-    p.goto(base + "/")
-    code_ready(p)
+def code_fresh(p, base, path="/"):
+    # (the real Code page reloads on the Workspace, as code_open does: a plain load picks a session left waiting by an
+    # earlier check, a journey's, with its project; init strips the query, so the layout-reset reload goes there too)
+    p.goto(base + path)
+    code_ready(p, ws=None if path == "/" else base + path)
     # (a phone opens on its Projects sheet when there are sessions: closed, the page as it is under it)
     for _ in range(2):
         if p.locator(".sheet:visible, [role=dialog]:visible").count():
@@ -839,10 +841,11 @@ def code_menu(p, device, item) -> bool:
 def code_states(prefix):
     def fn(S, p, device):
         base = S.cfg.code if prefix == "code" else S.cfg.mock
+        path = CODE_WS if prefix == "code" else "/"
         if prefix == "code":
             code_open(S, p, device)
         else:
-            code_fresh(p, base)
+            code_fresh(p, base, path)
         yield f"{prefix}-page", "[data-testid=conn]"
 
         def phone():
@@ -874,7 +877,7 @@ def code_states(prefix):
         yield f"{prefix}-menu-open", "[data-testid=phone-menu]:visible, [data-testid=menu-palette]:visible", menu
         esc(p)
         # the side panels (Explorer, Search, Git, Projects), a file open
-        code_fresh(p, base)
+        code_fresh(p, base, path)
         for side, testid in (("files", "side-files"), ("search", "side-search"), ("git", "side-git"), ("projects", "side-sessions")):
             b = p.get_by_test_id(testid)
             if device == "phone":
@@ -900,7 +903,7 @@ def code_states(prefix):
                     yield f"{prefix}-file-open", None
             if device == "phone":
                 esc(p)
-                code_fresh(p, base)
+                code_fresh(p, base, path)
         # the terminal panel (the chrome around its frame)
         t = p.get_by_test_id("toggle-terminal")
         if device != "phone" and t.count() and t.first.is_visible():
