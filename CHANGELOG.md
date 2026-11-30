@@ -6,6 +6,23 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-11-30
+
+### Added
+
+- **Gemini CLI is a Chat model, with every tool off.** Sign in for Chat with your Google account: in Chat's "Who
+  answers" menu choose "Gemini CLI — Sign in for Chat…", which opens its row in Settings with the command to run,
+  `./stack subscriptions login gemini --chat`. It shows Gemini CLI's own sign-in: open its link, sign in with Google,
+  and paste back the code it shows. Its models then appear in Chat. Chat starts it in its asking mode, with a settings
+  file of the system's that gives it no tool: no shell, no file reads or writes, no web fetch, no MCP server, no hook
+  and no discovery command. That file outranks your own Gemini settings and the folder's. As with Copilot and Grok, an
+  answer that reaches for a tool anyway is stopped. Google sign-in only: Chat takes no Gemini API key. An organisation
+  account that needs its Google Cloud project set cannot set it in Chat yet (JON-1663). (JON-1424)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.86.0] - 2026-11-30
 
 ### Added
