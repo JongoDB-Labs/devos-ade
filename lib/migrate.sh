@@ -617,13 +617,16 @@ mg_step_launchd() {
   mg_step_done launchd
 }
 # the helper's shim at its OLD path: the old unit's next start (idle) switches to the new one, then runs the real helper
+# (DIR: the checkout it goes in; the new folder by default. It finds its own folder when it runs, so it works before and after the folder moves.)
 mg_helper_shim() {
-  local s="$MG_NEW_DIR/bin/$MG_OLD_UNIT"
+  local dir="${1:-$MG_NEW_DIR}" s="${1:-$MG_NEW_DIR}/bin/$MG_OLD_UNIT"
   [ ! -e "$s" ] || return 0
+  [ -d "$dir/bin" ] || return 0
   cat > "$s" <<EOF
 #!/bin/bash
 # Written by the move to devos-ade (JON-807): the old helper unit starts here once; this switches it to the new unit.
-D=$(printf '%q' "$MG_NEW_DIR")
+# (before the move is done it only starts the helper of this checkout: migrate --finish-helper does nothing until the helper is handed over)
+D="\$(cd "\$(dirname "\$0")/.." && pwd -P)"
 [ ! -x "\$D/stack" ] || "\$D/stack" migrate --finish-helper >/dev/null 2>&1 || true
 h="\$D/bin/$MG_NEW_UNIT"; [ -f "\$h" ] || h="\$D/bin/$MG_OLD_UNIT.real"
 [ -f "\$h" ] && exec /bin/bash "\$h" "\${@:-\$D}"
@@ -631,7 +634,7 @@ exit 0
 EOF
   chmod 755 "$s"
   # not a tracked file: git must not see it (the update's clean-tree check ignores untracked files anyway)
-  [ ! -d "$MG_NEW_DIR/.git/info" ] || grep -qxF "/bin/$MG_OLD_UNIT" "$MG_NEW_DIR/.git/info/exclude" 2>/dev/null || printf '/bin/%s\n' "$MG_OLD_UNIT" >> "$MG_NEW_DIR/.git/info/exclude"
+  [ ! -d "$dir/.git/info" ] || grep -qxF "/bin/$MG_OLD_UNIT" "$dir/.git/info/exclude" 2>/dev/null || printf '/bin/%s\n' "$MG_OLD_UNIT" >> "$dir/.git/info/exclude"
 }
 mg_systemd_helper() {
   local d f nf ol nl
@@ -718,6 +721,9 @@ mg_phase_a() {
   [ -n "$(mg_get started)" ] || mg_put started "$(date +%s)"
   mg_put status running; mg_put from_dir "$MG_OLD_DIR"; mg_put to_dir "$MG_NEW_DIR"
   local s
+  # Under the update helper of a release before v0.45.0 the checkout has just lost the tracked bin/<old helper name>: leave a runnable file
+  # there before any step that can fail, so the old unit (launchd restarts it when it exits) never starts at a missing path.
+  ! mg_under_helper || mg_helper_shim "$MG_DIR"
   docker info >/dev/null 2>&1 || mg_fail preflight "Docker is not running"
   MG_IMG="$(mg_image)" || mg_fail preflight "no image to copy with"
   [ "$resumed" = 0 ] || [ "$MG_PARTIAL" = 1 ] || mg_done_p env || mg_reverify

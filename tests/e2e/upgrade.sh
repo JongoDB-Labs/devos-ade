@@ -342,18 +342,21 @@ old_req() {
 }
 migrate_checks() {
   local m r want h sub vol n k ok left l t a b
-  # --- the old hostname is not forwarded (JON-865): no 308, no Location, no cookie, no WebSocket upgrade, for every method
+  # --- the old hostname is not forwarded (JON-865): it is an unknown host to Caddy (caddy/Caddyfile, the catch-all site importing unknown_host):
+  #     GET and HEAD get the portal's unknown-host page, 404 (also 404 "unknown host" while the portal is down); every other method 405.
+  #     Never a 308, never a Location, never a cookie, never an upgrade.
   for m in GET HEAD POST PUT DELETE; do
+    want=405; case "$m" in GET | HEAD) want=404 ;; esac
     r="$(old_req "$m" "$OLDHOST_LEGACY" "/some/path?a=1&b=two")"
-    check "old-host-$m" "$([ "${r%% *}" != 308 ] && [ "${r##* }" = 0 ] && [[ "$r" != *http://* ]] && echo 0 || echo 1)" "$m $OLDHOST_LEGACY -> '$r' (want no redirect, no cookie)"
+    check "old-host-$m" "$([ "$r" = "$want  0" ] && echo 0 || echo 1)" "$m $OLDHOST_LEGACY -> '$r' (want $want, no Location, no cookie)"
   done
   for sub in chat admin files code terminal git; do
     r="$(old_req GET "$sub.$OLDHOST_LEGACY" "/x?y=1")"
-    check "old-host-$sub" "$([ "${r%% *}" != 308 ] && [ "${r##* }" = 0 ] && [[ "$r" != *http://* ]] && echo 0 || echo 1)" "$sub.$OLDHOST_LEGACY -> '$r'"
+    check "old-host-$sub" "$([ "$r" = "404  0" ] && echo 0 || echo 1)" "$sub.$OLDHOST_LEGACY -> '$r' (want 404, no Location, no cookie)"
   done
   for sub in terminal code; do
     r="$(old_req GET "$sub.$OLDHOST_LEGACY" "/ws" -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')"
-    check "old-host-websocket-$sub" "$([ "${r%% *}" != 101 ] && ! grep -qi '^sec-websocket-accept' "$OUT/old-req.hdr" && [ "${r##* }" = 0 ] && echo 0 || echo 1)" "$sub upgrade on the old host: $r"
+    check "old-host-websocket-$sub" "$([ "$r" = "404  0" ] && ! grep -qi '^sec-websocket-accept' "$OUT/old-req.hdr" && echo 0 || echo 1)" "$sub upgrade on the old host: $r (want 404, never 101)"
   done
   # --- the old origin is never an acceptable Origin on the new host (a state-changing request)
   for m in POST PUT DELETE; do

@@ -497,6 +497,22 @@ test_a_v044_install_without_a_tracked_old_helper_file_still_hands_the_helper_ove
   assert_contains "$(cat "$NEW/bin/$OLDP-helper")" "# mine"
   unset DEVOS_ADE_JOB_ORIGIN
 }
+test_a_move_under_the_helper_that_fails_early_still_leaves_a_runnable_helper_at_the_old_path() {   # JON-865
+  _mg_env; DEVOS_ADE_JOB_ORIGIN=helper; export DEVOS_ADE_JOB_ORIGIN
+  [ ! -e "$INST/bin/$OLDP-helper" ]                                                            # (the update's checkout removed the old tracked file)
+  : > "$DK/corrupt"; _mg_try; [ "$MGRC" != 0 ]                                                 # the first copy step fails: nothing past it ran
+  assert_eq "$(mg_status 2>/dev/null || (mg_init; mg_status))" failed
+  [ -x "$INST/bin/$OLDP-helper" ]                                                              # the old unit can still start
+  grep -qx "/bin/$OLDP-helper" "$INST/.git/info/exclude"
+  assert_eq "$(_get helper)" ""                                                                # nothing handed over
+  printf '#!/bin/sh\necho "NEW-HELPER $*" > "%s/h"\n' "$TMP" > "$INST/bin/$NEWP-helper"
+  printf '#!/bin/sh\necho "$*" >> "%s/fh"\n' "$TMP" > "$INST/stack"; chmod +x "$INST/stack"
+  rm -f "$TMP/fh" "$TMP/h"
+  ( cd "$TMP" && /bin/bash "$INST/bin/$OLDP-helper" "$INST" )                                  # what launchd runs, from anywhere
+  assert_eq "$(cat "$TMP/h")" "NEW-HELPER $INST"                                               # a helper runs
+  assert_eq "$(_get helper)" ""; [ ! -f "$HOME/Library/LaunchAgents/io.$OLDP.helper.$OLDP.plist.pre-devos-ade" ]   # and the real stack would not have handed over
+  unset DEVOS_ADE_JOB_ORIGIN
+}
 test_a_linux_helper_unit_is_switched_the_same_way() {
   _mg_env; MG_OS=Linux; export MG_OS; local sd="$TMP/sd"; MG_SYSTEMD_DIR="$sd"; mkdir -p "$sd"; export MG_SYSTEMD_DIR
   printf '[Service]\nExecStart=/bin/bash "%s/bin/%s-helper" "%s"\nWorkingDirectory=%s\n' "$INST" "$OLDP" "$INST" "$INST" > "$sd/$OLDP-helper-$OLDP.service"
