@@ -652,7 +652,9 @@ def update_check_button(ctx):
                          "error_at": iso(t5), "refused": True, "limited": True, "retry_at": iso(reset)})
         page.click("#refresh")
         text = state("limit")
-        expect(re.match(r"GitHub's limit for this hour — try again after \d{1,2}:\d\d", text) and btn.get_attribute("aria-disabled") == "true",
+        # (a time on another day than today is said with its date — "Nov 30, 12:02 AM": a run near midnight)
+        expect(re.match(r"GitHub's limit for this hour — try again after (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d\d", text)
+               and btn.get_attribute("aria-disabled") == "true",
                f"limit: {text!r}")
         seen = len(rec.responses(r"/api/update/check$"))
         btn.click(force=True)   # (aria-disabled: it waits, and nothing is sent)
