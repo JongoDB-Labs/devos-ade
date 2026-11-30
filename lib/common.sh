@@ -1077,14 +1077,17 @@ valid_gemini_project() { [ -z "$1" ] || [[ $1 =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ 
 # terminal/bin/gemini hands to Gemini CLI as GOOGLE_CLOUD_PROJECT at each start (Terminal, Code page, Chat). Absent = not set.
 runtime_dir() { printf '%s/runtime\n' "$STATE_DIR"; }
 # runtime_env_sync: the folder there, its files as .env says (a value that is not a project ID counts as not set). Written only
-# when it changed (a temporary file renamed into place: a reader sees the old whole file or the new one); the mode is
-# set at every call. Quiet, 0 even where the state folder cannot be written (compose then fails on the mount, saying so).
+# when it changed (a temporary file renamed into place: a reader sees the old whole file or the new one). Quiet, 0 even where the state folder cannot be written (compose then fails on the mount, saying so).
 runtime_env_sync() {
   local d f v cur='' tmp; d="$(runtime_dir)"; f="$d/gemini-project"
-  { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && chmod 755 "$d" 2>/dev/null || return 0
+  # (no program runs while nothing changed: dc calls this, and an update makes dozens of calls)
+  [ -d "$d" ] || { mkdir -p "$d" 2>/dev/null && chmod 755 "$d" 2>/dev/null; } || return 0
   get_env_into v GEMINI_CODE_ASSIST_PROJECT
   valid_gemini_project "$v" || v=''
-  if [ -z "$v" ]; then rm -f "$f" 2>/dev/null || true; return 0; fi
+  if [ -z "$v" ]; then
+    if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f" 2>/dev/null || true; fi
+    return 0
+  fi
   [ ! -f "$f" ] || [ -L "$f" ] || _text_of cur "$f" ''
   [ "$cur" != "$v" ] || [ -L "$f" ] || return 0
   tmp="$(mktemp "$d/.gemini-project.XXXXXX" 2>/dev/null)" || return 0

@@ -135,7 +135,7 @@ test_a_dc_call_runs_fewer_programs() {
   awk() { echo awk >> "$calls"; command awk "$@"; }
   # (and since v0.68.9: uname once a call, not once each for the runtimes' profiles and GPUs; no cat for the runtimes'
   # users, no mkdir while the projects' folder is there)
-  mkdir -p "$STATE_DIR/projects/public" "$STATE_DIR/runtimes/llamacpp"; echo 1000:1000 > "$STATE_DIR/runtimes/llamacpp/user"
+  mkdir -p "$STATE_DIR/projects/public" "$STATE_DIR/runtime" "$STATE_DIR/runtimes/llamacpp"; echo 1000:1000 > "$STATE_DIR/runtimes/llamacpp/user"
   cat() { echo cat >> "$calls"; command cat "$@"; }
   mkdir() { echo mkdir >> "$calls"; command mkdir "$@"; }
   DC_OUT="$TMP/dc-new"; : > "$calls"; dc exec -T portal true
