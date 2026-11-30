@@ -1756,7 +1756,7 @@ JS
         else record subscriptions "gemini-project-${gm%%:*}" FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
       done
       # nothing was recreated for it (same container IDs), and cleared, the file is gone
-      if [ "$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)" = "$tid0" ] && [ "$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)" = "$sid0" ]; then record subscriptions gemini-project-no-restart PASS "$(( $(now) - t0 ))" "the terminal and Chat's sandbox kept their containers"
+      if [ -n "$tid0" ] && [ -n "$sid0" ] && [ "$(docker inspect -f '{{.Id}}' "$tc" 2>/dev/null)" = "$tid0" ] && [ "$(docker inspect -f '{{.Id}}' "$sc" 2>/dev/null)" = "$sid0" ]; then record subscriptions gemini-project-no-restart PASS "$(( $(now) - t0 ))" "the terminal and Chat's sandbox kept their containers"
       else record subscriptions gemini-project-no-restart FAIL "$(( $(now) - t0 ))" "a container was recreated by the setting"; fi
       st config set GEMINI_CODE_ASSIST_PROJECT '' > "$LOGS/gemini-project-clear.log" 2>&1 || true
       if docker exec "$tc" test ! -e /etc/bn-runtime/gemini-project && docker exec "$sc" test ! -e /etc/bn-runtime/gemini-project; then record subscriptions gemini-project-cleared PASS "$(( $(now) - t0 ))" "empty again: no project file in either sandbox"

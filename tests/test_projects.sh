@@ -342,8 +342,11 @@ test_compose_renders_the_folders_into_the_sandbox_only() {
 import json, os, sys
 d = json.load(sys.stdin)
 s = d["services"]; t, c = s["terminal"], s["code"]
-binds = [(v["source"], v["target"], bool(v.get("read_only")), bool(v["bind"].get("create_host_path"))) for v in t["volumes"] if v["type"] == "bind" and v["target"] not in ("/workspace", "/etc/claude-code/managed-settings.json", "/etc/bn-localgit-ca")]
+binds = [(v["source"], v["target"], bool(v.get("read_only")), bool(v["bind"].get("create_host_path"))) for v in t["volumes"] if v["type"] == "bind" and v["target"] not in ("/workspace", "/etc/claude-code/managed-settings.json", "/etc/bn-localgit-ca", "/etc/bn-runtime")]
 assert binds == [(os.environ["A"], os.environ["PA"], False, False), (os.environ["B"], "/projects/notes", True, False)], binds
+# the runtime folder of the stack itself (JON-1663): read-only, from the state folder, never made by Docker
+r = [v for v in t["volumes"] if v["target"] == "/etc/bn-runtime"]
+assert len(r) == 1 and r[0]["type"] == "bind" and r[0]["read_only"] and not r[0]["bind"].get("create_host_path") and r[0]["source"].endswith("/.state/runtime"), r
 assert json.loads(t["environment"]["BN_CODE_ROOTS"]) == [os.environ["PA"], "/projects/notes"], t["environment"]["BN_CODE_ROOTS"]
 # no other service gets a folder of yours, nor the list
 for n, x in s.items():

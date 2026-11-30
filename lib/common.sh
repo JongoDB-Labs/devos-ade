@@ -1090,6 +1090,7 @@ runtime_env_sync() {
   fi
   [ ! -f "$f" ] || [ -L "$f" ] || _text_of cur "$f" ''
   [ "$cur" != "$v" ] || [ -L "$f" ] || return 0
+  chmod 755 "$d" 2>/dev/null || true
   tmp="$(mktemp "$d/.gemini-project.XXXXXX" 2>/dev/null)" || return 0
   printf '%s\n' "$v" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
   return 0

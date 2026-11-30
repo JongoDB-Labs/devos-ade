@@ -309,7 +309,7 @@ finally:
                 break
             time.sleep(0.1)
 PY
-  ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_GENAI_USE_GCA GOOGLE_CLOUD_PROJECT \
+  ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_GENAI_USE_GCA GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_PROJECT_ID \
     && GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json GEMINI_CLI_TRUST_WORKSPACE=false \
        python3 -I -c "$relay" "$g/oauth_creds.json" "$BIN/gemini" )
   [ ! -s "$g/oauth_creds.json" ] || rc=0

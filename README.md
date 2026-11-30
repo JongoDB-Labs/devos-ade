@@ -751,7 +751,8 @@ from the computer running the stack).
   choice there acts on the button beside the menu (*Use this model*, *Open it here*, *Use Open WebUI*, *Open it in …*
   for another folder), never on the choice alone.
   Google's plans no longer work in Gemini CLI. Gemini CLI is a Chat model on your own Google sign-in (an organisation's
-  Gemini Code Assist), with its tools off: `./stack subscriptions login gemini --chat`.
+  Gemini Code Assist), with its tools off: `./stack subscriptions login gemini --chat`. An organisation account that needs
+  its Google Cloud project: Settings › Claude Code › More settings › *Gemini Code Assist project*.
 - **Code page**: the model picker's **Who answers** — Claude Code on Bedrock (as before), *Claude · your plan*, Codex,
   Gemini CLI, Copilot, Cursor or Grok. Choosing one starts a session with it in the project's folder (your conversation so far
   goes with your first prompt there, quoted as an earlier conversation); its own models in the same picker. It works like a Claude session: its answers,

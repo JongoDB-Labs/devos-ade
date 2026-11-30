@@ -379,6 +379,12 @@
     },
     {
      "read_only": true,
+     "source": "<STATE>/runtime",
+     "target": "/etc/bn-runtime",
+     "type": "bind"
+    },
+    {
+     "read_only": true,
      "source": "<STACK>/terminal/managed/chat.json",
      "target": "/etc/claude-code/managed-settings.json",
      "type": "bind"
@@ -435,6 +441,12 @@
      "source": "preview-socket",
      "target": "/run/bn-preview",
      "type": "volume"
+    },
+    {
+     "read_only": true,
+     "source": "<STATE>/runtime",
+     "target": "/etc/bn-runtime",
+     "type": "bind"
     },
     {
      "read_only": true,

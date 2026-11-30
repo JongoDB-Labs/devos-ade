@@ -753,7 +753,11 @@ test_the_runtime_file_follows_env_at_each_compose_call() {
   # a link in the file's place is replaced by a real file, never written through
   printf 'secret\n' > "$TMP/target"; rm -f "$f"; ln -s "$TMP/target" "$f"
   set_env GEMINI_CODE_ASSIST_PROJECT proj-link
-  runtime_env_sync; [ ! -L "$f" ] && assert_eq "$(cat "$f")" proj-link && assert_eq "$(cat "$TMP/target")" secret
+  runtime_env_sync; [ ! -L "$f" ] && assert_eq "$(cat "$f")" proj-link && assert_eq "$(cat "$TMP/target")" secret || return 1
+  # a folder left unreadable (700) by hand is opened again when the file is next written: the sandboxes' users read it
+  _mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+  chmod 700 "$(runtime_dir)"; set_env GEMINI_CODE_ASSIST_PROJECT proj-open
+  runtime_env_sync; assert_eq "$(_mode_of "$(runtime_dir)")" 755 && assert_eq "$(_mode_of "$f")" 644 && assert_eq "$(cat "$f")" proj-open
 }
 
 test_code_allow_bypass_on_only_locally_and_it_recreates_the_code_container() {
