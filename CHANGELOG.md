@@ -6,6 +6,23 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.84.7] - 2026-11-30
+
+### Fixed
+
+- **`./stack test` reads Chat's security policy as browsers do.** Its check of the policy Chat's pages are sent with
+  now splits it the way browsers do (CSP3): tabs, form feeds and line ends separate like spaces, a directive name is
+  read in any case, and a directive holding a character beyond ASCII is left out, as browsers leave it out. Before, a
+  policy that differed only in such spacing failed the check, and a frame rule that browsers would drop could pass it.
+  The end-to-end tests' copies of the check read it the same way. (JON-449)
+- **Bring your setup and session imports never fail on a leftover.** Before each list, open and copy, the Code page
+  clears out the items opened more than an hour ago. If one of them could not be removed at that moment, the request
+  itself failed. It is now left for the next clear-out, and the request goes on. (JON-449)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.6] - 2026-11-29
 
 ### Fixed
