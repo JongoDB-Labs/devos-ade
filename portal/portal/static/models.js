@@ -10,6 +10,8 @@
 (() => {
   const PROV = { bedrock: "Bedrock", openrouter: "OpenRouter", explabs: "Experiential Labs", local: "On this computer", server: "Model server" };
   const PROVS = ["bedrock", "openrouter", "explabs", "local", "server"];
+  const KIND = { image: "Image", video: "Video", speech: "Speech", embedding: "Embedding", rerank: "Rerank", other: "Other" };
+  const viewOpen = {};   // provider -> its "to view only" list is open (kept across a redraw)
   const COMPAT = { works: "Works with Claude Code", "chat-only": "Chat only", fails: "Fails in Claude Code", untested: "Not tested with Claude Code" };
   const PAGE = 60;   // rows drawn at a time ("Show more" adds as many)
   const MEMO = "bn.models.filters";
@@ -245,6 +247,9 @@
       if (lo.id) parts.push(`${lo.id} with an id this stack cannot use`);
       if (lo.cap) parts.push(`${lo.cap} past the list's limit`);
       if (parts.length) more.append(el("span", { class: "note", "data-testid": `mb-left-out-${k}`, text: `Not listed: ${parts.join("; ")}.` }));
+      // the models that are not chat models (images, video, speech, embeddings): to look at, with their price, never to add
+      const vo = (p.rows.length && p.view_only) || [];
+      if (vo.length) more.append(viewOnly(k, vo));
       if (more.childNodes.length) li.append(more);
       box.append(li);
     }
@@ -256,6 +261,33 @@
       }
     }
     return box;
+  }
+
+  function viewPrice(v) {
+    if (!v.prices || !v.prices.length) return "price not stated";
+    return v.prices.map((x) => (x.what === "in" || x.what === "out" ? `${money(x.usd)} ${x.what} / ${x.per}` : `${money(x.usd)} / ${x.per}`)).join(" · ");
+  }
+  // a provider's view-only models: a button (aria-expanded) that opens a list of name, kind and price, closed by default,
+  // with no Add and no way to add them (the portal refuses their ids too)
+  function viewOnly(k, items) {
+    const n = items.length, id = `mb-view-${k}`, wrap = el("div", { class: "mb-view" });
+    const btn = el("button", { type: "button", class: "quiet mb-view-toggle", "data-testid": `mb-view-toggle-${k}`, "aria-expanded": "false", "aria-controls": id });
+    const list = el("ul", { class: "mb-list mb-view-list", id, "data-testid": `mb-view-list-${k}`, "aria-label": `${PROV[k]} models to view only`, hidden: "" },
+      ...items.map((v) => el("li", { class: "mb-view-row", "data-id": v.id, "data-provider": k },
+        el("p", { class: "mb-name" }, el("span", { class: "mb-title", text: v.name }), v.vendor ? el("span", { class: "note mb-vendor", text: v.vendor }) : null),
+        el("p", { class: "mb-id" }, el("code", { text: v.id })),
+        el("p", { class: "mb-facts" }, el("span", { class: "badge", "data-testid": "mb-view-kind", text: KIND[v.kind] || "Other" }), el("span", { class: "mb-price", text: viewPrice(v) })))));
+    const intro = el("p", { class: "note mb-view-intro", hidden: "", text: "These are not chat models, so they cannot be added to your pickers. They are listed so you can see what they cost." });
+    const set = (open) => {
+      viewOpen[k] = open;
+      btn.setAttribute("aria-expanded", String(open));
+      btn.textContent = `${open ? "Hide" : "Show"} the ${n} model${n === 1 ? "" : "s"} to view only`;
+      list.hidden = intro.hidden = !open;
+    };
+    btn.addEventListener("click", () => set(!viewOpen[k]));
+    set(!!viewOpen[k]);
+    wrap.append(btn, intro, list);
+    return wrap;
   }
 
   // the two entry points for models you run yourself, and the flow they open (localmodels.js draws it here)

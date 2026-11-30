@@ -634,7 +634,7 @@ def _bedrock_complete(br: dict) -> tuple[list[str], str]:
     each listed, or left out for a documented reason. -> (what is wrong, what was compared)"""
     import sigv4
     home, bad = br["region"], []
-    st, a = sigv4.bedrock(home, "/foundation-models", {"byOutputModality": "TEXT"}, ENV)
+    st, a = sigv4.bedrock(home, "/foundation-models", {}, ENV)   # (all of them: the page keeps the not-text ones to view, JON-825)
     expect(st == 200, f"ListFoundationModels in {home}: HTTP {st} {sigv4.error_code(a)}")
     pst, _, _, serves = _profiles(home)
     rows = br["rows"]
@@ -808,6 +808,78 @@ def model_browser_complete(ctx):
         page.fill("#mb-search", "")
     rec.save()
     return "; ".join(said)
+
+
+@check("browser", "model-browser-view-only")
+def model_browser_view_only(ctx):
+    """JON-825: the models that are not chat models (OpenRouter's image, audio and embedding models) can be looked at
+    with their price, never added. Provider used: OpenRouter's public list, which the e2e stack reads without a key (the
+    e2e AWS key is denied bedrock:ListFoundationModels, so Bedrock's live list is empty here; its data is covered by
+    tests/test_model_browser.sh and portal/tests). The page: closed by default; a button (aria-expanded) opens the list;
+    each row says its kind and price and has no Add; no horizontal scroll at 390 px; the add endpoint refuses such an id.
+    Each screenshot is taken with the list asserted visible on screen first."""
+    from common import origin
+    st, d = _browse_q(ctx, "openrouter=public")
+    expect(st == 200, f"/api/models/browse {st}")
+    orp = d["providers"]["openrouter"]
+    view = orp.get("view_only") or []
+    if not orp.get("rows") or not view:
+        raise Skip("OpenRouter's public list was not read on this stack (no network?), or it has no non-chat models")
+    expect(len(view) == (orp.get("left_out") or {}).get("not-text", 0), f"{len(view)} to view, the page counts {(orp.get('left_out') or {}).get('not-text')} not-text")
+    expect(all(v.get("kind") and "prices" in v and "can" not in v for v in view), "a view-only entry has no kind or price field, or an action")
+    listed = {r["source_id"] for r in orp["rows"]}
+    expect(not (listed & {v["id"] for v in view}), "a view-only model is also listed as a row that can be added")
+    page, rec = ctx.page("model-browser-view-only")
+    login(page)
+    page.goto(origin() + "/#modelbrowser")
+    page.wait_for_selector("#modelbrowser:not([hidden]) .mb-source", timeout=30000)
+    pub = page.locator('[data-testid="mb-or-public"]')
+    if pub.count():
+        pub.click()
+    toggle = page.locator('[data-testid="mb-view-toggle-openrouter"]')
+    lst = page.locator('[data-testid="mb-view-list-openrouter"]')
+    see(toggle).to_be_visible(timeout=30000)
+    # closed by default, said by the button
+    expect(toggle.get_attribute("aria-expanded") == "false", "the view-only list is not closed by default")
+    see(lst).to_be_hidden()
+    expect(f"{len(view)} model" in toggle.inner_text(), f"the button says {toggle.inner_text()!r}, {len(view)} models expected")
+    # keyboard: focus the button, Enter opens it
+    toggle.focus()
+    page.keyboard.press("Enter")
+    expect(toggle.get_attribute("aria-expanded") == "true", "Enter on the button did not open the list")
+    shots = []
+    for w in (1440, 390):
+        page.set_viewport_size({"width": w, "height": 900})
+        page.wait_for_timeout(250)
+        toggle.scroll_into_view_if_needed()
+        see(lst).to_be_visible()
+        first = lst.locator(".mb-view-row").first
+        first.scroll_into_view_if_needed()
+        see(first).to_be_visible()
+        see(first.locator('[data-testid="mb-view-kind"]')).to_be_visible()
+        n = lst.locator(".mb-view-row").count()
+        expect(n == len(view), f"{n} rows drawn, {len(view)} expected")
+        expect(lst.locator("button, [data-act]").count() == 0, "a view-only row has a button (Add?)")
+        expect(page.locator(f'#mb-list .mb-row[data-id="or/{view[0]["id"]}"]').count() == 0, "a view-only model is among the rows")
+        wide = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        expect(wide <= 0, f"horizontal scroll of {wide} px at {w} px wide")
+        # (a row inside the viewport horizontally, not only drawn)
+        box = first.bounding_box()
+        expect(box and box["x"] >= 0 and box["x"] + box["width"] <= w + 1, f"the first row is {box} at {w} px wide")
+        see(lst).to_be_visible()    # (right before the shot: on screen now)
+        shots.append(shot(page, f"model-browser-view-only-{w}", mask_locators=[page.locator(".mb-id")]))
+    # the refusal: such an id cannot be added, by the API either
+    r = page.evaluate("""async (id) => { const r = await fetch('/api/models/browse/plan', {method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-Requested-With': 'devos-ade'},
+        body: JSON.stringify({provider: 'openrouter', id, action: 'add'})}); return {status: r.status, body: await r.json()}; }""", view[0]["id"])
+    expect(r["status"] == 400 and "cannot be added" in (r["body"].get("error") or ""), f"adding a view-only model was not refused plainly: {r}")
+    # Space closes it again
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(toggle.get_attribute("aria-expanded") == "false", "Space on the button did not close the list")
+    see(lst).to_be_hidden()
+    rec.save()
+    return f"OpenRouter (public list): {len(view)} to view only, closed by default, opens by keyboard, no Add, refused by the API; shots {', '.join(shots)}"
 
 
 @check("settings", "model-browser-bedrock-profiles")

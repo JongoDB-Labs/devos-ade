@@ -39,6 +39,11 @@
 /* a grid of cards: as many columns as fit, so a list of fifty is not a stack of fifty (JON-816's Local models section is a
    second .mb-list, or its own block above it, in the same grid) */
 .mb-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 10px; align-items: start; }
+.mb-view { justify-self: stretch; max-width: 100%; min-width: 0; display: grid; gap: 8px; justify-items: start; }
+.mb-view-toggle { min-height: 32px; }
+.mb-view-list { width: 100%; box-sizing: border-box; }
+.mb-view-row { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); min-width: 0; }
+.mb-view-row .mb-id code { overflow-wrap: anywhere; }
 .mb-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px;
   border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
 .mb-main { min-width: 0; flex: 1; }
