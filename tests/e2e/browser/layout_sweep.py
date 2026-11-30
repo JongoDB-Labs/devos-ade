@@ -776,21 +776,30 @@ DEFAULT_LAYOUT = """async () => {
 
 
 
+# The Code page opened on the Workspace with no session carried over: a bare address lets app init pick up a project and a
+# waiting session an earlier check left (a journey's), and the page would report that project to the portal, whose
+# "New session in <project>" then measures that name (JON-1238). ?project=ws forces the Workspace; ?new=1 skips init's
+# waiting-session pick. Init strips both from the address, so a reload would pick again: every load goes here instead.
+CODE_WS = "/?project=ws&new=1"
+
+
 def code_open(S, p, device):
     S.login(p)
-    p.goto(S.cfg.code + "/")
+    p.goto(S.cfg.code + CODE_WS)
     if p.locator("h1", has_text="Unlock the Code page").count() or p.locator("form[action='/.bn/unlock']").count():
         p.fill("#password", S.cfg.password)
         p.click("form[action='/.bn/unlock'] button[type=submit]")
-    code_ready(p)
+        p.wait_for_load_state("domcontentloaded")
+        p.goto(S.cfg.code + CODE_WS)   # (the unlock form's answer may drop the query)
+    code_ready(p, ws=S.cfg.code + CODE_WS)
 
 
-def code_ready(p, fresh=True):
+def code_ready(p, fresh=True, ws=None):
     p.get_by_test_id("conn").wait_for(timeout=30000)
     p.wait_for_function("() => { const c = document.querySelector('[data-testid=conn]'); return c && /Connected/.test(c.textContent) }", timeout=40000)
     if fresh and p.evaluate(DEFAULT_LAYOUT):
-        p.reload()
-        return code_ready(p, fresh=False)
+        p.goto(ws) if ws else p.reload()
+        return code_ready(p, fresh=False, ws=ws)
     p.wait_for_timeout(1000)
 
 

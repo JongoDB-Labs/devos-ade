@@ -20,13 +20,13 @@ from pathlib import Path
 
 import layout_sweep
 from checks_browser import login
-from checks_code import code_frame, unlock_page
+from checks_code import unlock_page
 from common import ENV, OUT, check, expect, origin
 
 # Home's "New session in <project>" names the project the Code page last reported for this sign-in (the portal keeps that
-# in memory). A check that ran before in the same lane (a journey) may have left a long-named project there; the label then
-# ellipsizes, which is right, so the layout is measured from the default: a fresh browser's Code page shows the Workspace and
-# reports it.
+# in memory). A check that ran before in the same lane (a journey) may have left a long-named project there, and a fresh
+# browser's Code page picks it up again (its waiting session); the label then ellipsizes, which is right, so the layout is
+# measured from the default: the Code page opened on the Workspace (layout_sweep.CODE_WS) reports it.
 _REPORT_JS = """async () => {
   const r = await fetch('/api/continue', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'devos-ade' } });
   if (!r.ok) return 'HTTP ' + r.status;
@@ -39,18 +39,29 @@ _REPORT_JS = """async () => {
 def _default_project(ctx):
     """The Code page reports the Workspace (no project named) before anything is measured."""
     page, _rec = ctx.page("layout-default-project")
+    portal = None
     try:
         login(page)
-        page.click(".tab[data-tab=code]")
-        unlock_page(code_frame(page, timeout=60))
+        code = origin("code")
+        page.goto(code + layout_sweep.CODE_WS)
+        unlock_page(page)
+        page.goto(code + layout_sweep.CODE_WS)   # (after the unlock, whose answer may drop the query)
+        page.wait_for_function("() => { const c = document.querySelector('[data-testid=conn]'); return c && /Connected/.test(c.textContent) }",
+                               timeout=40000)
+        # the Code page stays open (it reports a moment after it loads: 2.5 s, then every 30 s while it changes); the
+        # portal's /api/continue is read from a second tab of the same sign-in
+        portal = page.context.new_page()
+        portal.goto(origin() + "/")
         last = None
-        for _ in range(60):   # (the page reports a moment after it loads: 2.5 s, then every 30 s while it changes)
-            last = page.evaluate(_REPORT_JS)
+        for _ in range(60):
+            last = portal.evaluate(_REPORT_JS)
             if last in ("ws", ""):
                 return
-            page.wait_for_timeout(500)
+            portal.wait_for_timeout(500)
         expect(False, f"the Code page did not report the Workspace as its project (the portal has {last!r})")
     finally:
+        if portal is not None:
+            portal.close()
         page.close()
 
 
