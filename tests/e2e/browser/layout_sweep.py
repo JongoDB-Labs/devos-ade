@@ -904,12 +904,31 @@ def code_states(prefix):
             if device == "phone":
                 esc(p)
                 code_fresh(p, base, path)
-        # the terminal panel (the chrome around its frame)
+        # the terminal panel (the chrome around its frame). The page keeps it open or closed for each of its layouts, and
+        # below 1100 px it is laid out as on a tablet, a desktop window too: opened where that layout has it closed, and
+        # closed there again afterwards, so what follows sees both layouts as they were (JON-1744: opened at the widest
+        # width only, the panel was never measured in a desktop window 800 to 1080 px wide)
         t = p.get_by_test_id("toggle-terminal")
         if device != "phone" and t.count() and t.first.is_visible():
             t.first.click()
             p.wait_for_timeout(2500)
-            yield f"{prefix}-terminal-panel", "[data-testid=terminal]"
+            opened = []
+
+            def terminal():
+                if t.first.get_attribute("aria-pressed") != "true":
+                    opened.append(p.viewport_size)
+                    t.first.click()
+                    p.wait_for_timeout(2500)
+            yield f"{prefix}-terminal-panel", "[data-testid=terminal]", terminal
+            if opened:
+                was = p.viewport_size
+                p.set_viewport_size(opened[0])
+                S.settle(p)
+                if t.first.get_attribute("aria-pressed") == "true":
+                    t.first.click()
+                    p.wait_for_timeout(400)
+                p.set_viewport_size(was)
+                S.settle(p)
         # Customize (JON-946): a header with a handle and an eye on every widget, the tray under the top bar; then the
         # left dock stacked; then Explorer hidden (in the tray). Reset and Done afterwards: nothing is kept
         c = p.get_by_test_id("customize-layout")
