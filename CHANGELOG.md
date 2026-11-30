@@ -6,6 +6,47 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-11-30
+
+### Added
+
+- **LM Studio on Linux.** Settings › Local models can now install LM Studio on Linux, on x86-64 processors with AVX2
+  and on arm64, as it already could on Apple-silicon Macs. It is not open source: Install names its terms
+  (lmstudio.ai/app-terms), which installing it accepts. Your stack downloads LM Studio's pinned daemon from lmstudio.ai
+  (about 1.0 GB on x86-64, 1.3 GB on arm64; about 3 GB installed) and checks it against the SHA-512 this release pins.
+  LM Studio's own installer runs once, with no network. (JON-971)
+  - **It runs as a container of the stack,** built here from `lmstudio/`: a small Python image with two libraries,
+    without LM Studio itself in it.
+  - **It is kept apart:** it sits on an internal network with the model gateway alone. It publishes no port, reaches
+    nothing outside, runs as you with a read-only root and no added privileges, and sits behind the same key gate as
+    on a Mac (the OpenAI-compatible API only).
+  - **Downloads go to: LM Studio** works as on a Mac: a model is fetched and checked as for llama.cpp, then given to
+    LM Studio as a link, never a second copy.
+  - **It runs on the CPU only on Linux:** the GPU backends in LM Studio's archive are not wired.
+  - **A failed install leaves nothing behind:** the download, the files it unpacked and the image are all removed.
+    A failed reinstall is never shown as installed.
+
+### Fixed
+
+- **Taking up an agent's session again checks the folder it runs in.** A Codex, Gemini, Copilot, Grok or Cursor session
+  filed under one project but running in another project's folder was checked against the wrong project's settings, and
+  then refused with an error. The Code page now asks about the settings of the folder the session runs in, as the start
+  itself does, and opens that project's settings dialog first when they are not trusted. A session in a folder that is
+  no project's own is told which folder it is and to add it as a project. (JON-449)
+- **Accept edits checks git-lfs's addresses too.** A repository whose git-lfs address (`lfs.url`, `lfs.pushurl`) names
+  something other than a plain URL is no longer treated as plainly harmless: Accept edits asks before its edits, as it
+  already does for such a remote address. No git-lfs today runs a program for one. (JON-449)
+- **Accept edits looks at a submodule's own hooks folder.** A submodule whose own settings name a hooks folder
+  (`core.hooksPath`) pointed Accept edits at the wrong folder. Such a repository is no longer treated as plainly harmless,
+  so Accept edits asks before its edits. (JON-449)
+- **Accept edits reads more of a repository's settings.** It now also reads a submodule's own `config.worktree`, which
+  git reads when the submodule turns it on. A remote or git-lfs address that starts with `-` is never treated as
+  plainly harmless, since ssh would read it as an option. Either way, Accept edits asks before the edits. (JON-449)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.84.7] - 2026-11-30
 
 ### Fixed
