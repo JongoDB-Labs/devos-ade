@@ -817,33 +817,36 @@ EOF
 
 test_chats_gemini_sign_in_is_google_only_on_a_terminal_and_stops_once_its_login_is_kept() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed here (the sandbox has it)" >&2; return 77; }
-  command -v perl >/dev/null 2>&1 || { echo "perl is not installed here" >&2; return 77; }
+  command -v python3 >/dev/null 2>&1 || { echo "python3 is not installed here (the sandbox has it)" >&2; return 77; }
   _sandbox_bin
-  # (script: a stand-in that runs its command in a process group of its own, as script does; gemini: one that says what
-  # it was started with, prints a link, writes its login file a second in, then waits as for the code)
-  cat > "$TMP/sbin/script" <<'EOF'
-#!/bin/sh
-[ "$1" = -qec ] && [ "$3" = /dev/null ] || exit 9
-exec perl -e 'setpgrp(0, 0); exec "/bin/sh", "-c", $ARGV[0]' "$2"
-EOF
+  # (gemini: a stand-in that says what it was started with, whether it is on a terminal, its session and process group,
+  # prints a link, writes its login file a second in, then waits as for the code)
   cat > "$TMP/sbin/gemini" <<'EOF'
 #!/bin/sh
 printf 'ENV settings=%s trust=%s key=%s gca=%s project=%s args=%s.\n' "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-}" "${GEMINI_CLI_TRUST_WORKSPACE:-}" "${GEMINI_API_KEY:-}" "${GOOGLE_GENAI_USE_GCA:-}" "${GOOGLE_CLOUD_PROJECT:-}" "$*"
+[ -t 0 ] && [ -t 1 ] && echo "ON A TERMINAL"
+python3 -c 'import os; print("SESSION %d GROUP %d PID %d" % (os.getsid(0), os.getpgid(0), os.getppid()))'
 printf 'Please visit the following URL to authorize the application:\nhttps://accounts.google.com/o/oauth2/v2/auth?x=1\n'
 echo started >> "$TMP/gemini.log"
 ( sleep 1; printf '{"refresh_token":"r"}' > "$HOME/.gemini/oauth_creds.json" ) &
 sleep 30
 EOF
-  chmod +x "$TMP/sbin/script" "$TMP/sbin/gemini"
+  chmod +x "$TMP/sbin/gemini"
   export TMP
-  local S="$STACK_DIR/terminal/bin/subscriptions" out rc=0 t0
-  # its screen on a terminal of script's, with Chat's settings file, the folder untrusted, no API key, Google sign-in
-  # written down first; stopped (its whole group) once its login file is there, long before the stand-in's 30 s
+  local S="$STACK_DIR/terminal/bin/subscriptions" out rc=0 t0 here
+  # its screen on a terminal, with Chat's settings file, the folder untrusted, no API key, Google sign-in written down
+  # first; in this session (Chat's sandbox stops what runs in a session of its own) but a process group of its own,
+  # stopped whole once its login file is there, long before the stand-in's 30 s
+  here="$(python3 -c 'import os; print("SESSION %d GROUP %d" % (os.getsid(0), os.getpgid(0)))')"
   t0="$(date +%s)"
   out="$(BN_CODED_ROLE=chat GEMINI_API_KEY=k GOOGLE_GENAI_USE_GCA=true GOOGLE_CLOUD_PROJECT=p bash "$S" login gemini < /dev/null 2>&1)" || rc=$?
   assert_eq "$rc" 0
   assert_contains "$out" "https://accounts.google.com/"
   assert_contains "$out" "ENV settings=/etc/gemini-cli/chat-settings.json trust=false key= gca= project= args=."
+  assert_contains "$out" "ON A TERMINAL"
+  local got; got="$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^SESSION \([0-9]*\) GROUP \([0-9]*\) .*/\1 \2/p')"
+  assert_eq "${got% *}" "$(printf '%s' "$here" | sed 's/^SESSION \([0-9]*\) .*/\1/')"
+  [ -n "${got#* }" ] && [ "${got#* }" != "$(printf '%s' "$here" | sed 's/.* GROUP //')" ] || { echo "Gemini CLI is not in a process group of its own: $got (here: $here)" >&2; return 1; }
   assert_contains "$out" "Gemini CLI for Chat: signed in with Google."
   [ $(( $(date +%s) - t0 )) -lt 20 ] || { echo "the sign-in was not stopped once its login file was there" >&2; return 1; }
   assert_eq "$(jq -c . "$HOME/.gemini/settings.json")" '{"security":{"auth":{"selectedType":"oauth-personal"}}}'

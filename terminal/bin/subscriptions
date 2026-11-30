@@ -241,37 +241,75 @@ need_tool() {
 # gemini_chat_login — Chat's Gemini CLI sign-in (JON-1424): Login with Google only, with every tool off (Chat's settings
 # file, which outranks the user's). Gemini CLI 0.65.0 asks for the code your browser shows only on a terminal (its
 # one-prompt mode refuses: "the current session is non-interactive"), and ./stack reaches the sandbox without one, so its
-# own screen runs on a terminal of script's. The method is written down first, so it goes straight to the link (no menu,
-# no API key). A watcher stops it once its login file is there (or after 15 minutes): its whole process group, which
-# script makes for it (Gemini CLI runs again as a child of itself, which outlives a signal to the first). -> 0 when that
+# own screen runs on a terminal this script opens for it (the python below), your Enter reaching it as a terminal's.
+# Never in a session of its own (as script or setsid would put it): Chat's sandbox stops, every 5 s, whatever runs in a
+# session that is not bn-coded's, a live agent's or one docker exec started (bn-coded's sweepChat), which ended it before
+# a code could be pasted. It runs in this session, in a process group of its own, stopped whole once its login file is
+# there (or after 15 minutes, or when this ends): Gemini CLI runs again as a child of itself, which outlives a signal to
+# the first. The method is written down first, so it goes straight to the link (no menu, no API key). -> 0 when that
 # file is there.
 gemini_chat_login() {
-  local g="$HOME/.gemini" pidf w rc=1
+  local g="$HOME/.gemini" relay rc=1
   if [ -s "$g/oauth_creds.json" ]; then
     printf 'Gemini CLI for Chat already has a Google sign-in. To sign in again, sign out for Chat first (./stack subscriptions logout gemini --chat says how).\n'
     return 0
   fi
   mkdir -p "$g" && jq -n '{security: {auth: {selectedType: "oauth-personal"}}}' > "$g/settings.json.new" && mv "$g/settings.json.new" "$g/settings.json" || return 1
-  pidf="$(mktemp)" || return 1
-  (
-    n=0
-    while [ "$n" -lt 900 ]; do
-      [ -s "$g/oauth_creds.json" ] && [ -s "$pidf" ] && { sleep 2; break; }
-      sleep 1; n=$((n + 1))
-    done
-    if [ -s "$pidf" ]; then
-      kill -TERM -- "-$(cat "$pidf")" 2>/dev/null
-      sleep 3
-      kill -KILL -- "-$(cat "$pidf")" 2>/dev/null
-    fi
-  ) &
-  w=$!
+  IFS= read -r -d '' relay <<'PY' || true
+import fcntl, os, select, signal, struct, subprocess, sys, termios, time
+creds, argv = sys.argv[1], sys.argv[2:]
+
+
+def stop(*_):
+    raise SystemExit(1)
+
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGHUP, stop)
+m, s = os.openpty()
+fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 200, 0, 0))
+p = subprocess.Popen(argv, stdin=s, stdout=s, stderr=s, preexec_fn=os.setpgrp)
+os.close(s)
+fin, fout = sys.stdin.fileno(), sys.stdout.fileno()
+watch, end, kept, done = [m, fin], time.time() + 900, None, False
+try:
+    while not done and time.time() < end:
+        if kept is None and os.path.isfile(creds) and os.path.getsize(creds) > 0:
+            kept = time.time()
+        if kept is not None and time.time() - kept > 2:
+            break
+        for f in select.select(watch, [], [], 0.5)[0]:
+            try:
+                d = os.read(f, 65536)
+            except OSError:
+                d = b""
+            if f == m and not d:
+                done = True
+            elif f == m:
+                while d:
+                    d = d[os.write(fout, d):]
+            elif d:
+                os.write(m, d.replace(b"\r\n", b"\r").replace(b"\n", b"\r"))
+            else:
+                watch.remove(fin)
+finally:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            break
+        t = time.time() + 3
+        while time.time() < t:
+            p.poll()
+            try:
+                os.killpg(p.pid, 0)
+            except OSError:
+                break
+            time.sleep(0.1)
+PY
   ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_GENAI_USE_GCA GOOGLE_CLOUD_PROJECT \
     && GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json GEMINI_CLI_TRUST_WORKSPACE=false \
-       BN_GEM_PIDF="$pidf" BN_GEM_BIN="$BIN/gemini" script -qec 'printf "%s" "$$" > "$BN_GEM_PIDF"; exec "$BN_GEM_BIN"' /dev/null )
-  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
-  [ ! -s "$pidf" ] || kill -KILL -- "-$(cat "$pidf")" 2>/dev/null
-  rm -f "$pidf"
+       python3 -I -c "$relay" "$g/oauth_creds.json" "$BIN/gemini" )
   [ ! -s "$g/oauth_creds.json" ] || rc=0
   if [ "$rc" = 0 ]; then printf '\nGemini CLI for Chat: signed in with Google.\n'; else printf '\nGemini CLI for Chat: no Google sign-in was kept.\n'; fi
   return "$rc"

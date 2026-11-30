@@ -347,13 +347,23 @@ first_update_skips() {
 # device sign-in sometimes fails for a moment (Chat's Codex: no link and an exit in seconds, or none in 40 s; a rerun
 # passed each time): with no link, it is tried once more 15 s later (JON-1426). Each try's words end with its exit status
 # (124: cut off at 40 s). 0 with a link (and, on the second try, what the first printed); 1 with what both printed.
+# signin_link CONTAINER TOOL PATTERN chat — Chat's: run as ./stack runs it (docker exec, no terminal), and the link must
+# be followed by the sign-in still waiting at 40 s (exit 124): Chat's sandbox stops, every 5 s, whatever runs in a
+# session docker exec did not start, so a sign-in in one of its own ends seconds after its link
 signin_link() {
-  local c="$1" t="$2" pat="$3" try out said=''
+  local c="$1" t="$2" pat="$3" mode="${4:-}" try out said='' ok
   for try in 1 2; do
     [ "$try" = 1 ] || sleep 15
-    out="$(docker exec "$c" timeout 40 script -qec "subscriptions login $t" /dev/null </dev/null 2>&1 | tr -d '\r' | head -c 20000
-      printf ' [exit %s]' "${PIPESTATUS[0]}")"
-    if printf '%s' "$out" | grep -E "$pat" >/dev/null; then
+    if [ "$mode" = chat ]; then
+      out="$(docker exec "$c" timeout 40 subscriptions login "$t" </dev/null 2>&1 | tr -d '\r' | head -c 20000
+        printf ' [exit %s]' "${PIPESTATUS[0]}")"
+    else
+      out="$(docker exec "$c" timeout 40 script -qec "subscriptions login $t" /dev/null </dev/null 2>&1 | tr -d '\r' | head -c 20000
+        printf ' [exit %s]' "${PIPESTATUS[0]}")"
+    fi
+    ok=0; printf '%s' "$out" | grep -E "$pat" >/dev/null || ok=1
+    [ "$mode" != chat ] || [ "$ok" = 1 ] || printf '%s' "$out" | grep -F ' [exit 124]' >/dev/null || ok=1
+    if [ "$ok" = 0 ]; then
       [ "$try" = 1 ] || printf 'on a second try (the first printed no link: %s)' "$said"
       return 0
     fi
@@ -1716,8 +1726,8 @@ JS
     t0="$(now)"
     # (a lane that ran a Codex check before may have left Codex signed in here: signed out the way a person does, so its sign-in prints its link)
     docker exec "$sc" subscriptions logout codex >/dev/null 2>&1 || true
-    if said="$(signin_link "$sc" codex 'auth\.openai\.com/codex/device')"; then record subscriptions signin-codex-chat PASS "$(( $(now) - t0 ))" "Codex's own sign-in, for Chat, in Chat's sandbox: printed its link${said:+ $said}; ended there, never completed"
-    else record subscriptions signin-codex-chat FAIL "$(( $(now) - t0 ))" "no device link in two tries: $said"; fi
+    if said="$(signin_link "$sc" codex 'auth\.openai\.com/codex/device' chat)"; then record subscriptions signin-codex-chat PASS "$(( $(now) - t0 ))" "Codex's own sign-in, for Chat, in Chat's sandbox as ./stack runs it: printed its link and was still waiting 40 s later${said:+ $said}; ended there, never completed"
+    else record subscriptions signin-codex-chat FAIL "$(( $(now) - t0 ))" "no device link, or none still waiting at 40 s, in two tries: $said"; fi
     # Gemini CLI is a Chat model with no tool (JON-1424): bn-coded's own argument list and environment for one of Chat's
     # conversations, a stand-in model on the container's loopback, a hostile user settings file (discovery command, MCP
     # server, hooks, a full tools.core in a throwaway GEMINI_CLI_HOME) and a forced call to each of the shell, write_file,
@@ -1732,8 +1742,8 @@ JS
     else record subscriptions chat-gemini-no-tools FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
     # (its own Login with Google, for Chat, in Chat's sandbox: a link, never completed)
     t0="$(now)"
-    if said="$(signin_link "$sc" gemini 'accounts\.google\.com')"; then record subscriptions signin-gemini-chat PASS "$(( $(now) - t0 ))" "Gemini CLI's own Login with Google, for Chat, in Chat's sandbox: printed its link${said:+ $said}; ended there, never completed"
-    else record subscriptions signin-gemini-chat FAIL "$(( $(now) - t0 ))" "no Google link in two tries: $said"; fi
+    if said="$(signin_link "$sc" gemini 'accounts\.google\.com' chat)"; then record subscriptions signin-gemini-chat PASS "$(( $(now) - t0 ))" "Gemini CLI's own Login with Google, for Chat, in Chat's sandbox as ./stack runs it: printed its link and was still waiting for the code 40 s later${said:+ $said}; ended there, never completed"
+    else record subscriptions signin-gemini-chat FAIL "$(( $(now) - t0 ))" "no Google link, or none still waiting for the code at 40 s, in two tries: $said"; fi
   else record subscriptions chat-sandbox SKIP 0 "needs the Code page (Chat's sandbox)"; fi
   # claude-sub: the image's claude without the stack's variables (a stand-in in the workspace prints its environment)
   ws="$(get_env TERMINAL_WORKSPACE)"; t0="$(now)"

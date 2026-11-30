@@ -146,7 +146,8 @@ def drive(env, args, cwd, prompts, answer, name):
     is kept in ERR[name] (its last lines, for a failure's message)"""
     errf = open(os.path.join(ROOT, name + '.err'), 'w+')
     p = subprocess.Popen(['/usr/local/bin/gemini'] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf,
-                         cwd=cwd, text=True, bufsize=1, env=env, start_new_session=True)
+                         cwd=cwd, text=True, bufsize=1, env=env, process_group=0)
+    # (a process group of its own, to stop all of it; never a session of its own: Chat's sandbox stops what runs in one)
     msgs, q = [], queue.Queue()
 
     def send(o):
