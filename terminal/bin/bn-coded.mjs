@@ -4160,7 +4160,8 @@ const gitUrlPlain = (v) => {
   if (typeof v !== 'string' || v === '' || /[\x00-\x1f\x7f]/.test(v)) return false;
   if (GIT_HELPER.test(v)) return false;
   // (an address or an ssh host that starts with -: read as an option by ssh — git refuses one, a tool of its may not)
-  if (/^-/.test(v) || /^[A-Za-z0-9+.-]+:\/\/([^/@]*@)?\[?-/.test(v)) return false;
+  // (a URL's host after its user — to the last @ —, a scp-like address's host after any user@ or [: never a -)
+  if (/^-/.test(v) || /^[A-Za-z0-9+.-]+:\/\/([^/]*@)?\[?-/.test(v) || /[@[]-/.test(v.split('/')[0])) return false;
   if (GIT_SCHEME.test(v)) return GIT_URL_PREFIXES.some((p) => v.startsWith(p));
   return true;
 };

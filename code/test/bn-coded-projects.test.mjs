@@ -1153,6 +1153,8 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
     ['a bare lfs.url', '[lfs]\n\turl\n'],
     ['an address that starts with -', '[remote "o"]\n\turl = -oProxyCommand=x:y\n'], ['an ssh host that starts with -', '[lfs]\n\turl = ssh://-oProxyCommand=x/p\n'],
     ['an ssh host with a user that starts with -', '[remote "o"]\n\tpushurl = ssh://git@-oProxyCommand=x/p\n'],
+    ['a scp-like host after user@ that starts with -', '[remote "o"]\n\turl = git@-oProxyCommand=x:y\n'], ['a scp-like [-host]', '[lfs]\n\turl = git@[-oProxyCommand=x]:y\n'],
+    ['an ssh host after the last @ that starts with -', '[remote "o"]\n\turl = ssh://a@b@-oProxyCommand=x/p\n'],
   ]) {
     fs.writeFileSync(path.join(D, '.git/config'), config + text);
     await asked(what);
