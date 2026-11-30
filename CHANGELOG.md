@@ -6,6 +6,34 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.85.1] - 2026-11-30
+
+### Fixed
+
+- **The Code page watches more of a project's git files.** When an agent's turn starts and ends, the Code page lists
+  the git files that can run a program on your computer (hooks, settings and the files they include) and shows what
+  changed. It now also follows:
+  - repositories nested in the project's folder (a `.git` folder, a separate git folder or a bare repository),
+    including ones in `node_modules` and other folders that dependency managers and builds fill, to a limit;
+  - git's old-style remote definitions (`remotes/` and `branches/`);
+  - a submodule's own hooks folder and file monitor;
+  - links deeper in a hooks folder, and paths that go through a link and then `..`.
+
+  Where it stops at a limit, the cards say so and why. (JON-449)
+- **Accept edits asks when a repository has git's old-style remote definitions** (`remotes/` or `branches/`), which it
+  does not check. (JON-449)
+- **A project with very many watched files still shows its settings.** When the list of a project's settings files was
+  too large to send, the settings dialog could fail with an error. It now leaves the other tools' part out, says "too
+  many files to list", and does not count that part as checked. (JON-449)
+- **A slow Bedrock no longer turns voice off during an update.** Setup and every update end with a check that sends a
+  1-second tone to Bedrock's speech-to-text. When that speech-to-text was on by default and Bedrock took too long to
+  answer, the check turned it off, and Chat went back to the browser's own speech. Now a timeout leaves voice as it
+  is, as a throttled answer already did. (JON-1598)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.85.0] - 2026-11-30
 
 ### Added
