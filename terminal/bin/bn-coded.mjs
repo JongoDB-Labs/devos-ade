@@ -6589,7 +6589,8 @@ function nestedScan(root, fresh = false) {
   const kindOf = (d) => (d.isSymbolicLink() ? 'link' : d.isDirectory() ? 'dir' : d.isFile() ? 'file' : 'other');
   // one folder's entries: its .git, its bare shape; the folders below it (plain ones, then the skipped ones)
   const look = (dir, list, plain, skipped) => {
-    const has = (n, dirOnly) => list.some((x) => x.name === n && (dirOnly ? x.isDirectory() : x.isFile()));
+    // (as a disk that folds names opens them: head, Objects, Refs)
+    const has = (n, dirOnly) => list.some((x) => fold(x.name) === n.toLowerCase() && (dirOnly ? x.isDirectory() : x.isFile()));
     if (dir && has('HEAD', false) && has('objects', true) && has('refs', true)) found.push({ kind: 'bare', dir, rel: dir });
     for (const d of list) {
       const rel = dir ? `${dir}/${d.name}` : d.name;
@@ -6619,8 +6620,8 @@ function nestedScan(root, fresh = false) {
     if (!list) continue;
     const plain = [], more = [];
     look(dir, list, plain, more);
-    if (level >= 3) continue;
-    if (level > 0 && list.some((x) => x.name === 'package.json')) continue;
+    // (the limit: folders below it are not looked at — said)
+    if (level >= 3) { if (plain.length || more.length) cuts.add('folders'); continue; }
     for (const rel of [...plain, ...more]) sq.push([rel, level + 1]);
   }
   const res = { found, cuts: [...cuts] };
@@ -6629,7 +6630,7 @@ function nestedScan(root, fresh = false) {
   return res;
 }
 function gitLayout(root = WS_ROOT, fresh = false) {
-  const out = { gitdirs: [], configs: [], hookDirs: [], moduleConfigs: [], moduleHookDirs: [], moduleGitDirs: [], nestedGit: [], remoteDirs: [],
+  const out = { gitdirs: [], configs: [], hookDirs: [], moduleConfigs: [], moduleHookDirs: [], moduleGitDirs: [], commondirs: [], nestedGit: [], remoteDirs: [],
     fsmonitor: [], truncated: false, why: [] };
   const cut = (why) => { out.truncated = true; if (!out.why.includes(why)) out.why.push(why); };
   // (there(rel): something is at that path, whatever is on the way — what a read that came back empty may have missed)
@@ -6746,10 +6747,29 @@ function gitLayout(root = WS_ROOT, fresh = false) {
     mods.set(gd, { worktree: null, hooksPaths: [], fsmonitors: [], worktreeConfig: false, wt });
     out.moduleGitDirs.push(gd);
     walk(`${gd}/config`, 0, false, gd);
-    if (mods.get(gd).worktreeConfig) walk(`${gd}/config.worktree`, 0, false, gd);
+    // its commondir (a linked worktree's): the folder whose config, hooks and remotes apply — the same rules as the root's;
+    // with extensions.worktreeConfig in that common config, this folder's config.worktree counts too
+    let shared = false;
+    const cd = readSmall(`${gd}/commondir`, 4096, root);
+    if (cd === null) { if (there(`${gd}/commondir`)) cut('layout'); }
+    else {
+      out.commondirs.push(`${gd}/commondir`);
+      const c = gitdirOf(cd.split('\n')[0].replace(/\s+$/, ''), gd);
+      if (!c) cut('layout');
+      else {
+        if (!mods.has(c) && !out.gitdirs.includes(c)) { if (++found > WATCH_MAX_MODULES) cut('many'); else addModule(c, wt); }
+        shared = mods.get(c)?.worktreeConfig === true || (out.gitdirs.includes(c) && worktreeConfig);
+      }
+    }
+    if (mods.get(gd).worktreeConfig || shared) walk(`${gd}/config.worktree`, 0, false, gd);
     out.moduleHookDirs.push(`${gd}/hooks`);
   };
-  const isGitDir = (rel) => ['HEAD', 'config'].some((n) => { try { return fs.lstatSync(path.join(root.abs, rel, n)).isFile(); } catch { return false; } });
+  // (a HEAD or a config file, by a name as a disk that folds names opens it)
+  const isGitDir = (rel) => {
+    let names;
+    try { names = fs.readdirSync(path.join(root.abs, rel)); } catch { return false; }
+    return names.some((x) => ['head', 'config'].includes(fold(x)) && (() => { try { return fs.lstatSync(path.join(root.abs, rel, x)).isFile(); } catch { return false; } })());
+  };
   const modules = (dir, depth) => {
     let lst;
     try { lst = fs.lstatSync(path.join(root.abs, dir)); } catch { return; }
@@ -6879,7 +6899,7 @@ export function watchTargets(root = WS_ROOT, fresh = false) {
   for (const d of g.gitdirs) files.push(`${d}/info/attributes`, `${d}/commondir`, `${d}/rebase-merge/git-rebase-todo`);
   files.push(...ws, ...g.moduleConfigs);
   // (a nested repository's .git file or folder, and the attributes of every submodule's and nested repository's git folder)
-  files.push(...g.nestedGit, ...g.moduleGitDirs.map((d) => `${d}/info/attributes`));
+  files.push(...g.nestedGit, ...g.commondirs, ...g.moduleGitDirs.map((d) => `${d}/info/attributes`));
   return { files: [...new Set(files)], hookDirs: [...new Set(g.hookDirs)], moduleHookDirs: [...new Set(g.moduleHookDirs)], gitdirs: g.gitdirs,
     remoteDirs: g.remoteDirs, nestedGit: g.nestedGit, configs: [...g.configs, ...g.moduleConfigs], fsmonitor: g.fsmonitor, truncated, why, root };
 }

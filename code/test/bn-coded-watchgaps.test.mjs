@@ -374,3 +374,54 @@ test('the folders reason: watch.mjs passes it through and says it in its own wor
   assert.match(incompleteText(m.why), /more folders than it looks through for other git repositories/);
   assert.ok(coded.WATCH_WHY.includes('folders'));
 });
+
+// ---- second security review (JON-449)
+
+test('S1: a skipped folder is never left silently: a repository below a package, or 4 levels down, is found or the folders are said', async () => {
+  const repo = (D, rel) => { put(D, `${rel}/.git/HEAD`, 'ref: refs/heads/main\n'); put(D, `${rel}/.git/config`, '[core]\n'); put(D, `${rel}/.git/hooks/pre-commit`, '#!/bin/sh\n'); };
+  // (below a folder with a package.json: found)
+  const D = project();
+  repo(D, 'node_modules/a/b'); put(D, 'node_modules/a/package.json', '{}');
+  assert.ok(paths(await sens(D)).includes('node_modules/a/b/.git/hooks/pre-commit'), 'below a package');
+  // (past the 3 levels: not looked at, and said)
+  const E = project();
+  repo(E, 'node_modules/a/b/c/d');
+  const r = await sens(E);
+  assert.equal(r.truncated, true);
+  assert.ok(r.why.includes('folders'), JSON.stringify(r.why));
+  // (a skipped folder with nothing below the limit: nothing said)
+  const F = project();
+  put(F, 'vendor/x/y/z.txt');
+  assert.equal((await sens(F)).truncated, undefined);
+});
+
+test('S2: a nested repository\'s commondir is followed (config, hooks, hooksPath), and a linked worktree\'s config.worktree when the common config turns it on', async () => {
+  const D = project();
+  put(D, 'x/.git', 'gitdir: ../gd1\n'); put(D, 'gd1/HEAD', 'ref: x\n'); put(D, 'gd1/commondir', '../evil\n');
+  put(D, 'evil/HEAD', 'ref: x\n'); put(D, 'evil/config', '[core]\n\thooksPath = ../ehooks\n'); put(D, 'evil/hooks/pre-commit', '#!/bin/sh\n');
+  put(D, 'evil/remotes/o', 'URL: x\n'); put(D, 'ehooks/pre-commit');
+  const r = await sens(D);
+  for (const p of ['gd1/commondir', 'evil/config', 'evil/hooks/pre-commit', 'ehooks/pre-commit', 'evil/remotes/o']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+  // (a commondir through a link: said)
+  const L = project();
+  put(L, 'x/.git', 'gitdir: ../gd1\n'); put(L, 'gd1/HEAD', 'ref: x\n'); fs.mkdirSync(path.join(L, 'build/deep'), { recursive: true });
+  fs.symlinkSync('../build/deep', path.join(L, 'gd1/lnk')); put(L, 'gd1/commondir', 'lnk/../../evil\n');
+  const rl = await sens(L);
+  assert.equal(rl.truncated, true);
+  assert.ok(rl.why.includes('layout'), JSON.stringify(rl.why));
+  // a linked worktree: .git/worktrees/w, the common config turning config.worktree on
+  const W = project();
+  put(W, '.git/config', '[extensions]\n\tworktreeConfig = true\n');
+  put(W, '.git/worktrees/w/commondir', '../..\n'); put(W, '.git/worktrees/w/HEAD', 'ref: x\n');
+  put(W, '.git/worktrees/w/config.worktree', '[core]\n\tfsmonitor = ./m.sh\n');
+  put(W, 'x/.git', 'gitdir: ../.git/worktrees/w\n'); put(W, 'x/m.sh', 'x');
+  const rw = await sens(W);
+  assert.ok(paths(rw).includes('.git/worktrees/w/config.worktree'), paths(rw).join(' '));
+  assert.ok(paths(rw).includes('x/m.sh'), 'its fsmonitor, against the nested work tree');
+});
+
+test('S3: a bare repository\'s shape is read as a case-folding disk opens it (head, Objects, Refs)', async () => {
+  const D = project();
+  put(D, 'bare/head', 'ref: x\n'); fs.mkdirSync(path.join(D, 'bare/Objects')); fs.mkdirSync(path.join(D, 'bare/Refs')); put(D, 'bare/hooks/pre-commit');
+  assert.ok(paths(await sens(D)).includes('bare/hooks/pre-commit'));
+});
