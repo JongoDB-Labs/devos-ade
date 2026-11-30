@@ -4180,8 +4180,9 @@ function gitKeyWhy({ section, sub, key, value }) {
     return (asciiLower(sub) === 'transfer' ? GIT_LFS_TRANSFER_KEYS : /^https?:\/\//i.test(sub) ? GIT_LFS_URL_KEYS : new Set()).has(key) ? null : full;
   }
   if (!GIT_KEYS.has(name)) return full;
-  // (a URL — or, for a branch, a remote's name or a URL — that runs no transport helper)
-  if (['remote.*.url', 'remote.*.pushurl', 'submodule.*.url', 'branch.*.remote', 'branch.*.pushremote'].includes(name) && !gitUrlPlain(value)) return full;
+  // (a URL — or, for a branch, a remote's name or a URL — that runs no transport helper; git-lfs's own API URLs too: no
+  // git-lfs runs a helper for one today, and a later one is held to git's rule — JON-449)
+  if (['remote.*.url', 'remote.*.pushurl', 'submodule.*.url', 'branch.*.remote', 'branch.*.pushremote', 'lfs.url', 'lfs.pushurl'].includes(name) && !gitUrlPlain(value)) return full;
   if (name === 'submodule.*.update' && !['checkout', 'rebase', 'merge', 'none'].includes(value ?? '')) return full;
   // (core.hooksPath: a plain relative folder, in printable ASCII alone — a disk that folds names may open another folder
   // by a spelling with a zero-width or other character)

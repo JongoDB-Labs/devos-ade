@@ -1148,12 +1148,15 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
     // (git's scheme and helper names may start with a digit, and a helper's may be empty: git-remote-9x, -1abc, -)
     ['9x://', '[remote "o"]\n\turl = 9x://h/p\n'], ['1abc::x', '[remote "o"]\n\turl = 1abc::x\n'], ['::x', '[remote "o"]\n\turl = ::x\n'],
     ['a submodule 0::', '[submodule "s"]\n\turl = 0::h/p\n'], ['a branch remote 9+x://', '[branch "main"]\n\tremote = 9+x://h/p\n'],
+    // (JON-449: git-lfs's API URLs by git's rule too)
+    ['an lfs.url helper::', '[lfs]\n\turl = ext::sh -c x\n'], ['an lfs.pushurl of an unknown scheme', '[lfs]\n\tpushurl = gcrypt://h/p\n'],
+    ['a bare lfs.url', '[lfs]\n\turl\n'],
   ]) {
     fs.writeFileSync(path.join(D, '.git/config'), config + text);
     await asked(what);
   }
   // (and what stays plain: git's own transports, a scp-like address, a local path, a remote's name, known slots)
-  for (const text of ['[remote "o"]\n\turl = git://h/p\n\tpushurl = http://h/p\n', '[remote "o"]\n\turl = file:///srv/r.git\n',
+  for (const text of ['[remote "o"]\n\turl = git://h/p\n\tpushurl = http://h/p\n', '[lfs]\n\turl = https://h/r.git/info/lfs\n\tpushurl = ssh://git@h/r.git\n', '[remote "o"]\n\turl = file:///srv/r.git\n',
     '[remote "o"]\n\turl = /srv/r.git\n', '[remote "o"]\n\turl = ../r\n', '[remote "o"]\n\turl = git@github.com:a/b.git\n',
     '[remote "o"]\n\turl = ssh://git@h/p\n', '[remote "o"]\n\turl = git+ssh://h/p\n\tpushurl = ssh+git://h/p\n', '[submodule "s"]\n\turl = https://h/s.git\n', '[branch "main"]\n\tremote = .\n\tpushremote = https://h/r.git\n',
     '[color "status"]\n\tadded = green\n', '[color "diff"]\n\toldMovedAlternativeDimmed = dim\n', '[color "decorate"]\n\tHEAD = bold red\n',
