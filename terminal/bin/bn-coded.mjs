@@ -3751,7 +3751,7 @@ const IMAGE = /\.(png|jpe?g|gif|svg|webp|ico)$/i;
 // surface}; type name: a folder listed by its name alone. verifiable: each was read whole as text and the bounds held
 // (a link out of the workspace, a big file, a FIFO, a link to a folder, a .claude that is a link, a folder that cannot
 // be listed are not); over: why not (null: fine). text false: no texts (the hashes alone — what a start compares)
-export function settingsFiles(abs, { text = false, account = null, root = SUBS_ROOT } = {}) {
+export function settingsFiles(abs, { text = false, account = null, root = SUBS_ROOT, frame = MAX_FRAME } = {}) {
   // one part's rows and bounds (cut: its texts no longer shown — past CONFIG_SHOWN, in an answer with texts only: the
   // walk goes on, every row listed as a start lists it, so the hash the dialog trusts is the one a start compares)
   const part = () => ({ files: [], over: null, cut: null, bytes: 0, shown: 0 });
@@ -3953,8 +3953,12 @@ export function settingsFiles(abs, { text = false, account = null, root = SUBS_R
   const hash = hashWith(pl);
   const agentHash = agent.files.length ? sha256(JSON.stringify(rowsOf(agent.files))) : null;
   // (a part whose texts were cut is not shown whole: not verifiable in this answer, its rows all there)
+  // (hidden: a part whose rows alone would not fit the frame — its rows are left out of the answer, the part said over;
+  // its hash is still that of its whole rows, the same with and without the cut)
+  const hidden = { agent: false, claude: false };
   const answer = () => ({
-    files: [...own, ...agent.files].sort(byName).map(({ readable: _r, ...f }) => f), hash,
+    files: [...(hidden.claude ? [] : claude.files), ...plug.files.filter(() => !hidden.agent), ...(hidden.agent ? [] : agent.files)]
+      .sort(byName).map(({ readable: _r, ...f }) => f), hash,
     verifiable: !claude.over && !claude.cut && claude.files.every((f) => f.readable === true), over: claude.over ?? claude.cut,
     // (the other tools' part as judged: theirs and the plugin rows)
     agentHash, agentVerifiable: !agent.over && !plug.over && !agent.cut && !plug.cut && agent.files.every((f) => f.readable === true) && plug.files.every((f) => f.readable === true),
@@ -3966,14 +3970,24 @@ export function settingsFiles(abs, { text = false, account = null, root = SUBS_R
   // it is framed, in bytes, as the code container's FrameParser counts them: when it would not fit, the other tools'
   // texts are left out first — their part cannot be shown then, and agents do not start there, Claude Code's part
   // untouched —, Claude Code's only when they alone would not fit)
-  const fits = () => Buffer.byteLength(JSON.stringify(out)) <= MAX_FRAME;
+  const fits = () => Buffer.byteLength(JSON.stringify(out)) <= frame;
+  // (a part is cut only when a text of it was left out: rows alone are the next step's)
+  const unshow = (P, list) => { for (const f of list) if (typeof f.text === 'string') { f.text = null; P.cut ??= 'too much to show'; } };
   if (text && !fits()) {
-    for (const f of [...agent.files, ...plug.files]) if (f.text !== undefined) f.text = null;
-    agent.cut ??= 'too much to show';
+    unshow(agent, agent.files); unshow(plug, plug.files);
+    out = answer();
+    if (!fits()) { unshow(claude, claude.files); out = answer(); }
+  }
+  // (and the rows alone — names and link targets up to what the disk allows, a part's 500 of them, two parts — can pass the
+  // frame too, with or without texts: the other tools' part's rows are left out first, said over and never verifiable, then
+  // Claude Code's — an error from the frame would say nothing of why, and a short list would pass for the whole)
+  if (!fits()) {
+    hidden.agent = true;
+    agent.over = 'too many files to list';
     out = answer();
     if (!fits()) {
-      for (const f of claude.files) if (f.text !== undefined) f.text = null;
-      claude.cut ??= 'too much to show';
+      hidden.claude = true;
+      claude.over = 'too many files to list';
       out = answer();
     }
   }
