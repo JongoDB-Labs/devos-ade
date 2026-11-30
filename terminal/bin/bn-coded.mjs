@@ -4274,6 +4274,9 @@ export function gitPlainVerdict(root, look = folderLook()) {
   const gitDirs = [...guarded];
   // every config git reads for this checkout — and a stray one beside it, and every submodule's
   const configs = [path.join(common, 'config'), path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree'), path.join(common, 'config.worktree')];
+  // (this checkout's own: a core.hooksPath in one of these is relative to this work tree; in a submodule's, to the
+  // submodule's folder — not guarded here, so not plain: JON-449)
+  const ownConfigs = new Set(configs);
   // (submodules: every git folder — a HEAD or a config in it — under modules/, a name with / being folders on the way
   // — modules/libs/sub —, and its own modules/ below; GIT_CONFIGS_MAX configs, 8 folders deep, the folders looked into
   // bounded: past any, nothing is plain)
@@ -4310,6 +4313,7 @@ export function gitPlainVerdict(root, look = folderLook()) {
       const why = gitKeyWhy(e);
       if (why) return deny('git-config-key', why);
       if (e.section === 'core' && e.key === 'hookspath') {
+        if (!ownConfigs.has(c)) return deny('git-config-key', 'core.hookspath');
         hookPaths.push(e.value);
         guarded.push(path.join(workTree, e.value.split('/')[0]));
       }

@@ -1173,6 +1173,14 @@ test('paths.plain: what an agent\'s change may touch without asking (Accept edit
   put('.git/modules/a/modules/b/config', '[alias]\n\tx = !x\n');
   await asked('a submodule\'s submodule');
   fs.rmSync(path.join(D, '.git/modules'), { recursive: true });
+  // (JON-449: a submodule's own core.hooksPath is relative to the submodule's folder, which is not guarded: not plain;
+  // the same submodule without one is)
+  put('.git/modules/s/HEAD', 'ref: refs/heads/main\n'); put('.git/modules/s/config', '[core]\n\tbare = false\n');
+  assert.deepEqual((await call({ op: 'paths.plain', root: D, paths: [`${D}/src/a.js`] })).plain, [true], 'a submodule without a hooksPath');
+  put('.git/modules/s/config', '[core]\n\tbare = false\n\thooksPath = githooks\n');
+  const sh = await call({ op: 'paths.plain', root: D, paths: [`${D}/src/a.js`, `${D}/s/githooks/pre-commit`] });
+  assert.deepEqual([sh.plain, sh.why, sh.detail], [[false, false], 'git-config-key', 'core.hookspath'], 'a submodule\'s own hooksPath');
+  fs.rmSync(path.join(D, '.git/modules'), { recursive: true });
   fs.renameSync(path.join(D, '.git/config'), path.join(D, '.git/config.real'));
   fs.symlinkSync('config.real', path.join(D, '.git/config'));
   assert.equal(await asked('a config that is a link'), 'git-unreadable');
