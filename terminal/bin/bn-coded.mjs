@@ -6565,7 +6565,7 @@ export function gitConfigLines(text) {
 // at most WATCH_MAX_CONFIG_LINES lines) — what can be seen of it is still followed (config); an include that names a
 // file outside the folder (include); a submodule this list cannot name (module). Then the page says not everything
 // could be checked, and why (A.6): never a layout taken as harmless because part of it was not seen.
-export const WATCH_WHY = Object.freeze(['many', 'layout', 'config', 'include', 'module']);
+export const WATCH_WHY = Object.freeze(['many', 'layout', 'config', 'include', 'module', 'folders']);
 const WATCH_MAX_CONFIG_LINES = 5000, WATCH_MODULE_DEPTH = 8;
 // repositories nested in the folder: folders looked into, how deep, and the folders not entered (what dependency managers
 // and builds fill; said in docs/security.md)
@@ -6602,18 +6602,18 @@ function nestedScan(root, fresh = false) {
   };
   const queue = [['', 0]], skipped = [];
   for (let i = 0, looked = 0; i < queue.length; i++) {
-    if (++looked > WATCH_NESTED_DIRS) { cuts.add('many'); break; }
+    if (++looked > WATCH_NESTED_DIRS) { cuts.add('folders'); break; }
     const [dir, depth] = queue[i];
     const list = read(dir);
     if (!list) continue;
     const plain = [];
     look(dir, list, plain, skipped);
-    if (depth >= WATCH_NESTED_DEPTH) { if (plain.length) cuts.add('many'); continue; }
+    if (depth >= WATCH_NESTED_DEPTH) { if (plain.length) cuts.add('folders'); continue; }
     for (const rel of plain) queue.push([rel, depth + 1]);
   }
   const sq = skipped.map((rel) => [rel, 0]);
   for (let i = 0, looked = 0; i < sq.length; i++) {
-    if (++looked > WATCH_NESTED_SKIPPED_DIRS) { cuts.add('many'); break; }
+    if (++looked > WATCH_NESTED_SKIPPED_DIRS) { cuts.add('folders'); break; }
     const [dir, level] = sq[i];
     const list = read(dir);
     if (!list) continue;

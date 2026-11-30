@@ -73,13 +73,14 @@ const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 /** Why the sandbox could not list every watched file (bn-coded's WATCH_WHY codes), in this server's own words: more
  *  includes, hook files or submodules than it follows, or more entries than this server takes (many); a git folder it
  *  could not read whole (layout); a config it could not read whole (config); an include outside the folder (include);
- *  a submodule it could not name (module). */
+ *  a submodule it could not name (module); more folders than it looks through for other git repositories (folders). */
 export const INCOMPLETE_WHY = Object.freeze({
   many: 'too many git config includes, hook files or submodules',
   layout: 'a git folder or a hook that is a link, outside this folder, or reached through a link',
   config: 'a git config file that is a link, too large, or not written plainly enough to read whole',
   include: 'a git config include of a file outside this folder',
   module: 'a submodule whose folder could not be read or named',
+  folders: 'more folders than it looks through for other git repositories',
 });
 /** incompleteText(WHY codes) -> what a card says then: the files beyond were not checked, and why (each known code in
  *  its order above; none known: too many) */

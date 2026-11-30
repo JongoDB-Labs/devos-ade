@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkSnapshot, incompleteText } from '../server/watch.mjs';
 import { tmp, talk, open, result, TERMINAL_DIR } from './helpers.mjs';
 
 const ROOT = tmp('bnwg');
@@ -326,7 +327,7 @@ test('R2: repositories inside folders the scan does not walk whole (node_modules
   for (let i = 0; i < 5100; i++) fs.mkdirSync(path.join(E, `node_modules/p${i}`), { recursive: true });
   const re = await sens(E);
   assert.equal(re.truncated, true);
-  assert.ok(re.why.includes('many'), re.why.join(' '));
+  assert.ok(re.why.includes('folders') && !re.why.includes('many'), re.why.join(' '));
 });
 
 test('R3: files in folders of remotes/ and branches/ (a remote named a/b) are watched', async () => {
@@ -359,10 +360,17 @@ test('R5: the scan for nested repositories goes shallow first, and a list is alw
   put(D, 'zz/.git/HEAD', 'x\n'); put(D, 'zz/.git/hooks/pre-commit');
   const r = await sens(D);
   assert.ok(paths(r).includes('zz/.git/hooks/pre-commit'), 'the repository near the top is found');
-  assert.ok(r.why.includes('many'), 'and the rest said');
+  assert.ok(r.why.includes('folders') && !r.why.includes('many'), 'and the rest said, as folders');
   // (made after the last list: the next list has it — never a cached one)
   const E = project();
   assert.ok(!paths(await sens(E)).includes('n/.git/hooks/pre-commit'));
   put(E, 'n/.git/HEAD', 'x\n'); put(E, 'n/.git/hooks/pre-commit');
   assert.ok(paths(await sens(E)).includes('n/.git/hooks/pre-commit'));
+});
+
+test('the folders reason: watch.mjs passes it through and says it in its own words', () => {
+  const m = checkSnapshot({ files: [], truncated: true, why: ['folders'] });
+  assert.deepEqual([m.incomplete, m.why], [true, ['folders']]);
+  assert.match(incompleteText(m.why), /more folders than it looks through for other git repositories/);
+  assert.ok(coded.WATCH_WHY.includes('folders'));
 });
