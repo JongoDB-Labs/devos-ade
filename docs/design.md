@@ -288,10 +288,20 @@ stack. The rules, so a new card drops in without a new pattern:
 
 ## Chat (Open WebUI)
 
-Chat is Open WebUI, a third-party app, and it is never forked. Open WebUI 0.12.0 has no accent or font setting.
+Chat is Open WebUI, a third-party app, and it is never forked. Open WebUI has no accent or font setting.
 
-- Its themes (System, Light, Dark, OLED and Her) are each person's choice in its own Settings. Its default, System,
+- Its themes (System, Light, Dark and Her) are each person's choice in its own Settings. Its default, System,
   already follows light and dark like the rest of ADE.
-- Its only styling hook is `/static/custom.css`, which is empty by default. The stack does not fill it, so Chat keeps
-  Open WebUI's own look.
+- Its only styling hook is `/static/custom.css`, empty by default. The stack fills it (`open-webui/custom.css`, baked
+  into the locally built image, see `open-webui/Dockerfile`): variables only, the portal's token values (comments name
+  each one). Light and dark set Open WebUI's `--app-bg` and `--app-fg` to `--bg` and `--ink` (the Ink palette in
+  dark), fix the text greys so body and muted text keep WCAG AA, and map its blue utilities (links, focus rings,
+  toggles, buttons) to the teal `--accent`. Text is Inter and code JetBrains Mono, from Open WebUI's own `/static/`
+  (Chat's page loads fonts from its own origin only). The Her theme, and colours a person picks in Open WebUI's
+  Settings, are left alone.
+- One rule is not a variable: the voice-call panel (`max-w-lg`, no `mx-auto` in Open WebUI) is centred.
+- The fonts are copies of the portal's under `open-webui/fonts/` (a unit test keeps them byte-identical), under the
+  SIL Open Font License 1.1 with the licences beside them, as for the portal (see Fonts above).
+- The file's first line names the Open WebUI version it was checked against. `tests/test_openwebui.sh` fails when the
+  pin moves: re-run `browser/chat-devos-look`, then update the line or drop the file.
 - The web app's frame around Chat is ADE's: the "who answers" bar and the voice tip.

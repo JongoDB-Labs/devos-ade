@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from playwright.sync_api import Error as PwError
+from playwright.sync_api import expect as pw_expect
 
 from common import (CHAT_CSP, CHECKS_RE, ENV, HOST, NET, NETWORK_CHANGED, OUT, PORT, SHOTS, Skip, check, csp_differs, expect, host_of, http, need, origin, portal_login,
                     real_helper_running, redact, url_path)
@@ -1515,6 +1516,91 @@ def chat_models(ctx):
     rec.save()
     expect(not probs, f"errors: {probs}")
     return f"{len(enabled)} models: friendly names with tiers, prices, logos; helpers hidden; default {default}"
+
+
+LOOK_JS = """async () => {
+  const rgb = (c) => { const k = document.createElement('canvas'); k.width = k.height = 1; const x = k.getContext('2d', {willReadFrequently: true});
+    x.fillStyle = '#000'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); return Array.from(x.getImageData(0, 0, 1, 1).data.slice(0, 3)); };
+  const lum = (a) => { const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(a[0]) + 0.7152 * f(a[1]) + 0.0722 * f(a[2]); };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const root = document.documentElement, rs = getComputedStyle(root), bs = getComputedStyle(document.body);
+  const probe = (prop, value) => { const e = document.createElement('div'); e.style[prop] = value; document.body.appendChild(e);
+    const v = getComputedStyle(e)[prop]; e.remove(); return v; };
+  const v = (n) => rs.getPropertyValue(n).trim();
+  const page = rgb(bs.backgroundColor), text = rgb(bs.color);
+  const col = (n) => rgb(probe('color', 'var(' + n + ')'));
+  await document.fonts.load('16px "DevOS Sans"'); await document.fonts.load('16px "DevOS Mono"');
+  const code = document.createElement('code'); code.style.fontFamily = 'var(--font-mono)'; document.body.appendChild(code);
+  const codeFont = getComputedStyle(code).fontFamily; code.remove();
+  return {dark: root.classList.contains('dark'), light: root.classList.contains('light'), page, text,
+    appBg: v('--app-bg'), appFg: v('--app-fg'), base700: v('--app-base-700'), base500: v('--app-base-500'), blue400: v('--color-blue-400'), blue600: v('--color-blue-600'),
+    bodyFont: bs.fontFamily, codeFont, sansLoaded: document.fonts.check('16px "DevOS Sans"'), monoLoaded: document.fonts.check('16px "DevOS Mono"'),
+    text_on_page: ratio(text, page), muted_on_page: ratio(col('--color-base-' + (root.classList.contains('dark') ? '500' : '700')), page),
+    second_on_page: ratio(col('--color-base-' + (root.classList.contains('dark') ? '400' : '600')), page),
+    accent_on_page: ratio(rgb(v(root.classList.contains('dark') ? '--color-blue-400' : '--color-blue-600')), page),
+    white_on_button: ratio([255, 255, 255], rgb(v('--color-blue-600')))};
+}"""
+
+
+@check("browser", "chat-devos-look")
+def chat_devos_look(ctx):
+    """JON-501: Chat wears the DevOS look through Open WebUI's one hook, /static/custom.css (baked into our Open WebUI
+    image, open-webui/custom.css): served (200, text/css, the version it was checked against), its fonts served, and applied
+    — light and dark (Open WebUI's theme is localStorage.theme, read when the page loads), at 1440, 834 and 390 px: the
+    accent, the page's grey and the text steps equal the DevOS tokens (portal/portal/static/tokens.css), the body text is
+    Inter ("DevOS Sans") and code JetBrains Mono ("DevOS Mono"), and the main pairs keep WCAG AA (4.5:1 text, the accent
+    as a button's background with white text 4.5:1). A screenshot each (6). No model call. The voice-call panel needs a
+    microphone, so its centring rule is checked in the served style sheet."""
+    need("open-webui")
+    page, rec = ctx.page("chat-devos-look")
+    login(page)
+    fl, f = chat_frame(page)
+    css = f.evaluate("""async () => { const r = await fetch('/static/custom.css'); return {status: r.status, type: r.headers.get('content-type'), text: await r.text()}; }""")
+    expect(css["status"] == 200 and (css["type"] or "").startswith("text/css"), f"/static/custom.css {css['status']} {css['type']}")
+    expect(css["text"].startswith(f"/* Open WebUI {TESTED_WITH['open-webui'].removesuffix('-slim')} "), f"custom.css first line: {css['text'][:80]!r}")
+    expect("div.max-w-lg.max-h-\\[100dvh\\]" in css["text"] and "margin-inline: auto" in css["text"], "the voice-call panel's centring rule is not in the served style sheet")
+    for font in ("inter-latin-wght-normal.woff2", "jetbrains-mono-latin-wght-normal.woff2"):
+        r = f.evaluate("""async (u) => { const r = await fetch(u); return {status: r.status, type: r.headers.get('content-type'), n: (await r.arrayBuffer()).byteLength}; }""", "/static/devos-fonts/" + font)
+        expect(r["status"] == 200 and r["n"] > 10000 and "font" in (r["type"] or ""), f"{font}: {r}")
+    want = {"light": {"appBg": "#f5f3ee", "appFg": "#14151a", "base700": "#4b4e5a", "blue600": "#1b6a5f", "page": [245, 243, 238]},
+            "dark": {"appBg": "#14110e", "appFg": "#f4ecdf", "base500": "#9f988d", "blue400": "#84c8bf", "blue600": "#2b8173", "page": [20, 17, 14]}}
+    sizes = [(1440, 900), (834, 1112), (390, 844)]
+    out = []
+    try:
+        for theme in ("light", "dark"):
+            for w, h in sizes:
+                page.set_viewport_size({"width": w, "height": h})
+                f.evaluate("t => { localStorage.theme = t; localStorage.removeItem('themeColors'); }", theme)
+                page.evaluate("() => { const i = document.querySelector('iframe[data-app=chat]'); i.src = i.src; }")
+                fl = page.frame_locator("iframe[data-app=chat]")
+                fl.locator("#chat-input").wait_for(timeout=45000)
+                f = frame_of(page, "chat")
+                f.wait_for_function(f"() => document.documentElement.classList.contains('{theme}')", timeout=15000)
+                r = f.evaluate(LOOK_JS)
+                for k, v in want[theme].items():
+                    if k == "page":
+                        expect(all(abs(a - b) <= 1 for a, b in zip(r["page"], v)), f"{theme} {w}: page background {r['page']}, want {v}")
+                    else:
+                        expect(r[k].lower() == v, f"{theme} {w}: {k} {r[k]!r}, want {v!r}")
+                expect(r["bodyFont"].startswith('"DevOS Sans"') and r["sansLoaded"], f"{theme} {w}: body font {r['bodyFont'][:60]!r}, loaded {r['sansLoaded']}")
+                expect(r["codeFont"].startswith('"DevOS Mono"') and r["monoLoaded"], f"{theme} {w}: code font {r['codeFont'][:60]!r}, loaded {r['monoLoaded']}")
+                bad = {k: round(r[k], 2) for k in ("text_on_page", "muted_on_page", "second_on_page", "accent_on_page", "white_on_button") if r[k] < 4.5}
+                expect(not bad, f"{theme} {w}: below 4.5:1 {bad}")
+                shown = fl.locator("#chat-input")
+                pw_expect(shown).to_be_visible()
+                shot(page, f"chat-devos-look-{theme}-{w}")
+                out.append(f"{theme} {w}: text {r['text_on_page']:.1f} muted {r['muted_on_page']:.1f} accent {r['accent_on_page']:.1f} button {r['white_on_button']:.1f}")
+    finally:
+        try:
+            f.evaluate("() => { localStorage.theme = 'system'; }")
+        except PwError:
+            pass
+        page.set_viewport_size({"width": 1280, "height": 800})
+    probs = rec.problems(allow=[r"No token found in localStorage"])
+    rec.save()
+    expect(not probs, f"errors: {probs}")
+    return "custom.css and fonts served; accent, greys, Inter and JetBrains Mono applied; AA held, light and dark at 1440/834/390 (6 shots): " + "; ".join(out)
 
 
 @check("browser", "chat-images-own-only")

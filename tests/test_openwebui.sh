@@ -338,7 +338,7 @@ test_open_webui_one_pin_everywhere_and_a_local_image_no_pull_replaces() {
   assert_contains "$(cat "$OWUI/Dockerfile")" 'python3 -I /tmp/bn-vendor/vendor.py /app/build/pyodide /tmp/bn-vendor/packages.txt /opt/bn-vendor'
   # (Pyodide's console pages: never on the public route)
   assert_contains "$(cat "$OWUI/Dockerfile")" 'rm -f /app/build/pyodide/console.html /app/build/pyodide/console-v2.html'
-  assert_eq "$(grep -c '^COPY' "$OWUI/Dockerfile" | tr -d ' ')" 1
+  assert_eq "$(grep -c '^COPY' "$OWUI/Dockerfile" | tr -d ' ')" 3
   assert_contains "$(cat "$OWUI/Dockerfile")" 'COPY vendor.py packages.txt /tmp/bn-vendor/'
   # the default packages
   assert_eq "$(grep -v '^#' "$OWUI/packages.txt" | grep . | tr '\n' ' ')" "micropip numpy pandas matplotlib "
@@ -428,4 +428,54 @@ print('still on: ' + ','.join(sorted(want - off)) if want - off else 'ok', m['ca
 PY
 )"
   assert_eq "$out" "ok True"
+}
+
+# The DevOS look (JON-501): open-webui/custom.css, baked into the local image beside copies of the portal's fonts.
+test_chat_style_sheet_is_checked_against_the_pinned_open_webui_version() {
+  local first tag pin
+  pin="$(sed -n 's/^ARG image=\(.*\)$/\1/p' "$OWUI/Dockerfile")"
+  tag="${pin#ghcr.io/open-webui/open-webui:}"; tag="${tag%%@*}"; tag="${tag%-slim}"
+  first="$(head -n 1 "$OWUI/custom.css")"
+  case "$first" in
+    "/* Open WebUI ${tag} "*) ;;
+    *) echo "open-webui/custom.css was checked against another Open WebUI than the pinned ${tag} (its first line: ${first:0:60}). Re-run the Chat look check (e2e browser/chat-devos-look), then update that line or drop the stylesheet." >&2; return 1 ;;
+  esac
+}
+
+test_chat_style_sheet_reaches_the_folder_open_webui_serves_and_adds_no_build_context() {
+  local df; df="$(cat "$OWUI/Dockerfile")"
+  # /app/build/static is what Open WebUI copies over its static folder at every start (the Dockerfile comment says why)
+  assert_contains "$df" 'COPY custom.css /app/build/static/custom.css'
+  assert_contains "$df" 'COPY fonts/ /app/build/static/devos-fonts/'
+  assert_not_contains "$(cat "$STACK_DIR/compose.yaml")" 'additional_contexts'
+  # the fonts custom.css names: this origin's /static/devos-fonts/ only, the same bytes as the portal's, licences beside them
+  local css f p="$STACK_DIR/portal/portal/static/fonts"
+  css="$(cat "$OWUI/custom.css")"
+  assert_eq "$(printf '%s\n' "$css" | grep -o 'url("[^"]*")' | grep -vc 'url("/static/devos-fonts/')" 0
+  for f in inter-latin-wght-normal.woff2 jetbrains-mono-latin-wght-normal.woff2 LICENSE-inter.txt LICENSE-jetbrains-mono.txt; do
+    [ -s "$OWUI/fonts/$f" ] || { echo "open-webui/fonts/$f missing" >&2; return 1; }
+    cmp -s "$OWUI/fonts/$f" "$p/$f" || { echo "open-webui/fonts/$f differs from the portal's" >&2; return 1; }
+  done
+  assert_eq "$(ls "$OWUI/fonts" | wc -l | tr -d ' ')" 4
+  for f in inter-latin-wght-normal.woff2 jetbrains-mono-latin-wght-normal.woff2; do
+    assert_contains "$css" "/static/devos-fonts/$f"
+  done
+}
+
+test_chat_style_sheet_is_variables_and_one_margin_rule() {
+  local css; css="$(python3 -I -c '
+import re, sys
+t = re.sub(r"/\*.*?\*/", "", sys.stdin.read(), flags=re.S)
+t = re.sub(r"@font-face\s*\{[^}]*\}", "", t)
+for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", t):
+    sel = " ".join(sel.split())
+    props = [d.split(":")[0].strip() for d in body.split(";") if d.strip()]
+    if sel.startswith("html"):
+        bad = [p for p in props if not p.startswith("--")]
+        print("BAD" if bad else "OK", sel, bad)
+    else:
+        print("MARGIN" if (sel, props) == (r"div.max-w-lg.max-h-\[100dvh\]", ["margin-inline"]) else "BAD", sel, props)
+' < "$OWUI/custom.css")"
+  assert_not_contains "$css" "BAD"
+  assert_eq "$(printf '%s\n' "$css" | grep -c '^MARGIN')" 1
 }
