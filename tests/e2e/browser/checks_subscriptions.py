@@ -285,7 +285,7 @@ def bar_fits(page, state: str, shot_name: str) -> None:
     try:
         for w, h in ((size["width"], size["height"]), (834, 1112), (390, 844)):
             page.set_viewport_size({"width": w, "height": h})
-            see(page.locator("#answers-bar .answers-pick")).to_be_visible()
+            see(page.locator("#answers-bar .answers-chat > .answers-pick")).to_be_visible()   # (the Terminal's group has one too, hidden here)
             page.wait_for_timeout(300)
             bad = bar_problems(page, w, h)
             expect(not bad, f"{state}, at {w} px, in the Who answers bar: " + "; ".join(bad[:3]))
