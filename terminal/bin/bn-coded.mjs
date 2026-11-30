@@ -6678,7 +6678,7 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   // the configs git reads for this worktree: the common one (or the gitdir's), then config.worktree; includes inline
   const seen = new Set();
   let includes = 0, worktreeConfig = false;
-  const hooksPaths = [], fsmonitors = [];   // every distinct value, in the order read
+  const hooksPaths = [], fsmonitors = [], mainWorktrees = [];   // every distinct value, in the order read
   const note = (list, v) => { if (!list.includes(v)) list.push(v); };
   // a submodule's or a nested repository's own: its git folder (gd) -> {worktree, hooksPaths, fsmonitors, worktreeConfig}
   const mods = new Map(), rootWts = [];
@@ -6702,6 +6702,7 @@ function gitLayout(root = WS_ROOT, fresh = false) {
     for (const { section, key, value } of lines) {
       if (main && section === 'core' && key === 'hookspath' && value.trim() !== '') note(hooksPaths, value);
       if (main && section === 'core' && key === 'fsmonitor' && !isFlag(value)) note(fsmonitors, value);
+      if (main && section === 'core' && key === 'worktree' && value.trim() !== '') note(mainWorktrees, value);
       if (main && section === 'extensions' && key === 'worktreeconfig') worktreeConfig = /^(true|yes|on|1)$/i.test(value);
       if (mod && section === 'core') {
         if (key === 'worktree') mod.worktree = value;
@@ -6865,6 +6866,22 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   }
   // the root's own config, read by the work trees of nested linked worktrees too: its relative values against each (its
   // own, the root, was done above)
+  // (core.worktree of the root's own config, or of what it includes: git runs the hooks from that work tree — the folder
+  // itself is watched too; one outside the folder, not there, or reached through a link is not seen: said)
+  if (hooksPaths.some((v) => !v.startsWith('/')) || fsmonitors.some((v) => !v.startsWith('/'))) {
+    for (const v of mainWorktrees) {
+      for (const base of [...new Set([own, common].filter(Boolean))]) {
+        if (dotsViaLink(v, base, root)) cut('layout');
+        const abs = path.resolve(path.join(root.abs, base), v);
+        if (abs === root.abs) continue;
+        const w = gitPathRel(v, base, root);
+        let real = false;
+        try { real = !!w && !linked(w) && fs.lstatSync(path.join(root.abs, w)).isDirectory(); } catch { real = false; }
+        if (!real) { cut('layout'); continue; }
+        if (!rootWts.includes(w)) { if (rootWts.length >= WATCH_MAX_WORKTREES) cut('many'); else rootWts.push(w); }
+      }
+    }
+  }
   resolveFor(hooksPaths.filter((v) => !v.startsWith('/')), fsmonitors.filter((v) => !v.startsWith('/')), rootWts);
   // git's legacy remote definitions (a URL, or a program in one): remotes/ and branches/ of every git folder
   for (const g of [...out.gitdirs, ...out.moduleGitDirs]) out.remoteDirs.push(`${g}/remotes`, `${g}/branches`);

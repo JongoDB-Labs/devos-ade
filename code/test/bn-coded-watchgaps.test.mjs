@@ -453,3 +453,28 @@ test('S5: a submodule\'s git folder with core.worktree, shared by a linked workt
   const r = await sens(D);
   for (const p of ['x/hk/pre-commit', 'xw/hk/pre-commit']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
 });
+
+test('S6: the root config\'s core.worktree: relative hooksPath and fsmonitor are watched against that work tree too; one outside, missing or through a link is said', async () => {
+  const mk = (wt) => {
+    const D = project();
+    put(D, '.git/config', `[core]\n\tworktree = ${wt}\n\thooksPath = hk\n\tfsmonitor = m.sh\n`);
+    put(D, 'hk/pre-commit'); put(D, 'elsewhere/hk/pre-commit'); put(D, 'elsewhere/m.sh');
+    return D;
+  };
+  const r = await sens(mk('../elsewhere'));
+  for (const p of ['hk/pre-commit', 'elsewhere/hk/pre-commit', 'elsewhere/m.sh']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+  assert.equal(r.truncated, undefined, JSON.stringify(r.why));
+  // (the project's own folder named: nothing more to watch, nothing said)
+  assert.equal((await sens(mk('..'))).truncated, undefined);
+  // outside the workspace, to a folder that is not there, or through a link
+  for (const wt of ['/etc', '../missing']) {
+    const x = await sens(mk(wt));
+    assert.equal(x.truncated, true, wt);
+    assert.ok(x.why.includes('layout'), `${wt}: ${JSON.stringify(x.why)}`);
+  }
+  const L = mk('../lnk/../elsewhere');
+  fs.mkdirSync(path.join(L, 'build/deep'), { recursive: true });
+  fs.symlinkSync('build/deep', path.join(L, 'lnk'));
+  fs.writeFileSync(path.join(L, '.git/config'), '[core]\n\tworktree = ../lnk/../elsewhere\n\thooksPath = hk\n');
+  assert.ok((await sens(L)).why?.includes('layout'), 'through a link');
+});
