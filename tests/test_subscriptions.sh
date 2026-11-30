@@ -880,17 +880,18 @@ test_the_gemini_launcher_passes_the_settings_project_to_gemini_cli() {
   # no file: nothing set, and a project exported in a Terminal shell is left as it is
   assert_eq "$(bash "$g")" "PROJECT=[] ID=[]"
   assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[from-shell] ID=[]"
-  # a project in the file: given, over the shell's own
+  # a project in the file: given; one exported in the shell (either name) is the person's own and stays
   printf 'my-org-project-1\n' > "$TMP/rt/gemini-project"
   assert_eq "$(bash "$g")" "PROJECT=[my-org-project-1] ID=[]"
-  assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[my-org-project-1] ID=[]"
+  assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[from-shell] ID=[]"
+  assert_eq "$(GOOGLE_CLOUD_PROJECT_ID=from-shell-id bash "$g")" "PROJECT=[] ID=[from-shell-id]"
   # a change reaches the next start, with nothing restarted
   printf 'other-project\n' > "$TMP/rt/gemini-project"
   assert_eq "$(bash "$g")" "PROJECT=[other-project] ID=[]"
-  # what is not a project ID is ignored: the shell's own stays (an empty file, too short, capitals, a hyphen last, an injection)
+  # what is not a project ID is ignored (an empty file, too short, capitals, a hyphen last, an injection)
   for bad in '' abcde My-Project proj- 'a;touch x' 'a b c d e f'; do
     printf '%s\n' "$bad" > "$TMP/rt/gemini-project"
-    assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[from-shell] ID=[]"
+    assert_eq "$(bash "$g")" "PROJECT=[] ID=[]"
   done
   # a link in its place is never followed
   printf 'secret-project\n' > "$TMP/secret"; rm -f "$TMP/rt/gemini-project"; ln -s "$TMP/secret" "$TMP/rt/gemini-project"

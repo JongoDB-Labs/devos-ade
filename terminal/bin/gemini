@@ -20,11 +20,13 @@ done
 # The organisation's Google Cloud project (Settings › Gemini Code Assist project, JON-1663): ./stack writes it to a file in a
 # folder it mounts read-only here (/etc/bn-runtime), so it reaches every start of this tool — a Terminal shell, a Code page
 # session, one of Chat's conversations, Chat's sign-in — with nothing restarted. Gemini CLI reads GOOGLE_CLOUD_PROJECT first.
-# Set, it replaces one exported in the shell; not set (no file), the shell's own stays. Checked here too (Google's rule for a
-# project ID): anything else is ignored.
+# It is the default: a project exported in a Terminal shell (GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID) is yours and
+# stays. Checked here too (Google's rule for a project ID): anything else is ignored.
 proj=''
 pfile="${BN_RUNTIME_SRC:-/etc/bn-runtime}/gemini-project"
-if [ -f "$pfile" ] && [ ! -L "$pfile" ]; then IFS= read -r proj < "$pfile" 2>/dev/null || true; fi
+if [ -z "${GOOGLE_CLOUD_PROJECT:-}${GOOGLE_CLOUD_PROJECT_ID:-}" ] && [ -f "$pfile" ] && [ ! -L "$pfile" ]; then
+  IFS= read -r proj < "$pfile" 2>/dev/null || true
+fi
 if [[ $proj =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then export GOOGLE_CLOUD_PROJECT="$proj"; fi
 unset proj pfile
 # BN_SUB_ACCOUNT=NAME (subscriptions open gemini:NAME): another account of this tool, its login in a folder of its own,

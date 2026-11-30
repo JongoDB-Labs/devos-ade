@@ -12,10 +12,11 @@
 # (project); the stand-in writes down what it received. Passing means:
 #   - control: with no project file (BN_RUNTIME_SRC pointing at nothing) and no GOOGLE_CLOUD_PROJECT, loadCodeAssist carries
 #     no project, so the detector can tell the two apart
-#   - the real run, with the project file ./stack wrote and a different GOOGLE_CLOUD_PROJECT exported in the environment (a
-#     Terminal shell's own export): loadCodeAssist carries PROJECT, and so does a generateContent; never the exported one
+#   - the real run, with the project file ./stack wrote (bn-coded's environment never holds a project of its own):
+#     loadCodeAssist carries PROJECT, and so does a generateContent
 #   - mode code only: the Terminal's own way, the launcher run as a shell runs it (`gemini -p ...` with the container's
-#     environment): the same
+#     environment): PROJECT too; and with a different GOOGLE_CLOUD_PROJECT exported in that shell, the exported one (the
+#     setting is the default: a person's own export stays)
 # Prints one last line: "OK ..." or "FAIL ...". Exit 0 only for OK.
 import atexit, http.server, json, os, queue, secrets, shutil, signal, subprocess, sys, tempfile, threading, time
 
@@ -234,10 +235,10 @@ if not ctl:
 if any(e['project'] or e['duet'] for e in ctl):
     fail('the control run (no project file, no GOOGLE_CLOUD_PROJECT) sent a project: %s' % json.dumps(ctl))
 
-# the real run: the file ./stack wrote, a different project exported in the environment
+# the real run: the file ./stack wrote
 with lock:
     log.clear()
-said = drive_acp(env_for(b['env'], make_home('home-real'), True, STRAY), b['args'], FOLDER, 'real')
+said = drive_acp(env_for(b['env'], make_home('home-real'), True, None), b['args'], FOLDER, 'real')
 load, gen = seen('loadCodeAssist'), [e for e in seen() if e['method'] in ('generateContent', 'streamGenerateContent')]
 problems = []
 if not load:
@@ -248,19 +249,22 @@ if not gen:
     problems.append('no generateContent reached the stand-in (the CLI said: %s)' % said)
 if any(e['project'] != PROJECT for e in gen):
     problems.append('generateContent carried %s, not %s' % (json.dumps(gen), PROJECT))
-if any(STRAY in json.dumps(e) for e in seen()):
-    problems.append('the exported GOOGLE_CLOUD_PROJECT reached the stand-in')
 if problems:
     fail('; '.join(problems))
 extra = ''
 if MODE == 'code':
     with lock:
         log.clear()
-    shell_env = env_for(dict(os.environ), make_home('home-shell'), True, STRAY)
-    said = run_shell_way(shell_env, FOLDER, 'shell')
+    said = run_shell_way(env_for(dict(os.environ), make_home('home-shell'), True, None), FOLDER, 'shell')
     load2 = seen('loadCodeAssist')
     if not load2 or any(e['project'] != PROJECT for e in load2):
         fail('the Terminal way (gemini -p) sent %s, not %s; the CLI said: %s' % (json.dumps(load2), PROJECT, said))
-    extra = '; and the Terminal\'s own way (gemini -p, with %s exported) too' % STRAY
-print('OK %s: Gemini CLI started as bn-coded starts it sent project %s in loadCodeAssist (%d) and generateContent (%d), over the exported %s; the control (no file) sent none%s' % (
-    MODE, PROJECT, len(load), len(gen), STRAY, extra))
+    with lock:
+        log.clear()
+    said = run_shell_way(env_for(dict(os.environ), make_home('home-shell-own'), True, STRAY), FOLDER, 'shell-own')
+    load3 = seen('loadCodeAssist')
+    if not load3 or any(e['project'] != STRAY for e in load3):
+        fail('the Terminal way with %s exported sent %s: a person\'s own export must stay; the CLI said: %s' % (STRAY, json.dumps(load3), said))
+    extra = '; and the Terminal\'s own way (gemini -p) too, where a project exported in the shell (%s) stays' % STRAY
+print('OK %s: Gemini CLI started as bn-coded starts it sent project %s in loadCodeAssist (%d) and generateContent (%d); the control (no file) sent none%s' % (
+    MODE, PROJECT, len(load), len(gen), extra))
