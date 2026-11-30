@@ -4269,7 +4269,8 @@ export function gitPlainVerdict(root, look = folderLook()) {
         // (as git reads it: what follows "gitdir: " to the line's end — a space at either end is part of the folder's name)
         const m = (small(g) || '').match(/^gitdir:[ \t]?([^\r\n]+)\r?\n?$/);
         const to = m ? path.resolve(d, m[1]) : null;
-        if (!to || !realFolder(to)) return deny('gitdir-outside');
+        // (lnk/../gd: git opens the folder above the link's target, not the one on paper)
+        if (!to || dotsViaLinkAt(m[1], d) || !realFolder(to)) return deny('gitdir-outside');
         workTree = d; gitdir = to;
         break;
       } else return deny('git-unreadable', '.git');
@@ -4284,7 +4285,7 @@ export function gitPlainVerdict(root, look = folderLook()) {
   if (cd !== '') {
     const m = cd.match(/^([^\r\n]+?)[ \t]*\r?\n?$/);
     const to = m ? path.resolve(gitdir, m[1]) : null;
-    if (!to || !realFolder(to)) return deny('gitdir-outside', 'commondir');
+    if (!to || dotsViaLinkAt(m[1], gitdir) || !realFolder(to)) return deny('gitdir-outside', 'commondir');
     common = to;
   }
   const guarded = [...new Set([gitdir, common])];
@@ -6494,9 +6495,12 @@ function gitPathRel(value, base, root = WS_ROOT) {
 // dotsViaLink(value, base, root) -> whether a ".." of the path follows a link (lnk/../x): git opens it through the link —
 // the folder above the link's target —, gitPathRel reads it on paper (the folder above the link). Said, never taken as
 // resolved
-function dotsViaLink(value, base, root = WS_ROOT) {
+function dotsViaLink(value, base, root = WS_ROOT) { return dotsViaLinkAt(value, path.join(root.abs, base)); }
+// (the same from an absolute folder: the one helper every place that resolves a path git names — a gitdir file, a
+// commondir, core.worktree, an include, a hooks path, an fsmonitor program — asks, here and in gitPlainVerdict)
+function dotsViaLinkAt(value, baseAbs) {
   if (typeof value !== 'string' || !value.split('/').includes('..')) return false;
-  let p = value.startsWith('/') ? '/' : path.join(root.abs, base);
+  let p = value.startsWith('/') ? '/' : baseAbs;
   for (const seg of value.split('/')) {
     if (seg === '' || seg === '.') continue;
     if (seg === '..') {
@@ -6565,9 +6569,66 @@ export const WATCH_WHY = Object.freeze(['many', 'layout', 'config', 'include', '
 const WATCH_MAX_CONFIG_LINES = 5000, WATCH_MODULE_DEPTH = 8;
 // repositories nested in the folder: folders looked into, how deep, and the folders not entered (what dependency managers
 // and builds fill; said in docs/security.md)
-const WATCH_NESTED_DIRS = 3000, WATCH_NESTED_DEPTH = 8;
+const WATCH_NESTED_DIRS = 3000, WATCH_NESTED_DEPTH = 8, WATCH_NESTED_SKIPPED_DIRS = 5000;
 const WATCH_NESTED_SKIP = new Set(['node_modules', '.venv', 'venv', 'vendor', 'target', '__pycache__', 'dist', 'build', '.next', '.cache', '.tox', '.gradle']);
-function gitLayout(root = WS_ROOT) {
+// nestedScan(root, fresh) -> {found: [{kind: dir|file|link|other|bare, dir, rel}], cuts: [codes]}: the repositories inside the
+// folder (a .git entry of a folder below the root, or a bare repository's shape), looked for breadth first — the folders
+// near the top before any budget runs out —, at most WATCH_NESTED_DIRS folders, WATCH_NESTED_DEPTH deep. The folders
+// dependency managers and builds fill (WATCH_NESTED_SKIP) are looked into on their own, 3 levels down (vendor/x/.git,
+// node_modules/@scope/x/.git: below a folder that holds a package.json nothing more), at most WATCH_NESTED_SKIPPED_DIRS
+// folders in all. Past a budget, many. The answer is kept NESTED_TTL_MS (a status or review refresh asks often); the
+// lists a turn compares and a restore ask fresh
+const NESTED_CACHE = new Map(), NESTED_TTL_MS = 5000;
+function nestedScan(root, fresh = false) {
+  const hit = NESTED_CACHE.get(root.abs);
+  if (!fresh && hit && Date.now() - hit.at < NESTED_TTL_MS) return hit.res;
+  const found = [], cuts = new Set();
+  const read = (dir) => {
+    try { return fs.readdirSync(path.join(root.abs, dir || '.'), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); } catch { cuts.add('module'); return null; }
+  };
+  const kindOf = (d) => (d.isSymbolicLink() ? 'link' : d.isDirectory() ? 'dir' : d.isFile() ? 'file' : 'other');
+  // one folder's entries: its .git, its bare shape; the folders below it (plain ones, then the skipped ones)
+  const look = (dir, list, plain, skipped) => {
+    const has = (n, dirOnly) => list.some((x) => x.name === n && (dirOnly ? x.isDirectory() : x.isFile()));
+    if (dir && has('HEAD', false) && has('objects', true) && has('refs', true)) found.push({ kind: 'bare', dir, rel: dir });
+    for (const d of list) {
+      const rel = dir ? `${dir}/${d.name}` : d.name;
+      if (fold(d.name) === '.git') { if (dir) found.push({ kind: kindOf(d), dir, rel }); continue; }
+      if (!d.isDirectory()) continue;
+      if (WATCH_NESTED_SKIP.has(d.name.toLowerCase())) { skipped.push(rel); continue; }
+      if (!watchRel(rel)) { cuts.add('module'); continue; }
+      plain.push(rel);
+    }
+  };
+  const queue = [['', 0]], skipped = [];
+  for (let i = 0, looked = 0; i < queue.length; i++) {
+    if (++looked > WATCH_NESTED_DIRS) { cuts.add('many'); break; }
+    const [dir, depth] = queue[i];
+    const list = read(dir);
+    if (!list) continue;
+    const plain = [];
+    look(dir, list, plain, skipped);
+    if (depth >= WATCH_NESTED_DEPTH) { if (plain.length) cuts.add('many'); continue; }
+    for (const rel of plain) queue.push([rel, depth + 1]);
+  }
+  const sq = skipped.map((rel) => [rel, 0]);
+  for (let i = 0, looked = 0; i < sq.length; i++) {
+    if (++looked > WATCH_NESTED_SKIPPED_DIRS) { cuts.add('many'); break; }
+    const [dir, level] = sq[i];
+    const list = read(dir);
+    if (!list) continue;
+    const plain = [], more = [];
+    look(dir, list, plain, more);
+    if (level >= 3) continue;
+    if (level > 0 && list.some((x) => x.name === 'package.json')) continue;
+    for (const rel of [...plain, ...more]) sq.push([rel, level + 1]);
+  }
+  const res = { found, cuts: [...cuts] };
+  if (NESTED_CACHE.size > 32) NESTED_CACHE.clear();
+  NESTED_CACHE.set(root.abs, { at: Date.now(), res });
+  return res;
+}
+function gitLayout(root = WS_ROOT, fresh = false) {
   const out = { gitdirs: [], configs: [], hookDirs: [], moduleConfigs: [], moduleHookDirs: [], moduleGitDirs: [], nestedGit: [], remoteDirs: [],
     fsmonitor: [], truncated: false, why: [] };
   const cut = (why) => { out.truncated = true; if (!out.why.includes(why)) out.why.push(why); };
@@ -6585,6 +6646,7 @@ function gitLayout(root = WS_ROOT) {
   };
   // a git folder a .git file or a commondir names: in the folder, a real folder all the way — else null
   const gitdirOf = (value, base) => {
+    if (dotsViaLink(value, base, root)) cut('layout');   // (lnk/../gd: git opens another folder than the one on paper)
     const g = gitPathRel(value, base, root);
     if (!g || linked(g)) return null;
     try { return fs.lstatSync(path.join(root.abs, g)).isDirectory() ? g : null; } catch { return null; }
@@ -6620,9 +6682,13 @@ function gitLayout(root = WS_ROOT) {
   // a submodule's or a nested repository's own: its git folder (gd) -> {worktree, hooksPaths, fsmonitors, worktreeConfig}
   const mods = new Map();
   const walk = (rel, depth, main, gd = null) => {
-    if (seen.has(rel)) return;
-    seen.add(rel);
-    (main ? out.configs : out.moduleConfigs).push(rel);
+    // (each reader — the main config, each submodule's or nested repository's — reads a file for itself: its values are
+    // resolved against its own work tree)
+    const key = `${gd ?? ''}\0${rel}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const into = main ? out.configs : out.moduleConfigs;
+    if (!into.includes(rel)) into.push(rel);
     const text = readSmall(rel, WATCH_MAX_FILE, root);
     // (nothing read: a file not there yet that git may read once it is made — or one only through a link, dangling or not:
     // what is made behind it is never seen here)
@@ -6646,7 +6712,7 @@ function gitLayout(root = WS_ROOT) {
         const f = gitPathRel(value, path.dirname(rel), root);
         if (!f) { if (value.trim() !== '') cut('include'); continue; }
         if (dotsViaLink(value, path.dirname(rel), root)) cut('include');   // (lnk/../x: git opens another file than this reads)
-        if (seen.has(f)) continue;
+        if (seen.has(`${gd ?? ''}\0${f}`)) continue;
         if (depth >= 3 || includes >= WATCH_MAX_INCLUDES) { cut('many'); continue; }
         includes++;
         walk(f, depth + 1, main, gd);
@@ -6713,49 +6779,41 @@ function gitLayout(root = WS_ROOT) {
   // attributes, remotes/ and branches/ like a submodule's. Looked for in at most WATCH_NESTED_DIRS folders,
   // WATCH_NESTED_DEPTH deep; the folders dependency managers and builds fill (WATCH_NESTED_SKIP) are not entered —
   // beyond the rest, said (many)
-  let nlooked = 0;
-  const nestedGitAt = (dir, rel, d) => {
-    if (d.isSymbolicLink()) { cut('layout'); return; }
+  const nestedGitAt = (dir, rel, kind) => {
+    if (kind === 'link') { cut('layout'); return; }
     let gd = null;
-    if (d.isDirectory()) {
+    if (kind === 'dir') {
       if (!isGitDir(rel)) return;   // (an empty .git folder: no repository)
       gd = rel;
-    } else if (d.isFile()) {
+    } else if (kind === 'file') {
       gd = gitdirFileOf(rel);
       out.nestedGit.push(rel);
       if (!gd) { cut('layout'); return; }
     } else return;
     if (mods.has(gd)) return;
     if (++found > WATCH_MAX_MODULES) { cut('many'); return; }
-    if (d.isDirectory()) out.nestedGit.push(rel);
+    if (kind === 'dir') out.nestedGit.push(rel);
     addModule(gd, dir || null);
     modules(`${gd}/modules`, 1);
   };
-  const nested = (dir, depth) => {
-    if (++nlooked > WATCH_NESTED_DIRS) { cut('many'); return; }
-    let list;
-    try { list = fs.readdirSync(path.join(root.abs, dir || '.'), { withFileTypes: true }); } catch { cut('module'); return; }
-    const has = (n, dirOnly) => list.some((x) => x.name === n && (dirOnly ? x.isDirectory() : x.isFile()));
-    if (dir && has('HEAD', false) && has('objects', true) && has('refs', true) && !mods.has(dir) && !out.gitdirs.includes(dir)) {
-      if (++found > WATCH_MAX_MODULES) { cut('many'); return; }
-      addModule(dir, null);
-    }
-    for (const d of list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (found > WATCH_MAX_MODULES) return;
-      const rel = dir ? `${dir}/${d.name}` : d.name;
-      if (fold(d.name) === '.git') { if (dir) nestedGitAt(dir, rel, d); continue; }
-      if (!d.isDirectory() || WATCH_NESTED_SKIP.has(d.name.toLowerCase())) continue;
-      if (!watchRel(rel)) { cut('module'); continue; }
-      if (depth >= WATCH_NESTED_DEPTH) { cut('many'); continue; }
-      nested(rel, depth + 1);
-    }
-  };
   // (not the Workspace itself: the projects in it are each their own root, with their own list)
-  if (root.abs !== WORKSPACE) nested('', 0);
+  if (root.abs !== WORKSPACE) {
+    const scan = nestedScan(root, fresh);
+    for (const c of scan.cuts) cut(c);
+    for (const f of scan.found) {
+      if (found > WATCH_MAX_MODULES) { cut('many'); break; }
+      if (f.kind === 'bare') {
+        if (mods.has(f.dir) || out.gitdirs.includes(f.dir)) continue;
+        if (++found > WATCH_MAX_MODULES) { cut('many'); break; }
+        addModule(f.dir, null);
+      } else nestedGitAt(f.dir, f.rel, f.kind);
+    }
+  }
   // each module's own core.hooksPath and core.fsmonitor: relative to its work tree (core.worktree, which is relative to its
   // git folder; a nested repository's own folder when it names none) — when that is not known, said; an absolute one in
   // the folder needs none
   for (const [gd, m] of mods) {
+    if (m.worktree !== null && dotsViaLink(m.worktree, gd, root)) cut('layout');
     const wt = m.worktree !== null ? gitPathRel(m.worktree, gd, root) : m.wt;
     const place = (v) => {
       if (v.startsWith('/')) return { f: gitPathRel(v, '.', root), via: dotsViaLink(v, '.', root) };
@@ -6799,8 +6857,10 @@ function gitLayout(root = WS_ROOT) {
 }
 // what is watched at this moment: the hook folders (git's own first), single files (git's configs and fsmonitor
 // program, then the fixed list and the patterns), the submodules' configs and hook folders last
-function watchTargets(root = WS_ROOT) {
-  const g = gitLayout(root);
+// (fresh: the nested repositories are looked for again — what decides (the lists a turn compares, a restore) always; the
+// status and review refreshes use the scan of the last few seconds)
+export function watchTargets(root = WS_ROOT, fresh = false) {
+  const g = gitLayout(root, fresh);
   let truncated = g.truncated;
   const why = [...g.why];
   const many = () => { truncated = true; if (!why.includes('many')) why.push('many'); };
@@ -6827,6 +6887,12 @@ export function isWatched(rel, t = watchTargets()) {
   if (!watchRel(rel)) return false;
   const dirs = [...t.hookDirs, ...t.moduleHookDirs, ...t.remoteDirs];
   if (rel === '.git' || t.files.includes(rel) || dirs.includes(rel)) return true;
+  // (a file in a folder of remotes/ or branches/, a remote named a/b: up to HOOK_DEPTH_MAX folders down, each by a plain name)
+  for (const d of t.remoteDirs) {
+    if (!rel.startsWith(`${d}/`)) continue;
+    const parts = rel.slice(d.length + 1).split('/');
+    if (parts.length <= HOOK_DEPTH_MAX + 1 && parts.every((x) => WATCH_NAME.test(x))) return true;
+  }
   const i = rel.lastIndexOf('/');
   return i > 0 && dirs.includes(rel.slice(0, i)) && WATCH_NAME.test(rel.slice(i + 1)) && !rel.endsWith('.sample');
 }
@@ -6875,7 +6941,7 @@ function watchEntry(rel, budget, kind, root = WS_ROOT) {
 // the single files, the submodules last; at most WATCH_MAX_ENTRIES entries — truncated: true when anything was left
 // out, why: which of WATCH_WHY (gitLayout)
 export function wsSensitive(root = WS_ROOT) {
-  const t = watchTargets(root);
+  const t = watchTargets(root, true);
   const files = [], budget = { left: WATCH_MAX_DATA }, seen = new Set();
   let truncated = t.truncated;
   const why = [...t.why];
@@ -6910,7 +6976,27 @@ export function wsSensitive(root = WS_ROOT) {
   for (const dir of t.hookDirs) addDir(dir);
   // (the kinds the code container cannot tell from the path: where git's own files are this time)
   for (const rel of t.files) add(rel, t.fsmonitor.includes(rel) ? 'fsmonitor' : t.configs.includes(rel) ? 'git-config' : t.nestedGit.includes(rel) ? 'git-dir' : undefined);
-  for (const dir of t.remoteDirs) addDir(dir, false);
+  // (remotes/ and branches/: a remote named a/b is the file remotes/a/b — folders of them too, 4 deep, 512 entries)
+  let remoteEntries = 0;
+  const addRemote = (dir, depth) => {
+    if (seen.has(dir) || !room()) return;
+    const d = watchEntry(dir, budget, 'git-config', root);
+    seen.add(dir);
+    if (!d) return;
+    files.push(d);
+    if (d.type !== 'dir') return;
+    let all = [];
+    try { all = fs.readdirSync(path.join(root.abs, dir)).sort(); } catch { say('layout'); return; }
+    for (const n of all) {
+      if (++remoteEntries > HOOK_ENTRIES_MAX || !room()) { say('layout'); return; }
+      const rel = `${dir}/${n}`;
+      if (!WATCH_NAME.test(n) || n === '.' || n === '..') { say('layout'); continue; }
+      const e = watchEntry(rel, budget, 'git-config', root);
+      if (!e) continue;
+      if (e.type === 'dir') { if (depth >= HOOK_DEPTH_MAX) say('layout'); else addRemote(rel, depth + 1); } else { seen.add(rel); files.push(e); }
+    }
+  };
+  for (const dir of t.remoteDirs) addRemote(dir, 0);
   for (const dir of t.moduleHookDirs) addDir(dir);
   return truncated ? { files, truncated: true, why: why.length ? why : ['many'] } : { files };
 }
@@ -6918,7 +7004,7 @@ export function wsSensitive(root = WS_ROOT) {
 // goes to the workspace trash — only while its SHA-256 is still ifSha256 (null: still not there)
 export function wsRestore(req, root = WS_ROOT) {
   const rel = req?.path;
-  const t = watchTargets(root);
+  const t = watchTargets(root, true);
   if (!isWatched(rel, t) || t.hookDirs.includes(rel) || t.moduleHookDirs.includes(rel) || t.remoteDirs.includes(rel) || rel === '.git') throw new Error('not a watched file');
   const cur = watchEntry(rel, { left: 0 }, undefined, root);
   if (cur?.type === 'dir') throw new Error('a folder is there now');

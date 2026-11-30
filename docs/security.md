@@ -3318,9 +3318,15 @@ own `core.hooksPath` and `core.fsmonitor` are watched, against its work tree (it
 none to resolve a relative one by); a link anywhere in a hooks folder, in the folders of it too (4 deep, 512
 entries), is said; and repositories nested in the folder — a `.git` folder, a `.git` file naming a git folder
 (`--separate-git-dir`) or a bare repository's shape — have their config, hooks, attributes, `remotes/` and `branches/`
-watched like a submodule's (at most 3,000 folders looked into, 8 deep, 16 repositories and submodules in all; folders
-dependency managers and builds fill — `node_modules`, `vendor`, `target`, `dist`, `build`, virtual environments and
-caches — are not entered: a repository there is not seen). The Workspace's own list does not look for them (each
+watched like a submodule's (looked for breadth first, so the ones near the top come first: at most 3,000 folders, 8 deep,
+16 repositories and submodules in all; the folders dependency managers and builds fill — `node_modules`, `vendor`,
+`target`, `dist`, `build`, virtual environments and caches — are looked into on their own, 3 levels down, 5,000 folders
+in all, and not below a package that holds a `package.json`; past any limit the cards say `many`; the scan is kept
+5 seconds for the status and review refreshes — the lists a turn compares and a restore always scan afresh). A path
+named by a `gitdir:` file, a `commondir` or a submodule's `core.worktree` that has a `..` after a link (`lnk/../gd`:
+git opens it above the link's target) is said (layout) by the list, and Accept edits asks (`gitdir-outside`). Files in
+folders of `remotes/` and `branches/` (a remote named `a/b`) are watched, 4 folders down. An include is resolved for
+each reader (the main config, each submodule's) against its own work tree. The Workspace's own list does not look for them (each
 project is its own root). Accept edits never calls a path in or of a nested repository plain (`nested-repo`), and
 reads a `gitdir:` file's folder the same way the list does — it is a detector, as ever. The answer of `project.settings`
 is measured in bytes with its rows: when the rows alone would pass the 4 MiB frame, the other tools' part (then Claude

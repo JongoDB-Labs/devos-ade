@@ -260,3 +260,109 @@ test('Accept edits: a non-empty remotes/ or branches/ (git\'s legacy remote defi
     }
   }
 });
+
+// ---- security review (JON-449): lnk/../x for gitdir, commondir and core.worktree; skipped folders; remotes/a/b; per-reader includes; breadth first
+
+test('R1: a gitdir file, a commondir and a core.worktree with lnk/../x: said by the list, and Accept edits asks', async () => {
+  // (git opens lnk/../gd above the link's target, build/gd — the decoy gd next to the link is not what it reads)
+  const mk = () => {
+    const D = project(false);
+    put(D, 'build/gd/HEAD', 'ref: refs/heads/main\n'); put(D, 'build/gd/config', '[core]\n'); put(D, 'src/a.js');
+    fs.mkdirSync(path.join(D, 'build/deep'), { recursive: true });
+    fs.symlinkSync('build/deep', path.join(D, 'lnk'));
+    put(D, 'gd/HEAD', 'ref: refs/heads/main\n'); put(D, 'gd/config', '[core]\n');
+    return D;
+  };
+  const D = mk();
+  put(D, '.git', 'gitdir: lnk/../gd\n');
+  const r = await sens(D);
+  assert.equal(r.truncated, true, 'gitdir file');
+  assert.ok(r.why.includes('layout'), r.why.join(' '));
+  const p = await plain(D, 'src/a.js');
+  assert.deepEqual([p.plain, p.why], [[false], 'gitdir-outside'], 'gitdir file: not plain');
+  // the same with no link: plain, nothing said
+  const ok = project(false);
+  put(ok, 'gd/HEAD', 'ref: refs/heads/main\n'); put(ok, 'gd/config', '[core]\n'); put(ok, 'src/a.js'); put(ok, '.git', 'gitdir: x/../gd\n');
+  fs.mkdirSync(path.join(ok, 'x'));
+  assert.equal((await sens(ok)).truncated, undefined);
+  assert.deepEqual((await plain(ok, 'src/a.js')).plain, [true]);
+  // a commondir
+  const E = project();
+  put(E, 'src/a.js'); put(E, 'common/HEAD', 'x\n'); put(E, 'build/common/HEAD', 'x\n');
+  fs.mkdirSync(path.join(E, 'build/deep'), { recursive: true });
+  fs.symlinkSync('../build/deep', path.join(E, '.git/lnk'));
+  put(E, '.git/commondir', 'lnk/../../common\n');
+  const re = await sens(E);
+  assert.equal(re.truncated, true, 'commondir');
+  const pe = await plain(E, 'src/a.js');
+  assert.deepEqual([pe.plain, pe.why], [[false], 'gitdir-outside'], 'commondir: not plain');
+  // a submodule's core.worktree
+  const F = project();
+  fs.mkdirSync(path.join(F, 'build/deep'), { recursive: true }); fs.mkdirSync(path.join(F, 'libs/s'), { recursive: true }); put(F, 'src/a.js');
+  put(F, '.git/modules/s/HEAD', 'x\n');
+  put(F, '.git/modules/s/config', '[core]\n\tworktree = lnk/../w\n\thooksPath = h\n');
+  fs.symlinkSync('../../../build/deep', path.join(F, '.git/modules/s/lnk'));
+  const rf = await sens(F);
+  assert.equal(rf.truncated, true, 'core.worktree');
+  assert.ok(rf.why.includes('layout'), rf.why.join(' '));
+  assert.deepEqual((await plain(F, 'src/a.js')).plain, [false]);
+  // a nested repository's gitdir file
+  const G = mk();
+  put(G, 'sub/.git', 'gitdir: ../lnk/../gd\n');
+  const rg = await sens(G);
+  assert.equal(rg.truncated, true, 'nested gitdir file');
+});
+
+test('R2: repositories inside folders the scan does not walk whole (node_modules, vendor …) are found 3 levels down; past the budget, said', async () => {
+  const D = project();
+  put(D, 'vendor/x/.git/HEAD', 'x\n'); put(D, 'vendor/x/.git/hooks/pre-commit');
+  put(D, 'node_modules/@scope/y/.git/HEAD', 'x\n'); put(D, 'node_modules/@scope/y/.git/hooks/pre-push');
+  put(D, 'node_modules/z/.git/HEAD', 'x\n'); put(D, 'node_modules/z/.git/hooks/post-merge');
+  const r = await sens(D);
+  for (const p of ['vendor/x/.git/hooks/pre-commit', 'node_modules/@scope/y/.git/hooks/pre-push', 'node_modules/z/.git/hooks/post-merge']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+  assert.equal(r.truncated, undefined, JSON.stringify(r.why));
+  // (more than 5,000 folders in them: said)
+  const E = project();
+  for (let i = 0; i < 5100; i++) fs.mkdirSync(path.join(E, `node_modules/p${i}`), { recursive: true });
+  const re = await sens(E);
+  assert.equal(re.truncated, true);
+  assert.ok(re.why.includes('many'), re.why.join(' '));
+});
+
+test('R3: files in folders of remotes/ and branches/ (a remote named a/b) are watched', async () => {
+  const D = project();
+  put(D, '.git/remotes/a/b', 'URL: ext::x\n'); put(D, '.git/branches/c/d/e', 'https://h/r\n');
+  const r = await sens(D);
+  for (const p of ['.git/remotes/a/b', '.git/branches/c/d/e']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+  assert.equal(r.files.find((f) => f.path === '.git/remotes/a/b').kind, 'git-config');
+  assert.equal(r.truncated, undefined);
+  // (a link in it: said)
+  fs.symlinkSync('../../x', path.join(D, '.git/remotes/a/l'));
+  assert.equal((await sens(D)).truncated, true);
+});
+
+test('R4: an include read by the main config and by a submodule\'s is resolved for each (a hooksPath against each work tree)', async () => {
+  const D = project();
+  put(D, '.git/config', '[include]\n\tpath = shared.cfg\n');
+  put(D, '.git/shared.cfg', '[core]\n\thooksPath = gh\n');
+  put(D, '.git/modules/s/HEAD', 'x\n');
+  put(D, '.git/modules/s/config', '[core]\n\tworktree = ../../../libs/s\n[include]\n\tpath = ../../shared.cfg\n');
+  put(D, 'gh/pre-commit'); put(D, 'libs/s/gh/pre-commit');
+  const r = await sens(D);
+  for (const p of ['gh/pre-commit', 'libs/s/gh/pre-commit']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+});
+
+test('R5: the scan for nested repositories goes shallow first, and a list is always read fresh', async () => {
+  const D = project();
+  // (3,100 folders in the first one alphabetically: a depth-first scan spends its budget there)
+  for (let i = 0; i < 3100; i++) fs.mkdirSync(path.join(D, `aaa/d${i}`), { recursive: true });
+  put(D, 'zz/.git/HEAD', 'x\n'); put(D, 'zz/.git/hooks/pre-commit');
+  const r = await sens(D);
+  assert.ok(paths(r).includes('zz/.git/hooks/pre-commit'), 'the repository near the top is found');
+  assert.ok(r.why.includes('many'), 'and the rest said');
+  // (made after the last list: the next list has it — never a cached one)
+  const E = project();
+  assert.ok(!paths(await sens(E)).includes('n/.git/hooks/pre-commit'));
+  put(E, 'n/.git/HEAD', 'x\n'); put(E, 'n/.git/hooks/pre-commit');
+  assert.ok(paths(await sens(E)).includes('n/.git/hooks/pre-commit'));
+});
