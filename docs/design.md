@@ -295,11 +295,12 @@ Chat is Open WebUI, a third-party app, and it is never forked. Open WebUI has no
 - Its only styling hook is `/static/custom.css`, empty by default. The stack fills it (`open-webui/custom.css`, baked
   into the locally built image, see `open-webui/Dockerfile`): variables only, the portal's token values (comments name
   each one). Light and dark set Open WebUI's `--app-bg` and `--app-fg` to `--bg` and `--ink` (the Ink palette in
-  dark), fix the text greys so body and muted text keep WCAG AA, and map its blue utilities (links, focus rings,
-  toggles, buttons) to the teal `--accent`. Text is Inter and code JetBrains Mono, from Open WebUI's own `/static/`
-  (Chat's page loads fonts from its own origin only). The Her theme, and colours a person picks in Open WebUI's
-  Settings, are left alone.
-- One rule is not a variable: the voice-call panel (`max-w-lg`, no `mx-auto` in Open WebUI) is centred.
+  dark), set the grey steps Open WebUI uses as text so they keep WCAG AA (the use counts and a stock-vs-ours table are
+  in the file), and map its blue utilities (links, focus rings, toggles, buttons) to the teal `--accent`. Text is
+  Inter and code JetBrains Mono, from Open WebUI's own `/static/` (Chat's page loads fonts from its own origin
+  only), also under the names Open WebUI asks for itself. Colours a person picks in Open WebUI's Settings (and
+  OLED) keep their greys and bg/fg but get the teal accent. The Her theme gets only the fonts.
+- One rule is not a variable or font face: the voice-call panel (`max-w-lg`, no `mx-auto` in Open WebUI) is centred.
 - The fonts are copies of the portal's under `open-webui/fonts/` (a unit test keeps them byte-identical), under the
   SIL Open Font License 1.1 with the licences beside them, as for the portal (see Fonts above).
 - The file's first line names the Open WebUI version it was checked against. `tests/test_openwebui.sh` fails when the

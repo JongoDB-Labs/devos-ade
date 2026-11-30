@@ -479,3 +479,11 @@ for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", t):
   assert_not_contains "$css" "BAD"
   assert_eq "$(printf '%s\n' "$css" | grep -c '^MARGIN')" 1
 }
+
+test_chat_style_sheet_mono_names_open_webui_asks_for_point_at_the_same_font_file() {
+  local css fam; css="$(cat "$OWUI/custom.css")"
+  for fam in "DevOS Mono" "JetBrains Mono" "JetBrainsMono"; do
+    assert_contains "$css" "@font-face { font-family: \"$fam\"; src: url(\"/static/devos-fonts/jetbrains-mono-latin-wght-normal.woff2\")"
+  done
+  # (CodeBlock.svelte asks for 'JetBrains Mono', the editor styles for 'JetBrainsMono': Open WebUI 0.13.5)
+}

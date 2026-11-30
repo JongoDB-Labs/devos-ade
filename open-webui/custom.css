@@ -1,30 +1,59 @@
 /* Open WebUI v0.13.5 — the version this style sheet was checked against (tests/test_openwebui.sh fails when the pin in open-webui/Dockerfile differs: re-run the Chat look check, then update this line or drop the file) */
 /* DevOS ADE look for Chat (JON-501, docs/design.md "Chat (Open WebUI)"). Open WebUI has no accent or font setting; this
-   file is its one styling hook (/static/custom.css, linked by src/app.html). VARIABLES ONLY, plus one margin rule at the
-   end. Values are the portal's (portal/portal/static/tokens.css and fonts.css); token names in the comments.
+   file is its one styling hook (/static/custom.css, linked by src/app.html). VARIABLES AND FONT FACES ONLY, plus one
+   margin rule at the end. Values are the portal's (portal/portal/static/tokens.css and fonts.css); token names in the
+   comments.
 
    How it hooks in (Open WebUI src/tailwind.css): every grey UI colour is --color-base-N, which reads --app-base-N, which
    html.light / html.dark mix from --app-bg and --app-fg. Light: base-0 = page, base-1000 = strongest text. Dark: base-900
-   = page, base-0 = strongest text. We set --app-bg and --app-fg, then fix the text steps the mix leaves under AA. Not
-   applied to the Her theme (no .light/.dark class) nor when a person picked their own colours in Settings (an inline
-   --app-bg on <html>): their choice wins.
+   = page, base-0 = strongest text. We set --app-bg and --app-fg, then set the grey steps Open WebUI uses as TEXT so each
+   reaches WCAG AA. The greys apply only without an inline --app-bg on <html> (OLED, or colours a person picked in
+   Settings: theirs win); the teal accent applies to html.light and html.dark either way. The Her theme (no .light or
+   .dark class) gets only the fonts.
 
-   Contrast (WCAG 2.x, computed from these values in oklab as the browser mixes; page / card (base-50 light, base-800
-   dark) / sidebar (base-100 light, base-850 dark)):
-     light  text base-1000 #14151a  16.4 / 15.7 / 14.3   strongest text
-            text base-700  #4b4e5a   7.5 /  7.1 /  6.5   body prose, muted (--muted)
-            text base-600  #5c5f6a   5.7 /  5.5 /  5.0   secondary text
-            accent #1b6a5f on page   5.8 ;  white on the accent (button text) 6.4
-     dark   text base-0    #f4ecdf  16.0 / 11.9 / 13.8   strongest text
-            text base-400  #aca59b   7.7 /  5.7 /  6.6   secondary text
-            text base-500  #9f988d   6.6 /  4.9 /  5.7   muted text
-            accent #84c8bf (links) on page 9.9 ; white on the button accent #2b8173 4.7
-   base-500 and lighter in light, base-600 and darker in dark are borders, fills and placeholders (3:1 UI is not claimed
-   for them; they are Open WebUI's own roles). */
+   Uses of each grey step as text in Open WebUI 0.13.5 src (text-base-N, placeholder: text; "dark:" = only in dark; plain
+   = both themes) and as fill or border (bg- border- divide- ring- outline- fill- stroke-):
+     step  text plain / dark:   fill plain / dark:
+     100        7 /  500          686 / 123      200        7 /  359          122 /   7
+     300      184 /  563           48 /   6      400      771 /  890           90 /   4
+     500     1360 /  419           14 /  62      600      457 /  326            2 /  44
+     700      616 /  122           24 / 124      800      151 /    1           17 / 593
+     900      626 /  100          113 / 167     1000       59 /   16          227 /  23
+   Rule: a step used as text in more than a handful of places reaches 4.5:1 on the page and on a card, and is never below
+   stock Open WebUI's ratio for it. Steps used as text under 20 times (light 100 and 200, 850, 950; dark 50) stay as the
+   mix gives them: Open WebUI's own roles, as upstream, NOT AA. Dark 700 (122 text uses) also stays as the mix gives it
+   (1.96 on the page, stock 2.14): it is a fill or border in 124 more places and under light text in 6, and a 4.5:1 700
+   would turn every dark divider light; it is NOT AA, as upstream. What changes visually: light 300, 400 and 500
+   (borders and fills in 48, 90 and 14 places) are darker greys; dark 400, 500 and 600 (fills in 4, 62 and 44) are lighter.
+   Steps that already pass (light 700-1000, dark 0-300) are left as the mix; their ratios are lower than stock's pure
+   black or white ones, but are 7:1 or more.
+
+   Contrast (WCAG 2.x; page / card / sidebar; stock = Open WebUI's default greys; card = base-50 light, base-800 dark;
+   sidebar = base-100 light, base-850 dark):
+     light  step  value    stock                 ours
+            300   #686b75  1.58 / 1.49 / 1.33    4.80 / 4.58 / 4.18
+            400   #666974  2.07 / 1.96 / 1.74    4.93 / 4.71 / 4.30
+            500   #62656f  2.77 / 2.62 / 2.33    5.25 / 5.01 / 4.57
+            600   #5b5e69  5.75 / 5.43 / 4.82    5.83 / 5.57 / 5.07
+            700   #4b4e5a  8.46 / 7.99 / 7.10    7.47 / 7.13 / 6.50   (--muted)
+            1000  #14151a 21.00 / 19.82 / 17.61  16.44 / 15.71 / 14.31
+     dark   0     #f4ecdf 18.10 / 12.69 / 15.07  16.04 / 11.85 / 13.77
+            300   #c4bdb2 11.45 /  8.02 /  9.53  10.14 /  7.49 /  8.70
+            400   #b9b2a8  8.73 /  6.12 /  7.27   8.96 /  6.61 /  7.69
+            500   #a8a197  6.53 /  4.57 /  5.43   7.35 /  5.43 /  6.31
+            600   #9d968c  3.15 /  2.21 /  2.62   6.43 /  4.75 /  5.52
+            700   mix      2.14 /  1.50 /  1.78   1.96 /  1.45 /  1.68   (not AA, see above)
+     accent light #1b6a5f on page 5.8; white on it 6.4; on blue-400 #2c7f72 4.8
+            dark  #84c8bf (text) on page 9.9; white on blue-500 #3a9184 3.77 (stock blue-500 #3b82f6: 3.68), blue-500
+                  on page 4.98; white on blue-600 #2b8173 4.7; on blue-700 #236b5f 6.3 */
 
 /* the fonts: this origin only (Chat's font-src is 'self' data:); the same files as the portal's (tests/test_openwebui.sh) */
 @font-face { font-family: "DevOS Sans"; src: url("/static/devos-fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "DevOS Mono"; src: url("/static/devos-fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
+/* the names Open WebUI asks for itself (CodeBlock.svelte: 'JetBrains Mono'; app.css .tiptap pre: 'JetBrainsMono'): the same
+   font, now from this origin. Its base "pre" list is the sans stack (not mono), so those names are all the mono to cover. */
+@font-face { font-family: "JetBrains Mono"; src: url("/static/devos-fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrainsMono"; src: url("/static/devos-fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
 
 html {
   /* --font-sans (Open WebUI) starts with --app-font-family: text in Inter = tokens --font-sans "DevOS Sans" */
@@ -37,14 +66,23 @@ html {
 html.light:not([style*="--app-bg"]) {
   --app-bg: #f5f3ee; /* tokens --bg */
   --app-fg: #14151a; /* tokens --ink */
-  --app-base-600: #5c5f6a; /* secondary text (the mix gives 3.7:1) */
+  --app-base-300: #686b75; /* text steps, AA on page and card (see the table) */
+  --app-base-400: #666974;
+  --app-base-500: #62656f;
+  --app-base-600: #5b5e69;
   --app-base-700: #4b4e5a; /* tokens --muted */
   --app-base-800: #3a3d48;
   --app-base-850: #2f323c;
   --app-base-900: #23252d;
   --app-base-950: #1b1c22;
-  /* accent: ADE teal (tokens --accent #1b6a5f); Open WebUI's blue utilities (links, focus rings, toggles, checked boxes,
-     buttons with white text) become teal */
+}
+/* accent: ADE teal (tokens --accent #1b6a5f); Open WebUI's blue utilities (links, focus rings, toggles, checked boxes,
+   buttons with white text) become teal; the pale steps are tints (tokens --accent-soft #dcece8) */
+html.light {
+  --color-blue-50: #eef6f4;
+  --color-blue-100: #dcece8; /* tokens --accent-soft */
+  --color-blue-200: #c3dfd9;
+  --color-blue-300: #8fc1b8;
   --color-blue-400: #2c7f72;
   --color-blue-500: #1b6a5f;
   --color-blue-600: #1b6a5f;
@@ -55,12 +93,20 @@ html.light:not([style*="--app-bg"]) {
 html.dark:not([style*="--app-bg"]) {
   --app-bg: #14110e; /* tokens --bg */
   --app-fg: #f4ecdf; /* tokens --ink */
-  --app-base-500: #9f988d; /* muted text on cards (the mix gives 4.3:1) */
-  /* accent: tokens --accent #84c8bf for text and rings; a deeper teal where a button carries white text */
+  --app-base-400: #b9b2a8; /* text steps, AA on page and card (see the table) */
+  --app-base-500: #a8a197;
+  --app-base-600: #9d968c;
+}
+/* accent: tokens --accent #84c8bf for text and rings; deeper teals where a button or fill carries white text (white on
+   blue-500 3.77:1, stock's blue-500 3.68:1, and blue-500 on the page 4.98:1) */
+html.dark {
+  --color-blue-200: #b8e0da;
+  --color-blue-300: #9fd4cb;
   --color-blue-400: #84c8bf;
-  --color-blue-500: #6fb5ab;
+  --color-blue-500: #3a9184;
   --color-blue-600: #2b8173;
   --color-blue-700: #236b5f;
+  --color-blue-900: #1f2d29; /* tokens --accent-soft (dark) */
 }
 
 /* The voice-call panel (Open WebUI 0.13.5 CallOverlay.svelte: root div "max-w-lg w-full h-full max-h-[100dvh] ..." with no

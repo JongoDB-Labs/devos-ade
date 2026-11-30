@@ -1520,7 +1520,8 @@ def chat_models(ctx):
 
 LOOK_JS = """async () => {
   const rgb = (c) => { const k = document.createElement('canvas'); k.width = k.height = 1; const x = k.getContext('2d', {willReadFrequently: true});
-    x.fillStyle = '#000'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); return Array.from(x.getImageData(0, 0, 1, 1).data.slice(0, 3)); };
+    x.fillStyle = '#010203'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = Array.from(x.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    if (x.fillStyle === '#010203' && d[0] === 1 && d[1] === 2 && d[2] === 3) throw new Error('the canvas did not take the colour ' + c); return d; };
   const lum = (a) => { const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
     return 0.2126 * f(a[0]) + 0.7152 * f(a[1]) + 0.0722 * f(a[2]); };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
@@ -1533,9 +1534,19 @@ LOOK_JS = """async () => {
   await document.fonts.load('16px "DevOS Sans"'); await document.fonts.load('16px "DevOS Mono"');
   const code = document.createElement('code'); code.style.fontFamily = 'var(--font-mono)'; document.body.appendChild(code);
   const codeFont = getComputedStyle(code).fontFamily; code.remove();
+  const aliases = {};
+  for (const n of ['JetBrains Mono', 'JetBrainsMono']) {
+    const e = document.createElement('code'); e.style.fontFamily = '"' + n + '", serif'; e.textContent = 'x'; document.body.appendChild(e);
+    await document.fonts.load('16px "' + n + '"');
+    aliases[n] = {check: document.fonts.check('16px "' + n + '"'), loaded: Array.from(document.fonts).some((f) => f.family.replace(/"/g, '') === n && f.status === 'loaded')}; e.remove(); }
+  const dk = root.classList.contains('dark');
+  const steps = (dk ? ['400', '500', '600'] : ['300', '400', '500', '600']).map((n) => {
+    const e = document.createElement('span'); e.className = 'text-base-' + n; e.textContent = 'x'; const c = document.createElement('div');
+    c.style.backgroundColor = 'var(--color-base-' + (dk ? '800' : '50') + ')'; c.appendChild(e); document.body.appendChild(c);
+    const r = {step: n, ratio: ratio(rgb(getComputedStyle(e).color), rgb(getComputedStyle(c).backgroundColor)), onPage: ratio(rgb(getComputedStyle(e).color), page)}; c.remove(); return r; });
   return {dark: root.classList.contains('dark'), light: root.classList.contains('light'), page, text,
-    appBg: v('--app-bg'), appFg: v('--app-fg'), base700: v('--app-base-700'), base500: v('--app-base-500'), blue400: v('--color-blue-400'), blue600: v('--color-blue-600'),
-    bodyFont: bs.fontFamily, codeFont, sansLoaded: document.fonts.check('16px "DevOS Sans"'), monoLoaded: document.fonts.check('16px "DevOS Mono"'),
+    appBg: v('--app-bg'), appFg: v('--app-fg'), base700: v('--app-base-700'), base500: v('--app-base-500'), blue400: v('--color-blue-400'), blue500: v('--color-blue-500'), blue600: v('--color-blue-600'),
+    bodyFont: bs.fontFamily, codeFont, aliases, steps, sansLoaded: document.fonts.check('16px "DevOS Sans"'), monoLoaded: document.fonts.check('16px "DevOS Mono"'),
     text_on_page: ratio(text, page), muted_on_page: ratio(col('--color-base-' + (root.classList.contains('dark') ? '500' : '700')), page),
     second_on_page: ratio(col('--color-base-' + (root.classList.contains('dark') ? '400' : '600')), page),
     accent_on_page: ratio(rgb(v(root.classList.contains('dark') ? '--color-blue-400' : '--color-blue-600')), page),
@@ -1563,8 +1574,9 @@ def chat_devos_look(ctx):
     for font in ("inter-latin-wght-normal.woff2", "jetbrains-mono-latin-wght-normal.woff2"):
         r = f.evaluate("""async (u) => { const r = await fetch(u); return {status: r.status, type: r.headers.get('content-type'), n: (await r.arrayBuffer()).byteLength}; }""", "/static/devos-fonts/" + font)
         expect(r["status"] == 200 and r["n"] > 10000 and "font" in (r["type"] or ""), f"{font}: {r}")
-    want = {"light": {"appBg": "#f5f3ee", "appFg": "#14151a", "base700": "#4b4e5a", "blue600": "#1b6a5f", "page": [245, 243, 238]},
-            "dark": {"appBg": "#14110e", "appFg": "#f4ecdf", "base500": "#9f988d", "blue400": "#84c8bf", "blue600": "#2b8173", "page": [20, 17, 14]}}
+    saved = f.evaluate("() => ({theme: localStorage.getItem('theme'), colors: localStorage.getItem('themeColors')})")
+    want = {"light": {"appBg": "#f5f3ee", "appFg": "#14151a", "base700": "#4b4e5a", "blue600": "#1b6a5f", "blue500": "#1b6a5f", "page": [245, 243, 238]},
+            "dark": {"appBg": "#14110e", "appFg": "#f4ecdf", "base500": "#a8a197", "blue400": "#84c8bf", "blue600": "#2b8173", "blue500": "#3a9184", "page": [20, 17, 14]}}
     sizes = [(1440, 900), (834, 1112), (390, 844)]
     out = []
     try:
@@ -1585,6 +1597,10 @@ def chat_devos_look(ctx):
                         expect(r[k].lower() == v, f"{theme} {w}: {k} {r[k]!r}, want {v!r}")
                 expect(r["bodyFont"].startswith('"DevOS Sans"') and r["sansLoaded"], f"{theme} {w}: body font {r['bodyFont'][:60]!r}, loaded {r['sansLoaded']}")
                 expect(r["codeFont"].startswith('"DevOS Mono"') and r["monoLoaded"], f"{theme} {w}: code font {r['codeFont'][:60]!r}, loaded {r['monoLoaded']}")
+                al = {n: a for n, a in r["aliases"].items() if not (a["check"] and a["loaded"])}
+                expect(not al, f"{theme} {w}: Open WebUI's own mono names did not load from this origin: {al}")
+                weak = {x["step"]: (round(x["ratio"], 2), round(x["onPage"], 2)) for x in r["steps"] if x["ratio"] < 4.5 or x["onPage"] < 4.5}
+                expect(not weak, f"{theme} {w}: text-base-N below 4.5:1 on a card or the page: {weak}")
                 bad = {k: round(r[k], 2) for k in ("text_on_page", "muted_on_page", "second_on_page", "accent_on_page", "white_on_button") if r[k] < 4.5}
                 expect(not bad, f"{theme} {w}: below 4.5:1 {bad}")
                 shown = fl.locator("#chat-input")
@@ -1593,7 +1609,7 @@ def chat_devos_look(ctx):
                 out.append(f"{theme} {w}: text {r['text_on_page']:.1f} muted {r['muted_on_page']:.1f} accent {r['accent_on_page']:.1f} button {r['white_on_button']:.1f}")
     finally:
         try:
-            f.evaluate("() => { localStorage.theme = 'system'; }")
+            f.evaluate("(s) => { for (const [k, v] of [['theme', s.theme], ['themeColors', s.colors]]) { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } }", saved)
         except PwError:
             pass
         page.set_viewport_size({"width": 1280, "height": 800})
