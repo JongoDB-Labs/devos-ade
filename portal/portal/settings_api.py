@@ -597,6 +597,7 @@ def routes(ctx: Ctx) -> list[Route]:
             return err(400, "not a setting this version serves")
         value = row.get("value") or ""
         free = last = None
+        or_meta: dict = {}
         if provider in ("openrouter", "explabs"):
             or_rows, or_meta = (await mb.openrouter_list(request.app.state.http)) if provider == "openrouter" else ([], {})
             data = mb.browse(s.status_dir, s.catalog_dir, s.litellm_dir, {k: (r.get("value") or "") for k, r in rows.items()},
@@ -606,6 +607,10 @@ def routes(ctx: Ctx) -> list[Route]:
             if provider == "explabs":
                 terms = [t for t in (value or mb.XL_DEFAULT).replace("xl/", "").split(",") if t.strip()]
                 last = act == "remove" and len(terms) <= 1
+        if act == "add" and (seen := mb.view_only_match(provider, ident, mb.view_only(provider, s.status_dir, or_meta))):
+            # a model listed to look at (image, video, speech, embedding, rerank): the pickers run chat models only
+            return err(400, f"{seen['name']} is {'an' if seen['kind'][0] in 'aeiou' else 'a'} {seen['kind']} model. You can look at it here, "
+                            "but it cannot be added: the pickers only run chat models.")
         res = mb.plan(provider, value, ident, act == "add", free=free, last=last)
         if res is None:
             return _no_store(JSONResponse({"ok": False, "error": "Nothing to change — it is already as you asked."}))

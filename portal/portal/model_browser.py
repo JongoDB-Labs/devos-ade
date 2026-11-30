@@ -39,6 +39,7 @@ OR_MAX_BYTES = 8 * 1024 * 1024
 MAX_FILE = 8 * 1024 * 1024
 MAX_PAGES = 4
 MAX_ROWS = 2000
+VIEW_KINDS = ("image", "video", "speech", "embedding", "rerank", "other")   # what a view-only model makes
 COMPAT = ("works", "chat-only", "fails", "untested")
 XL_DEFAULT = "qwen3.8-27b"           # lib/explabs.sh EXPLABS_DEFAULT_MODELS: what a blank EXPLABS_MODELS means
 
@@ -197,12 +198,42 @@ def _row(provider, source_id, stack_id, name, vendor, prices, context, tools, im
             "lifecycle": lifecycle, "note": note, "region": region, "kind": kind, "guessed": bool(guessed), "model_id": model_id}
 
 
-def openrouter_rows(doc: dict, left_out: dict | None = None) -> list[dict]:
+def _view_row(provider: str, ident: str, name: str, vendor: str, kind: str, prices: list) -> dict:
+    """A model to look at, not to add (a model that is not a chat model): its kind and its prices as the provider states
+    them, [{what: in | out | image | request, usd, per}]. No add, no remove: the page draws no button for it."""
+    clean = [{"what": _text(p.get("what"), 12), "usd": u, "per": _text(p.get("per"), 20)} for p in prices if isinstance(p, dict)
+             and (u := _num(p.get("usd"))) is not None and _text(p.get("what"), 12) and _text(p.get("per"), 20)][:6]
+    return {"provider": provider, "id": ident, "name": name or ident, "vendor": vendor or "",
+            "kind": kind if kind in VIEW_KINDS else "other", "prices": clean}
+
+
+OR_PRICES = (("prompt", "in", "1M tokens", 1_000_000), ("completion", "out", "1M tokens", 1_000_000),
+             ("image", "image", "image", 1), ("request", "request", "request", 1))
+
+
+def _or_view(m: dict, mid: str, outs: list, pr: dict) -> dict:
+    """An OpenRouter model that does not answer in text only, to view: its kind from its output modalities, its prices
+    as OpenRouter states them (a field it leaves out, or sets to -1, is not shown)."""
+    low = [x.lower() for x in outs if isinstance(x, str)]
+    kind = "rerank" if "rerank" in mid else next((k for w, k in (("image", "image"), ("video", "video"), ("audio", "speech"),
+                                                                   ("speech", "speech"), ("embedding", "embedding"), ("embeddings", "embedding"))
+                                                  if w in low), "embedding" if "embed" in mid else "other")
+    prices = []
+    for field, what, per, scale in OR_PRICES:
+        v = _num(pr.get(field))
+        if v is not None:
+            prices.append({"what": what, "usd": round(v * scale, 6), "per": per})
+    name = _text(m.get("name"))
+    vendor = name.split(": ", 1)[0] if ": " in name else mid.split("/", 1)[0].lstrip("~")
+    return _view_row("openrouter", mid, name.split(": ", 1)[-1] or mid, vendor, kind, prices)
+
+
+def openrouter_rows(doc: dict, left_out: dict | None = None, view_only: list | None = None) -> list[dict]:
     """GET /api/v1/models (OpenRouter's public list) → rows: text-out models with a known price (OpenRouter's routers,
     priced -1, and the :batch variants, which only its batch API runs, left out — lib/openrouter.sh or_classify), their
     context, tool use (supported_parameters names tools) and image input (architecture.input_modalities). LEFT_OUT counts
     what was left out, by reason: "id" (one the stack cannot use), "batch", "not-text" (makes images or audio), "no-price",
-    "cap" (beyond MAX_ROWS)."""
+    "cap" (beyond MAX_ROWS). VIEW_ONLY (a list) gets the "not-text" ones (at most MAX_ROWS), to be viewed, never added."""
     out = []
     lo = left_out if left_out is not None else {}
 
@@ -220,6 +251,8 @@ def openrouter_rows(doc: dict, left_out: dict | None = None) -> list[dict]:
         ins = arch.get("input_modalities") if isinstance(arch.get("input_modalities"), list) else []
         if mid.endswith(":batch") or outs != ["text"]:
             leave("batch" if mid.endswith(":batch") else "not-text")
+            if view_only is not None and not mid.endswith(":batch") and len(view_only) < MAX_ROWS:
+                view_only.append(_or_view(m, mid, outs, m.get("pricing") if isinstance(m.get("pricing"), dict) else {}))
             continue
         pr = m.get("pricing") if isinstance(m.get("pricing"), dict) else {}
         pin, pout = _per_m(pr.get("prompt")), _per_m(pr.get("completion"))
@@ -292,7 +325,7 @@ GUESSED = ("Not confirmed: your AWS key may not list inference profiles, so this
 def bedrock_rows(status_dir: Path) -> tuple[list[dict], dict]:
     """Bedrock's text models (model-browser/bedrock.json: ListFoundationModels and its inference profiles in the region,
     your application inference profiles, and the models only other regions offer, with LiteLLM's own prices where it
-    knows them). -> (rows, {at, status, why, region, profiles and apps: whether those could be listed, regions: {region:
+    knows them). -> (rows, {view_only: models to view, not add, at, status, why, region, profiles and apps: whether those could be listed, regions: {region:
     ok | off | denied | error}, left_out: {reason: how many}})"""
     doc = _read(status_dir / DIR / "bedrock.json", 4 * 1024 * 1024)
     home = _text(doc.get("region"), 30)
@@ -326,7 +359,10 @@ def bedrock_rows(status_dir: Path) -> tuple[list[dict], dict]:
     regions = {r: v for r, v in (doc.get("regions") or {}).items()
                if isinstance(r, str) and REGION.fullmatch(r) and v in ("ok", "off", "denied", "error")} if isinstance(doc.get("regions"), dict) else {}
     left = doc.get("left_out") if isinstance(doc.get("left_out"), dict) else {}
-    return out, {"at": doc.get("at") if isinstance(doc.get("at"), int) else None, "status": status,
+    view = [_view_row("bedrock", m["id"], _text(m.get("name")), _text(m.get("vendor"), 40), m.get("kind"), m.get("prices") or [])
+            for m in (doc.get("view_only") if isinstance(doc.get("view_only"), list) else [])[:MAX_ROWS]
+            if isinstance(m, dict) and isinstance(m.get("id"), str) and FM_ID.fullmatch(m["id"])]
+    return out, {"view_only": view, "at": doc.get("at") if isinstance(doc.get("at"), int) else None, "status": status,
                  "why": _text(doc.get("why"), 300), "region": home,
                  "profiles": doc.get("profiles") if doc.get("profiles") in ("ok", "denied", "error") else None,
                  "apps": doc.get("apps") if doc.get("apps") in ("ok", "denied", "error") else None,
@@ -335,11 +371,11 @@ def bedrock_rows(status_dir: Path) -> tuple[list[dict], dict]:
 
 async def openrouter_list(client: httpx.AsyncClient, now: float | None = None, refresh: bool = False) -> tuple[list[dict], dict]:
     """OpenRouter's public list (no key), kept MAX_AGE_S; refresh reads it again when the copy kept is a minute old.
-    -> (rows, {at, error, left_out: what was not listed, by reason})"""
+    -> (rows, {at, error, left_out: what was not listed, by reason, view_only: the not-text ones, to view})"""
     now = time.time() if now is None else now
     hit = _or_cache.get("v")
     if hit and now - hit[0] < MAX_AGE_S and not (refresh and now - hit[0] > 60):
-        return hit[1], {"at": int(hit[0]), "error": None, "left_out": hit[2]}
+        return hit[1], {"at": int(hit[0]), "error": None, "left_out": hit[2], "view_only": hit[3]}
     try:
         try:   # (the whole read, however slowly it comes: OR_TIMEOUT is per read, and the browse answer waits on this)
             r = await asyncio.wait_for(client.get(OR_API, timeout=OR_TIMEOUT, headers={"Accept": "application/json"}), OR_DEADLINE_S)
@@ -350,13 +386,14 @@ async def openrouter_list(client: httpx.AsyncClient, now: float | None = None, r
         if len(r.content) > OR_MAX_BYTES:
             raise ValueError("openrouter.ai sent too much")
         left: dict = {}
-        rows = openrouter_rows(r.json(), left)
+        view: list = []
+        rows = openrouter_rows(r.json(), left, view)
     except (httpx.HTTPError, ValueError) as e:
         if hit:
-            return hit[1], {"at": int(hit[0]), "error": f"kept from before: {_text(str(e), 120) or type(e).__name__}", "left_out": hit[2]}
+            return hit[1], {"at": int(hit[0]), "error": f"kept from before: {_text(str(e), 120) or type(e).__name__}", "left_out": hit[2], "view_only": hit[3]}
         return [], {"at": None, "error": _text(str(e), 160) if isinstance(e, ValueError) else f"openrouter.ai did not answer ({type(e).__name__})"}
-    _or_cache["v"] = (now, rows, left)
-    return rows, {"at": int(now), "error": None, "left_out": left}
+    _or_cache["v"] = (now, rows, left, view)
+    return rows, {"at": int(now), "error": None, "left_out": left, "view_only": view}
 
 
 # --- the stack's own Bedrock catalog: its models are built in (setup checks which the key can use) ---
@@ -443,6 +480,7 @@ def browse(status_dir: Path, catalog_dir: Path, litellm_dir: Path, values: dict,
                      "stale": age is None or age > MAX_AGE_S, "error": meta.get("error") or (meta.get("why") if meta.get("status") in ("denied", "error") else None),
                      "status": meta.get("status"), "rows": shown,
                      "left_out": meta.get("left_out") or {},
+                     "view_only": meta.get("view_only") or [],
                      **({k: meta.get(k) for k in ("region", "profiles", "apps", "regions")} if prov == "bedrock" else {})}
     # Bedrock without a list read (or one the key may not read): the catalog's models, so the page still says what it has
     if not out["bedrock"]["rows"]:
@@ -496,3 +534,21 @@ async def try_model(client: httpx.AsyncClient, litellm_url: str, key: str, model
     ch = (d.get("choices") or [{}])[0] if isinstance(d.get("choices"), list) and d.get("choices") else {}
     msg = ch.get("message") if isinstance(ch, dict) and isinstance(ch.get("message"), dict) else {}
     return {"ok": True, "status": 200, "text": _text(msg.get("content"), 200), "cost": cost, "error": None}
+
+
+def view_only(provider: str, status_dir: Path, or_meta: dict | None = None) -> list[dict]:
+    """The models PROVIDER lists that are not chat models (viewed in the browser, never added)."""
+    if provider == "bedrock":
+        return bedrock_rows(status_dir)[1].get("view_only") or []
+    return (or_meta or {}).get("view_only") or [] if provider == "openrouter" else []
+
+
+def view_only_match(provider: str, ident: str, items: list[dict]) -> dict | None:
+    """The view-only model a setting id names, if any: the id itself, or Bedrock's "<region>/", "or/" and geography
+    ("us.", "eu.", "apac.", "global.") forms of it."""
+    ids = {ident}
+    bare = ident.split("/")[-1] if provider == "bedrock" else (ident[3:] if ident.startswith("or/") else ident)
+    ids.add(bare)
+    if provider == "bedrock":
+        ids.add(re.sub(r"^(us|eu|apac|global|us-gov|jp|au|ca)\.", "", bare))
+    return next((x for x in items if x["id"] in ids), None)

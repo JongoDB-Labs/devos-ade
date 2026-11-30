@@ -1296,6 +1296,33 @@ def test_models_plan_route(make, dirs):
     assert c.post("/api/models/browse/plan", content=json.dumps({"provider": "nope", "id": i, "action": "add"}), headers=H).status_code == 400
 
 
+def test_a_model_listed_to_view_only_cannot_be_added_even_by_the_api(make, dirs):
+    """JON-825: an image/embedding model Browse models shows to look at is refused by the add endpoint, in plain words;
+    removing one (a leftover) and adding a chat model still work."""
+    sd, _ = dirs
+    write_snapshot(sd, KEYS + [BEDROCK_MODELS_ROW]); helper_up(sd); _bedrock_list(sd)
+    f = sd / "model-browser" / "bedrock.json"
+    doc = json.loads(f.read_text())
+    doc["view_only"] = [{"id": "amazon.nova-canvas-v1:0", "name": "Nova Canvas", "vendor": "Amazon", "kind": "image",
+                         "prices": [{"what": "out", "usd": 0.04, "per": "image"}]},
+                        {"id": "amazon.titan-embed-text-v2:0", "name": "Titan Embeddings", "kind": "embedding", "prices": []}]
+    f.write_text(json.dumps(doc))
+    c = make()
+    for ident in ("amazon.nova-canvas-v1:0", "us-west-2/amazon.nova-canvas-v1:0", "us.amazon.nova-canvas-v1:0", "amazon.titan-embed-text-v2:0"):
+        r = c.post("/api/models/browse/plan", content=json.dumps({"provider": "bedrock", "id": ident, "action": "add"}), headers=H)
+        assert r.status_code == 400, ident
+        msg = r.json()["error"]
+        assert "cannot be added" in msg and "chat models" in msg, msg
+    assert "an image model" in c.post("/api/models/browse/plan", content=json.dumps({"provider": "bedrock", "id": "amazon.nova-canvas-v1:0", "action": "add"}), headers=H).json()["error"]
+    # a chat model of the same list still adds
+    ok = c.post("/api/models/browse/plan", content=json.dumps({"provider": "bedrock", "id": "anthropic.claude-3-5-haiku-20241022-v1:0", "action": "add"}), headers=H)
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    # and the list itself is sent, with no add or remove for it to carry
+    br = c.get("/api/models/browse", headers=API).json()["providers"]["bedrock"]
+    assert [v["id"] for v in br["view_only"]] == ["amazon.nova-canvas-v1:0", "amazon.titan-embed-text-v2:0"]
+    assert all("can" not in v for v in br["view_only"]) and "amazon.nova-canvas-v1:0" not in [r["source_id"] for r in br["rows"]]
+
+
 def test_models_try_needs_a_served_model(make, dirs):
     sd, _ = dirs
     write_snapshot(sd, KEYS); helper_up(sd)

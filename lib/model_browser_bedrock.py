@@ -14,14 +14,17 @@ Prices, context, tool use and image input come from LiteLLM's own price map (the
 LITELLM_LOCAL_MODEL_COST_MAP), where it knows the model; nothing is fetched from elsewhere.
 
 What is left out, and counted per reason in "left_out" (REGION's models only; the e2e check model-browser-complete holds
-the page to exactly these): "not-text" (no text in, or not text-only out: image, video, speech), "embeddings" (embedding
-and rerank models), "variant" (a context-length variant "…:0:200k" of a listed model), "provisioned" (provisioned
+the page to exactly these): "not-text" (no text in, or not text-only out: image, video, speech, embedding), "embeddings"
+(text models named embed or rerank), "variant" (a context-length variant "…:0:200k" of a listed model), "provisioned" (provisioned
 throughput only: nothing this stack can call on demand), "cap" (beyond MAX_MODELS).
+The models behind "not-text" and "embeddings" are also kept, in "view_only" (REGION's, at most MAX_VIEW): to be viewed with
+their price, never added. The list is read without byOutputModality, so image, video, speech and embedding models are there.
 
 Usage: python3 -I -c "$(cat model_browser_bedrock.py)" REGION
 Prints one JSON object: {"provider": "bedrock", "region", "status": ok | denied | error, "why", "profiles": ok | denied |
-error, "apps": ok | denied | error, "regions": {region: ok | off | denied | error}, "left_out": {reason: n}, "models":
-[{id, model_id, name, vendor, inputs, lifecycle, how: on-demand | profile, region, kind: foundation | app-profile, guessed,
+error, "apps": ok | denied | error, "regions": {region: ok | off | denied | error}, "left_out": {reason: n}, "view_only":
+[{id: the model's own id, name, vendor, kind: image | video | speech | embedding | rerank | other, prices [{what: in | out,
+usd, per}]: as LiteLLM's price map states them}], "models": [{id, model_id, name, vendor, inputs, lifecycle, how: on-demand | profile, region, kind: foundation | app-profile, guessed,
 prices {in, out, cache_read, cache_write} USD per million tokens or null, context, max_out, tools, images}]}. id: what
 the setting and LiteLLM's model name hold — the model's own id or its inference profile's; "<region>/<that>" for another
 region's; "app/<profile id>" for your application inference profile. Never an ARN on that line (an ARN names the AWS
@@ -40,6 +43,7 @@ APP_ID = re.compile(r"[a-z0-9]{1,64}")
 APP_ARN = re.compile(r"arn:aws[a-z-]*:bedrock:[a-z0-9-]+:[0-9]{12}:application-inference-profile/[a-z0-9]{1,64}")
 REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")
 MAX_MODELS = 600
+MAX_VIEW = 300     # the view-only list (models that are not chat models): bounded like the listed rows
 WORKERS = 16
 OTHER_BUDGET_S = 45
 
@@ -103,6 +107,35 @@ def model_of(arn):
     return mid if mid and ID.fullmatch(mid) else None
 
 
+VIEW_PRICES = (("input_cost_per_token", "in", "1M tokens", 1e6), ("output_cost_per_token", "out", "1M tokens", 1e6),
+               ("input_cost_per_image", "in", "image", 1), ("output_cost_per_image", "out", "image", 1),
+               ("input_cost_per_second", "in", "second", 1), ("output_cost_per_second", "out", "second", 1),
+               ("input_cost_per_video_per_second", "in", "second of video", 1), ("output_cost_per_video_per_second", "out", "second of video", 1),
+               ("input_cost_per_character", "in", "1M characters", 1e6), ("output_cost_per_character", "out", "1M characters", 1e6))
+
+
+def kind_of(mid, outs):
+    """What a model that is not a chat model makes: image | video | speech | embedding | rerank | other."""
+    if "rerank" in mid:
+        return "rerank"
+    if "embedding" in outs or "embed" in mid:
+        return "embedding"
+    for word, kind in (("image", "image"), ("video", "video"), ("speech", "speech"), ("audio", "speech")):
+        if word in outs:
+            return kind
+    return "other"
+
+
+def view_prices(c):
+    """The prices LiteLLM's map states for a model, as the provider states them: [{what, usd, per}] (none known: [])."""
+    out = []
+    for field, what, per, scale in VIEW_PRICES:
+        v = c.get(field)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1000:
+            out.append({"what": what, "usd": round(v * scale, 6), "per": per})
+    return out
+
+
 def profiles(bedrock, kind, errors):
     """(ok | denied | error, the ACTIVE profiles of KIND: SYSTEM_DEFINED or APPLICATION), up to 10 pages."""
     ClientError, BotoCoreError = errors
@@ -163,11 +196,15 @@ class Confirm:
             return None
 
 
-def candidates(fms, left_out=None):
-    """The text models of a ListFoundationModels answer: (model summary, id, inputs, kinds); LEFT_OUT counts the rest."""
-    def leave(reason):
+def candidates(fms, left_out=None, view=None, costs=None):
+    """The text models of a ListFoundationModels answer: (model summary, id, inputs, kinds); LEFT_OUT counts the rest.
+    VIEW (a list) gets the "not-text" and "embeddings" ones, to be viewed with their price (COSTS), never added."""
+    def leave(reason, m, mid, outs):
         if left_out is not None:
             left_out[reason] = left_out.get(reason, 0) + 1
+        if view is not None and len(view) < MAX_VIEW:
+            view.append({"id": mid, "name": text(m.get("modelName")) or mid, "vendor": text(m.get("providerName"), 40),
+                         "kind": kind_of(mid, outs), "prices": view_prices(lookup(costs or {}, (mid,)))})
     for m in fms:
         if not isinstance(m, dict) or not isinstance(m.get("modelId"), str) or not ID.fullmatch(m["modelId"]):
             continue
@@ -175,11 +212,12 @@ def candidates(fms, left_out=None):
         outs = [x.lower() for x in m.get("outputModalities") or [] if isinstance(x, str)]
         ins = [x.lower() for x in m.get("inputModalities") or [] if isinstance(x, str)]
         if outs != ["text"] or "text" not in ins:
-            leave("not-text")
+            leave("not-text", m, mid, outs)
         elif re.search(r"embed|rerank", mid):
-            leave("embeddings")
+            leave("embeddings", m, mid, outs)
         elif mid.count(":") > 1:   # (a context-length variant "…:0:200k")
-            leave("variant")
+            if left_out is not None:
+                left_out["variant"] = left_out.get("variant", 0) + 1
         else:
             yield m, mid, ins, m.get("inferenceTypesSupported") or []
 
@@ -200,13 +238,13 @@ def row(m, mid, ins, ident, how, region, guessed, costs, kind="foundation", name
     }
 
 
-def rows_of(region, fms, serves, listed, confirm, costs, skip=(), left_out=None):
+def rows_of(region, fms, serves, listed, confirm, costs, skip=(), left_out=None, view=None):
     """REGION's callable text models, each once: on demand by its own id, else through a system-defined profile (the
     region's geography first, then global). Without the profiles listed (LISTED not ok), the usual id is guessed and
     asked about (CONFIRM). SKIP: model ids not wanted here (the stack's own region offers them)."""
     prefer = prefer_of(region)
     out, seen = [], set()
-    for m, mid, ins, kinds in candidates(fms, left_out):
+    for m, mid, ins, kinds in candidates(fms, left_out, view, costs):
         if mid in skip:
             continue
         guessed = False
@@ -288,7 +326,7 @@ def read_other(boto3, cfg, errors, region, skip, costs):   # cfg: one try, short
 def main():
     region = sys.argv[1] if len(sys.argv) > 1 else ""
     out = {"provider": "bedrock", "region": region if REGION.fullmatch(region or "") else "", "status": "error", "why": "",
-           "profiles": "ok", "apps": "ok", "regions": {}, "left_out": {}, "models": []}
+           "profiles": "ok", "apps": "ok", "regions": {}, "left_out": {}, "view_only": [], "models": []}
     if not out["region"]:
         out["why"] = "no AWS region"
         return say(out)
@@ -303,7 +341,7 @@ def main():
     cfg = Config(connect_timeout=10, read_timeout=20, retries={"max_attempts": 2})
     try:
         bedrock = boto3.client("bedrock", region_name=region, config=cfg)
-        fms = bedrock.list_foundation_models(byOutputModality="TEXT").get("modelSummaries") or []
+        fms = bedrock.list_foundation_models().get("modelSummaries") or []   # (all of them: the view-only list needs the rest)
     except NoCredentialsError:
         out["why"] = "no AWS sign-in in LiteLLM's environment"
         return say(out)
@@ -315,7 +353,7 @@ def main():
         return say(out)
     costs = price_map()
     out["profiles"], sys_profiles = profiles(bedrock, "SYSTEM_DEFINED", errors)
-    models = rows_of(region, fms, serves_of(sys_profiles), out["profiles"], Confirm(bedrock, errors), costs, left_out=out["left_out"])
+    models = rows_of(region, fms, serves_of(sys_profiles), out["profiles"], Confirm(bedrock, errors), costs, left_out=out["left_out"], view=out["view_only"])
     private = []
     out["apps"], apps = profiles(bedrock, "APPLICATION", errors)
     models += app_rows(apps, fms, costs, private)

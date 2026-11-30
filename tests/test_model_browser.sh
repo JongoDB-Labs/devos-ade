@@ -95,6 +95,12 @@ test_a_helper_folder_that_cannot_be_written_never_reads_every_loop() {
 _mb_reader() {
   local f="$TMP/fakepy"; mkdir -p "$f/boto3" "$f/botocore"
   : > "$f/botocore/__init__.py"
+  # LiteLLM's own price map, as the one-off container has it: a price per image, per token (embedding), none for the video model
+  mkdir -p "$f/litellm"
+  cat > "$f/litellm/__init__.py" <<'PY'
+model_cost = {"amazon.nova-canvas-v1:0": {"output_cost_per_image": 0.04},
+              "amazon.titan-embed-text-v2:0": {"input_cost_per_token": 2e-07, "output_cost_per_token": 0}}
+PY
   printf 'class Config:\n    def __init__(self, **k): pass\n' > "$f/botocore/config.py"
   cat > "$f/botocore/exceptions.py" <<'PY'
 class BotoCoreError(Exception): pass
@@ -115,6 +121,9 @@ FMS = {
     "us-east-1": [fm(HAIKU, "Claude Haiku 4.5", "Anthropic", ["INFERENCE_PROFILE"], ins=("TEXT", "IMAGE")),
                   fm("amazon.nova-pro-v1:0", "Nova Pro", "Amazon", ["ON_DEMAND"]),
                   fm("amazon.titan-embed-text-v2:0", "Titan Embeddings", "Amazon", ["ON_DEMAND"], outs=("EMBEDDING",)),
+                  fm("amazon.nova-canvas-v1:0", "Nova Canvas", "Amazon", ["ON_DEMAND"], outs=("IMAGE",)),
+                  fm("amazon.nova-reel-v1:0", "Nova Reel", "Amazon", ["ON_DEMAND"], outs=("VIDEO",)),
+                  fm("cohere.rerank-v3-5:0", "Rerank 3.5", "Cohere", ["ON_DEMAND"]),
                   fm("anthropic.claude-x-v1:0:200k", "Claude X", "Anthropic", ["PROVISIONED"]),
                   fm("meta.llama-old-v1:0", "Llama Old", "Meta", ["PROVISIONED"])],
     "us-west-2": [fm("amazon.nova-pro-v1:0", "Nova Pro", "Amazon", ["ON_DEMAND"]),
@@ -194,7 +203,26 @@ test_other_regions_add_only_the_models_this_region_does_not_offer() {
   # a region the account has not turned on: off, not an error; every region looked at is said (its own geography first)
   assert_contains "$out" '"regions":{"us-east-1":"ok","us-west-2":"ok","ap-south-2":"off","eu-west-1":"ok"}'
   # what this region leaves out, by reason: the embedder, the context variant, the provisioned-only model
-  assert_contains "$out" '"left_out":{"not-text":1,"variant":1,"provisioned":1}'
+  assert_contains "$out" '"left_out":{"not-text":3,"embeddings":1,"variant":1,"provisioned":1}'
+}
+
+test_the_models_that_are_not_chat_models_are_kept_to_view_with_their_price_never_as_rows() {
+  out="$(FAKE_PROFILES=ok _mb_reader)"
+  got="$(_mb_list "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+v = {m["id"]: m for m in d["view_only"]}
+print(sorted((k, m["kind"]) for k, m in v.items()))
+print(v["amazon.nova-canvas-v1:0"]["prices"], v["amazon.titan-embed-text-v2:0"]["prices"], v["amazon.nova-reel-v1:0"]["prices"])
+print(len(d["view_only"]) == sum(d["left_out"].get(k, 0) for k in ("not-text", "embeddings")))
+print([m["model_id"] for m in d["models"] if m["model_id"] in v])
+')"
+  assert_eq "$(printf '%s\n' "$got" | sed -n 1p)" "[('amazon.nova-canvas-v1:0', 'image'), ('amazon.nova-reel-v1:0', 'video'), ('amazon.titan-embed-text-v2:0', 'embedding'), ('cohere.rerank-v3-5:0', 'rerank')]"
+  assert_contains "$(printf '%s\n' "$got" | sed -n 2p)" "[{'what': 'out', 'usd': 0.04, 'per': 'image'}] [{'what': 'in', 'usd': 0.2, 'per': '1M tokens'}, {'what': 'out', 'usd': 0.0, 'per': '1M tokens'}] []"
+  assert_eq "$(printf '%s\n' "$got" | sed -n 3p)" "True"
+  assert_eq "$(printf '%s\n' "$got" | sed -n 4p)" "[]"   # (never among the models that can be added)
+  # only this region's models: another region's image models are not read
+  assert_not_contains "$out" '"id":"us-west-2/amazon.nova-canvas'
 }
 
 test_your_application_profile_is_listed_by_name_and_its_arn_only_on_its_own_line() {

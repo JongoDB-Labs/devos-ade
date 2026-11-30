@@ -89,6 +89,49 @@ def test_openrouter_rows_drop_the_unusable():
     assert r["in"] == 1.0 and r["out"] == 2.0 and r["images"] is True and r["tools"] is True
 
 
+def test_openrouter_keeps_the_not_text_models_to_view_with_their_price():
+    """JON-825: the models behind "not-text" are kept (a kind and the prices OpenRouter states), not listed as rows; a
+    :batch variant, an unusable id and a text model are not among them."""
+    doc = {"data": [
+        {"id": "a/chat", "name": "A: Chat", "pricing": {"prompt": "0.000001", "completion": "0.000002"}, "architecture": {"output_modalities": ["text"]}},
+        {"id": "a/img", "name": "A: Painter", "pricing": {"prompt": "0", "completion": "0", "image": "0.04"},
+         "architecture": {"output_modalities": ["image", "text"]}},
+        {"id": "b/voice", "name": "B: Voice", "pricing": {"prompt": "0.000015", "completion": "-1"}, "architecture": {"output_modalities": ["audio"]}},
+        {"id": "b/embed-1", "name": "B: Embed", "pricing": {"prompt": "0.0000001"}, "architecture": {"output_modalities": ["embeddings"]}},
+        {"id": "b/rerank-1", "name": "B: Rerank", "pricing": {"request": "0.001"}, "architecture": {"output_modalities": ["other"]}},
+        {"id": "b/film", "name": "B: Film", "architecture": {"output_modalities": ["video"]}},
+        {"id": "b/img:batch", "name": "Batch", "pricing": {"prompt": "1"}, "architecture": {"output_modalities": ["image"]}},
+        {"id": "bad id", "name": "x", "architecture": {"output_modalities": ["image"]}},
+    ]}
+    left, view = {}, []
+    rows = mb.openrouter_rows(doc, left, view)
+    assert [r["source_id"] for r in rows] == ["a/chat"]
+    assert left == {"not-text": 5, "batch": 1, "id": 1}
+    by = {v["id"]: v for v in view}
+    assert list(by) == ["a/img", "b/voice", "b/embed-1", "b/rerank-1", "b/film"] and len(view) == left["not-text"]
+    assert [(v["kind"]) for v in view] == ["image", "speech", "embedding", "rerank", "video"]
+    assert by["a/img"]["name"] == "Painter" and by["a/img"]["vendor"] == "A"
+    assert by["a/img"]["prices"] == [{"what": "in", "usd": 0.0, "per": "1M tokens"}, {"what": "out", "usd": 0.0, "per": "1M tokens"},
+                                     {"what": "image", "usd": 0.04, "per": "image"}]
+    assert by["b/voice"]["prices"] == [{"what": "in", "usd": 15.0, "per": "1M tokens"}]      # (completion -1: not stated)
+    assert by["b/rerank-1"]["prices"] == [{"what": "request", "usd": 0.001, "per": "request"}] and by["b/film"]["prices"] == []
+    assert all("in" not in v and "can" not in v for v in view)   # (no row fields: nothing to add)
+
+
+def test_bedrock_view_only_models_come_from_the_list_clean(tmp_path):
+    d = _mbdir(tmp_path)
+    (d / "bedrock.json").write_text(json.dumps({"provider": "bedrock", "status": "ok", "region": "us-east-1", "at": 2000, "models": [],
+        "left_out": {"not-text": 3, "embeddings": 1}, "view_only": [
+            {"id": "amazon.nova-canvas-v1:0", "name": "Nova Canvas", "vendor": "Amazon", "kind": "image", "prices": [{"what": "out", "usd": 0.04, "per": "image"}]},
+            {"id": "x.mystery-v1:0", "name": "M", "kind": "<b>", "prices": [{"what": "in", "usd": "nope", "per": "x"}, "junk"]},
+            {"id": "arn" + ":a:b/c", "name": "leak", "kind": "image"}, {"name": "no id"}, "junk"]}), encoding="utf-8")
+    _, meta = mb.bedrock_rows(tmp_path)
+    assert [(v["id"], v["kind"], v["prices"]) for v in meta["view_only"]] == [
+        ("amazon.nova-canvas-v1:0", "image", [{"what": "out", "usd": 0.04, "per": "image"}]), ("x.mystery-v1:0", "other", [])]
+    assert mb.view_only_match("bedrock", "eu-west-1/eu.amazon.nova-canvas-v1:0", meta["view_only"])["name"] == "Nova Canvas"
+    assert mb.view_only_match("bedrock", "amazon.nova-pro-v1:0", meta["view_only"]) is None
+
+
 def _or_read(handler, monkeypatch, kept=None, refresh=False):
     """openrouter_list against a stand-in openrouter.ai (HANDLER), with a 0.3 s deadline and KEPT as the copy kept
     from before (or none). -> (rows, meta, seconds it took)"""
@@ -122,7 +165,7 @@ async def _silent(req):
 def test_a_slow_openrouter_ends_at_the_deadline_with_the_copy_kept(monkeypatch):
     # Read again while openrouter.ai answers in pieces: the browse answer comes in seconds, with the copy kept
     kept_rows = mb.openrouter_rows(_OR_DOC)
-    rows, meta, took = _or_read(_trickle, monkeypatch, kept=(time.time() - 120, kept_rows, {}), refresh=True)
+    rows, meta, took = _or_read(_trickle, monkeypatch, kept=(time.time() - 120, kept_rows, {}, []), refresh=True)
     assert took < 1.5, took
     assert rows == kept_rows
     assert meta["error"] == "kept from before: openrouter.ai did not answer in 0.3 s"
