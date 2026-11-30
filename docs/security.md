@@ -512,7 +512,7 @@ ADE, never in your browser, and never with a provider key held in the web app**:
 - **Models to view, not add.** The image, video, speech, embedding and rerank models of Bedrock and OpenRouter, which
   the pickers cannot run, are listed under each provider's "Not listed" line behind a closed "Show the N models to view
   only" button, with their kind and the price the provider states; they have no Add button, and the web app refuses
-  their ids if one is sent to it.
+  their ids if one is sent to it (while the provider's list cannot be read, the web app cannot tell them apart).
 - **Your application inference profiles.** Their ARN names your AWS account, so it never reaches the web app: the stack
   keeps each one in `.state/bedrock/app-profiles.tsv` (its folder mode 700, the file 600, not mounted into any
   container) and writes it only into the model gateway's config when you add the profile. The page and the web app see

@@ -198,13 +198,13 @@ def _row(provider, source_id, stack_id, name, vendor, prices, context, tools, im
             "lifecycle": lifecycle, "note": note, "region": region, "kind": kind, "guessed": bool(guessed), "model_id": model_id}
 
 
-def _view_row(provider: str, ident: str, name: str, vendor: str, kind: str, prices: list) -> dict:
+def _view_row(provider: str, ident: str, name: str, vendor: str, kind: str, prices: list, free: bool = False) -> dict:
     """A model to look at, not to add (a model that is not a chat model): its kind and its prices as the provider states
     them, [{what: in | out | image | request, usd, per}]. No add, no remove: the page draws no button for it."""
     clean = [{"what": _text(p.get("what"), 12), "usd": u, "per": _text(p.get("per"), 20)} for p in prices if isinstance(p, dict)
              and (u := _num(p.get("usd"))) is not None and _text(p.get("what"), 12) and _text(p.get("per"), 20)][:6]
     return {"provider": provider, "id": ident, "name": name or ident, "vendor": vendor or "",
-            "kind": kind if kind in VIEW_KINDS else "other", "prices": clean}
+            "kind": kind if kind in VIEW_KINDS else "other", "prices": clean, "free": bool(free)}
 
 
 OR_PRICES = (("prompt", "in", "1M tokens", 1_000_000), ("completion", "out", "1M tokens", 1_000_000),
@@ -218,14 +218,16 @@ def _or_view(m: dict, mid: str, outs: list, pr: dict) -> dict:
     kind = "rerank" if "rerank" in mid else next((k for w, k in (("image", "image"), ("video", "video"), ("audio", "speech"),
                                                                    ("speech", "speech"), ("embedding", "embedding"), ("embeddings", "embedding"))
                                                   if w in low), "embedding" if "embed" in mid else "other")
-    prices = []
+    prices, stated = [], 0
     for field, what, per, scale in OR_PRICES:
         v = _num(pr.get(field))
         if v is not None:
-            prices.append({"what": what, "usd": round(v * scale, 6), "per": per})
+            stated += 1
+            if v > 0:   # (a field at zero is left out: nearly every row has a zero image or request price)
+                prices.append({"what": what, "usd": round(v * scale, 6), "per": per})
     name = _text(m.get("name"))
     vendor = name.split(": ", 1)[0] if ": " in name else mid.split("/", 1)[0].lstrip("~")
-    return _view_row("openrouter", mid, name.split(": ", 1)[-1] or mid, vendor, kind, prices)
+    return _view_row("openrouter", mid, name.split(": ", 1)[-1] or mid, vendor, kind, prices, free=bool(stated) and not prices)
 
 
 def openrouter_rows(doc: dict, left_out: dict | None = None, view_only: list | None = None) -> list[dict]:
@@ -543,12 +545,17 @@ def view_only(provider: str, status_dir: Path, or_meta: dict | None = None) -> l
     return (or_meta or {}).get("view_only") or [] if provider == "openrouter" else []
 
 
+SINGLE_ID = re.compile(r"[^,\s\x00-\x1f\x7f]+")   # one model id: no comma (the settings' list separator), space or control character
+
+
 def view_only_match(provider: str, ident: str, items: list[dict]) -> dict | None:
     """The view-only model a setting id names, if any: the id itself, or Bedrock's "<region>/", "or/" and geography
-    ("us.", "eu.", "apac.", "global.") forms of it."""
-    ids = {ident}
+    ("us.", "eu.", "apac.", "global.") forms of it; compared without case and without OpenRouter's leading "~" (alias)."""
+    def norm(x: str) -> str:
+        return x.strip().casefold().lstrip("~")
+    ids = {norm(ident)}
     bare = ident.split("/")[-1] if provider == "bedrock" else (ident[3:] if ident.startswith("or/") else ident)
-    ids.add(bare)
+    ids.add(norm(bare))
     if provider == "bedrock":
-        ids.add(re.sub(r"^(us|eu|apac|global|us-gov|jp|au|ca)\.", "", bare))
-    return next((x for x in items if x["id"] in ids), None)
+        ids.add(norm(re.sub(r"^(us|eu|apac|global|us-gov|jp|au|ca)\.", "", bare, flags=re.I)))
+    return next((x for x in items if norm(x["id"]) in ids), None)

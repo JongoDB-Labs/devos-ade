@@ -1323,6 +1323,36 @@ def test_a_model_listed_to_view_only_cannot_be_added_even_by_the_api(make, dirs)
     assert all("can" not in v for v in br["view_only"]) and "amazon.nova-canvas-v1:0" not in [r["source_id"] for r in br["rows"]]
 
 
+def test_the_add_endpoint_takes_one_model_id_only(make, dirs):
+    """JON-825 review: a list ("a,b"), a trailing comma, a case change, a space or a control character cannot get a
+    view-only model (or two models at once) into a setting; ordinary one-id adds and removes still work."""
+    sd, _ = dirs
+    write_snapshot(sd, KEYS + [BEDROCK_MODELS_ROW]); helper_up(sd); _bedrock_list(sd)
+    f = sd / "model-browser" / "bedrock.json"
+    doc = json.loads(f.read_text())
+    doc["view_only"] = [{"id": "amazon.nova-canvas-v1:0", "name": "Nova Canvas", "kind": "image", "prices": []}]
+    f.write_text(json.dumps(doc))
+    c = make()
+
+    def plan(provider, ident, action="add"):
+        return c.post("/api/models/browse/plan", content=json.dumps({"provider": provider, "id": ident, "action": action}), headers=H)
+    ok = "anthropic.claude-3-5-haiku-20241022-v1:0"
+    for bad in ("amazon.nova-pro-v1:0,amazon.nova-canvas-v1:0", "amazon.nova-canvas-v1:0,", ",x", "a b", " " + ok, ok + "\n", "a\x00b", "a\tb"):
+        for action in ("add", "remove"):
+            r = plan("bedrock", bad, action)
+            assert r.status_code == 400 and "one model id" in r.json()["error"], (bad, action, r.text)
+    for provider in ("openrouter", "explabs"):
+        assert plan(provider, "a/b,c/d").status_code == 400
+    r = plan("bedrock", "Amazon.Nova-Canvas-v1:0")
+    assert r.status_code == 400 and "cannot be added" in r.json()["error"]
+    # ordinary chat models still add and remove, for each provider
+    a = plan("bedrock", ok)
+    assert a.status_code == 200 and a.json()["value"] == ok
+    for provider, ident in (("explabs", "qwen3.8-27b-x"), ("bedrock", ok)):   # (OpenRouter's add reads its public list: plan() itself is tested in test_model_browser.py)
+        assert plan(provider, ident).status_code == 200, provider
+        assert plan(provider, ident, "remove").status_code == 200, provider
+
+
 def test_models_try_needs_a_served_model(make, dirs):
     sd, _ = dirs
     write_snapshot(sd, KEYS); helper_up(sd)

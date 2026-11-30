@@ -111,11 +111,33 @@ def test_openrouter_keeps_the_not_text_models_to_view_with_their_price():
     assert list(by) == ["a/img", "b/voice", "b/embed-1", "b/rerank-1", "b/film"] and len(view) == left["not-text"]
     assert [(v["kind"]) for v in view] == ["image", "speech", "embedding", "rerank", "video"]
     assert by["a/img"]["name"] == "Painter" and by["a/img"]["vendor"] == "A"
-    assert by["a/img"]["prices"] == [{"what": "in", "usd": 0.0, "per": "1M tokens"}, {"what": "out", "usd": 0.0, "per": "1M tokens"},
-                                     {"what": "image", "usd": 0.04, "per": "image"}]
+    assert by["a/img"]["prices"] == [{"what": "image", "usd": 0.04, "per": "image"}]      # (the zero fields are left out)
     assert by["b/voice"]["prices"] == [{"what": "in", "usd": 15.0, "per": "1M tokens"}]      # (completion -1: not stated)
     assert by["b/rerank-1"]["prices"] == [{"what": "request", "usd": 0.001, "per": "request"}] and by["b/film"]["prices"] == []
     assert all("in" not in v and "can" not in v for v in view)   # (no row fields: nothing to add)
+
+
+def test_openrouter_view_only_prices_leave_out_zeros_say_free_or_not_stated():
+    arch = {"output_modalities": ["image"]}
+    doc = {"data": [
+        {"id": "a/zero", "name": "Z", "pricing": {"prompt": "0", "completion": "0", "image": "0", "request": "0"}, "architecture": arch},
+        {"id": "a/mixed", "name": "M", "pricing": {"prompt": "0.000001", "completion": "0", "image": "0", "request": "0"}, "architecture": arch},
+        {"id": "a/none", "name": "N", "pricing": {"prompt": "-1"}, "architecture": arch}]}
+    view = []
+    mb.openrouter_rows(doc, {}, view)
+    by = {v["id"]: v for v in view}
+    assert by["a/zero"]["prices"] == [] and by["a/zero"]["free"] is True
+    assert by["a/mixed"]["prices"] == [{"what": "in", "usd": 1.0, "per": "1M tokens"}] and by["a/mixed"]["free"] is False
+    assert by["a/none"]["prices"] == [] and by["a/none"]["free"] is False
+
+
+def test_view_only_match_ignores_case_and_the_alias_tilde():
+    items = [{"id": "amazon.nova-canvas-v1:0", "name": "C", "kind": "image"}, {"id": "~a/painter", "name": "P", "kind": "image"}]
+    assert mb.view_only_match("bedrock", "Amazon.Nova-Canvas-v1:0", items)["name"] == "C"
+    assert mb.view_only_match("bedrock", "US.amazon.nova-canvas-v1:0", items)["name"] == "C"
+    assert mb.view_only_match("openrouter", "a/painter", items)["name"] == "P"
+    assert mb.view_only_match("openrouter", "or/~A/Painter", items)["name"] == "P"
+    assert mb.view_only_match("openrouter", "a/other", items) is None
 
 
 def test_bedrock_view_only_models_come_from_the_list_clean(tmp_path):

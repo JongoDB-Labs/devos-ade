@@ -823,11 +823,14 @@ def model_browser_view_only(ctx):
     expect(st == 200, f"/api/models/browse {st}")
     orp = d["providers"]["openrouter"]
     view = orp.get("view_only") or []
-    if not orp.get("rows") or not view:
-        raise Skip("OpenRouter's public list was not read on this stack (no network?), or it has no non-chat models")
+    if not orp.get("rows"):
+        raise Skip("OpenRouter's public list was not read on this stack (no network?)")
+    expect(view, "OpenRouter's list has rows but no model to view only: the classification broke (it always has image models)")
     expect(len(view) == (orp.get("left_out") or {}).get("not-text", 0), f"{len(view)} to view, the page counts {(orp.get('left_out') or {}).get('not-text')} not-text")
     expect(all(v.get("kind") and "prices" in v and "can" not in v for v in view), "a view-only entry has no kind or price field, or an action")
     listed = {r["source_id"] for r in orp["rows"]}
+    addable = [r for r in orp["rows"] if r["id"] == f"or/{r['source_id']}"]
+    expect(addable, "no addable OpenRouter row with the id or/<source id> (the form models.js writes as data-id)")
     expect(not (listed & {v["id"] for v in view}), "a view-only model is also listed as a row that can be added")
     page, rec = ctx.page("model-browser-view-only")
     login(page)
@@ -872,6 +875,7 @@ def model_browser_view_only(ctx):
         elif len(view) <= PAGE_ROWS:
             expect(more.is_hidden(), "Show more is offered with every row drawn")
         expect(lst.locator("button, [data-act]").count() == 0, "a view-only row has a button (Add?)")
+        expect(page.locator(f'#mb-list .mb-row[data-id="or/{addable[0]["source_id"]}"]').count() <= 1, "the row selector does not match one row")
         expect(page.locator(f'#mb-list .mb-row[data-id="or/{view[0]["id"]}"]').count() == 0, "a view-only model is among the rows")
         wide = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         expect(wide <= 0, f"horizontal scroll of {wide} px at {w} px wide")

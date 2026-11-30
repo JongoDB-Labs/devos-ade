@@ -265,6 +265,7 @@
   }
 
   function viewPrice(v) {
+    if (v.free && (!v.prices || !v.prices.length)) return "free";
     if (!v.prices || !v.prices.length) return "price not stated";
     return v.prices.map((x) => (x.what === "in" || x.what === "out" ? `${money(x.usd)} ${x.what} / ${x.per}` : `${money(x.usd)} / ${x.per}`)).join(" · ");
   }

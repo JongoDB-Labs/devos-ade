@@ -587,6 +587,8 @@ def routes(ctx: Ctx) -> list[Route]:
         provider, ident, act = (body or {}).get("provider"), (body or {}).get("id"), (body or {}).get("action")
         if provider not in mb.SETTING or act not in ("add", "remove") or not isinstance(ident, str) or len(ident) > 200:
             return err(400, "bad request")
+        if not mb.SINGLE_ID.fullmatch(ident):
+            return err(400, "Give one model id: no comma, space or control character in it.")
         snap = st.snapshot(s.status_dir)
         if snap is None:
             return err(409, "Settings are not available yet.")
