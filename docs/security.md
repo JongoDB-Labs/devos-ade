@@ -3321,7 +3321,8 @@ entries), is said; and repositories nested in the folder — a `.git` folder, a 
 watched like a submodule's (looked for breadth first, so the ones near the top come first: at most 3,000 folders, 8 deep,
 16 repositories and submodules in all; the folders dependency managers and builds fill — `node_modules`, `vendor`,
 `target`, `dist`, `build`, virtual environments and caches — are looked into on their own, 3 levels down, 5,000 folders
-in all, and not below a package that holds a `package.json`; past any limit the cards say `many`; the scan is kept
+in all, and not below a package that holds a `package.json`; past a folder limit the cards say `folders`, past the
+repository limit `many`; the scan is kept
 5 seconds for the status and review refreshes — the lists a turn compares and a restore always scan afresh). A path
 named by a `gitdir:` file, a `commondir` or a submodule's `core.worktree` that has a `..` after a link (`lnk/../gd`:
 git opens it above the link's target) is said (layout) by the list, and Accept edits asks (`gitdir-outside`). Files in
