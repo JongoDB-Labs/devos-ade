@@ -982,7 +982,7 @@ removed="$(comm -23 "$OUT/before/env" "$OUT/after/env" | sed 's/=.*//' | tr '\n'
 added="$(comm -13 "$OUT/before/env" "$OUT/after/env" | sed 's/=.*//' | tr '\n' ' ')"
 if [ "$MIGRATE" = 0 ]; then
 check env-kept "$([ -z "$removed" ] && echo 0 || echo 1)" "removed or changed: ${removed:-none}; added: ${added:-none}"
-code="$(pcurl -o /dev/null -w '%{http_code}' -H 'X-Requested-With: bedrock-now' "$(purl /api/summary)")"
+code="$(pcurl -o /dev/null -w '%{http_code}' -H 'X-Requested-With: devos-ade' "$(purl /api/summary)")"
 check still-signed-in "$([ "$code" = 200 ] && echo 0 || echo 1)" "the session from before: /api/summary $code"
 else
   # .env: the backup is the .env from before; nothing is lost but renamed keys and the old default host; the email is unchanged
@@ -1176,9 +1176,9 @@ fi
 if [ "$REAL_GITHUB" = 1 ]; then
   o="$(git -C "$STACK" remote get-url origin)"
   check origin-moved "$([ "$o" = "$NEW_URL" ] && echo 0 || echo 1)" "origin is $o (want $NEW_URL)"
-  pcurl -o /dev/null -X POST -H 'X-Requested-With: bedrock-now' -H "Origin: $(purl '')" "$(purl /api/update/check)"
+  pcurl -o /dev/null -X POST -H 'X-Requested-With: devos-ade' -H "Origin: $(purl '')" "$(purl /api/update/check)"
   sleep 10
-  u="$(pcurl -H 'X-Requested-With: bedrock-now' "$(purl /api/summary)" | python3 -c 'import json, sys; u = json.load(sys.stdin)["update"]; print(u.get("error") or "", u.get("latest") or "")')"
+  u="$(pcurl -H 'X-Requested-With: devos-ade' "$(purl /api/summary)" | python3 -c 'import json, sys; u = json.load(sys.stdin)["update"]; print(u.get("error") or "", u.get("latest") or "")')"
   check update-check "$([ -z "${u%% *}" ] && [ -n "${u#* }" ] && echo 0 || echo 1)" "error '${u%% *}', latest '${u#* }'"
 fi
 ! grep -q "	FAIL	" "$RESULTS"
