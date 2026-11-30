@@ -6,6 +6,21 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.1] - 2026-11-30
+
+### Tests
+
+- **The layout check now finds an overlap below a scrolling pane's fold.** It reported only overlaps that showed on
+  screen. Home scrolls in its own pane, and in a full test run a Continue card pushed Home's cards below the window, so
+  the check missed them piled on one another at tablet widths, 768 to 960 px. (The pile itself was fixed in 0.46.0.) An
+  overlap now counts wherever a person can scroll to it, and not where a box or the window keeps it out of reach. A new
+  check, `browser/layout-measure-below-fold`, tests both on a small page. Today's pages show no new findings.
+  (JON-952)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.0] - 2026-11-30
 
 ### Added
