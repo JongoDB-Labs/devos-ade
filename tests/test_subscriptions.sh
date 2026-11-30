@@ -325,6 +325,23 @@ umask 0077"
   assert_eq "$(tr -d ' \n' < "$STACK_DIR/terminal/tools/gemini-code-settings.json")" '{"general":{"enableAutoUpdate":false,"enableAutoUpdateNotification":false},"security":{"disableYoloMode":true,"disableAlwaysAllow":true},"advanced":{"ignoreLocalEnv":true}}'
   assert_contains "$(cat "$STACK_DIR/terminal/Dockerfile")" 'COPY tools/gemini-code-settings.json /etc/gemini-cli/code-settings.json'
   assert_contains "$(cat "$STACK_DIR/terminal/bin/bn-coded.mjs")" "GEMINI_CODE_SETTINGS = '/etc/gemini-cli/code-settings.json'"
+  # Chat's Gemini CLI sessions get a third (JON-1424): no tool at all (tools.core: [] — an empty list means none in 0.65.0;
+  # tools.exclude only as a second layer), no discovery command (a user or folder file could run one at startup), no MCP
+  # server, no hook, nothing that approves by itself. A system file outranks the user's and the folder's.
+  assert_contains "$(cat "$STACK_DIR/terminal/Dockerfile")" 'COPY tools/gemini-chat-settings.json /etc/gemini-cli/chat-settings.json'
+  assert_contains "$(cat "$STACK_DIR/terminal/bin/bn-coded.mjs")" "GEMINI_CHAT_SETTINGS = '/etc/gemini-cli/chat-settings.json'"
+  python3 - "$STACK_DIR/terminal/tools/gemini-chat-settings.json" <<'PY' || return 1
+import json, sys
+j = json.load(open(sys.argv[1]))
+assert j["tools"]["core"] == [], "tools.core"
+assert j["tools"]["discoveryCommand"] == "", "discoveryCommand"
+for t in ("run_shell_command", "write_file", "replace", "read_file", "web_fetch", "google_web_search", "list_background_processes", "read_background_output", "save_memory"):
+    assert t in j["tools"]["exclude"], t
+assert j["mcp"]["allowed"] == ["no-such-server"], "mcp.allowed"
+assert j["hooksConfig"]["enabled"] is False, "hooks"
+assert j["security"] == {"disableYoloMode": True, "disableAlwaysAllow": True}, "security"
+assert j["advanced"]["ignoreLocalEnv"] is True and j["general"]["enableAutoUpdate"] is False
+PY
 }
 
 test_bn_session_takes_only_its_words() {

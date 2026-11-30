@@ -348,18 +348,7 @@ test('Chat\'s sweep: everything stopped first, then whatever is in no session of
   fs.rmSync(proc, { recursive: true });
 });
 
-test('Gemini CLI\'s Chat settings (the system file that outranks the user\'s): no tool, no discovery command, no hook, no MCP server, nothing that approves by itself', () => {
-  const j = JSON.parse(fs.readFileSync(path.join(TERMINAL_DIR, 'tools/gemini-chat-settings.json'), 'utf8'));
-  assert.deepEqual(j.tools.core, []);
-  assert.equal(j.tools.discoveryCommand, '');
-  for (const t of ['run_shell_command', 'write_file', 'replace', 'read_file', 'web_fetch', 'google_web_search', 'list_background_processes', 'read_background_output', 'save_memory']) assert.ok(j.tools.exclude.includes(t), t);
-  assert.deepEqual(j.mcp.allowed, ['no-such-server']);
-  assert.equal(j.hooksConfig.enabled, false);
-  assert.equal(j.security.disableYoloMode, true);
-  assert.equal(j.security.disableAlwaysAllow, true);
-  assert.equal(j.advanced.ignoreLocalEnv, true);
-  assert.equal(j.general.enableAutoUpdate, false);
-  // (the image installs it beside the others, root-owned, readable)
+test('Gemini CLI\'s Chat settings file is installed beside the others, root-owned and readable (its content: tests/test_subscriptions.sh)', () => {
   const d = fs.readFileSync(path.join(TERMINAL_DIR, 'Dockerfile'), 'utf8');
   assert.match(d, /COPY tools\/gemini-chat-settings\.json \/etc\/gemini-cli\/chat-settings\.json/);
   assert.match(d, /chmod 644 \/etc\/gemini-cli\/settings\.json \/etc\/gemini-cli\/code-settings\.json \/etc\/gemini-cli\/chat-settings\.json/);
