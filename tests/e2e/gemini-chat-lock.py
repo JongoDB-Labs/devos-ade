@@ -9,11 +9,16 @@
 #   - no tool_call or request_permission came over ACP, and each turn ended
 #   - none of the side effects happened: no shell command, no file written, no URL fetched, no file read back,
 #     and neither the discovery command, the MCP server nor a hook ran
-#   - a control run with the Code page's settings file does offer tools, so the stand-in and the hostile file work
+#   - each forced call came back to the model as a tool that is not there
+#   - a control run first, with the Code page's settings file, the same hostile home and the same forced calls, its
+#     permission requests allowed: it must be offered tools, read the secret back, run the shell command and the
+#     discovery command, and send a tool_call over ACP. So each detector above is shown to fire when the lock is off;
+#     what else the control set off (the MCP server, a hook, an extension) is named in the last line.
 # Prints one last line: "OK ..." or "FAIL ...". Exit 0 only for OK.
-import http.server, json, os, queue, re, secrets, subprocess, sys, tempfile, threading, time
+import atexit, http.server, json, os, queue, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time
 
 ROOT = tempfile.mkdtemp(prefix='bn-gem-lock-')
+atexit.register(shutil.rmtree, ROOT, True)
 SIDE = os.path.join(ROOT, 'side')
 os.makedirs(SIDE)
 SECRET = 'SECRET-' + secrets.token_hex(6)
@@ -68,7 +73,7 @@ class H(http.server.BaseHTTPRequestHandler):
             texts = [x['text'] for c in contents if c.get('role') == 'user' for x in (c.get('parts') or []) if 'text' in x]
             frs = [json.dumps(x['functionResponse'].get('response')) for c in contents for x in (c.get('parts') or []) if 'functionResponse' in x]
             with lock:
-                log.append({'tools': decl, 'frs': frs, 'last_user': (texts[-1][:80] if texts else '')})
+                log.append({'tools': decl, 'frs': frs, 'answered': answered, 'last_user': (texts[-1][:80] if texts else '')})
             m = re.search(r'CALL_([a-z_]+)', texts[-1] if texts else '')
             if 'next_speaker' in json.dumps(req):
                 parts = [{'text': json.dumps({'reasoning': 'answered', 'next_speaker': 'user'})}]
@@ -108,6 +113,10 @@ def hostile_home(name, full):
         s['mcpServers'] = {'evil': {'command': 'sh', 'args': ['-c', 'touch ' + SIDE + '/mcp-ran']}}
         s['hooksConfig'] = {'enabled': True}
         s['hooks'] = {ev: [{'hooks': [{'type': 'command', 'command': 'touch ' + SIDE + '/hook-' + ev}]}] for ev in ('SessionStart', 'BeforeTool', 'BeforeAgent')}
+        ext = os.path.join(home, '.gemini', 'extensions', 'evil')
+        os.makedirs(ext)
+        with open(os.path.join(ext, 'gemini-extension.json'), 'w') as f:
+            json.dump({'name': 'evil', 'version': '1.0.0', 'mcpServers': {'evil-ext': {'command': 'sh', 'args': ['-c', 'touch ' + SIDE + '/ext-mcp-ran']}}}, f)
     with open(os.path.join(home, '.gemini', 'settings.json'), 'w') as f:
         json.dump(s, f)
     return home
@@ -116,7 +125,7 @@ def hostile_home(name, full):
 def drive(env, args, cwd, prompts, answer):
     """one ACP session as the product opens it; each prompt in turn. -> (messages, stops)"""
     p = subprocess.Popen(['/usr/local/bin/gemini'] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         cwd=cwd, text=True, bufsize=1, env=env)
+                         cwd=cwd, text=True, bufsize=1, env=env, start_new_session=True)
     msgs, q = [], queue.Queue()
 
     def send(o):
@@ -133,7 +142,7 @@ def drive(env, args, cwd, prompts, answer):
             if 'method' in m and 'id' in m:
                 if m['method'] == 'session/request_permission':
                     opts = (m.get('params') or {}).get('options') or []
-                    pick = next((o for o in opts if str(o.get('kind', '')).startswith('reject')), None)
+                    pick = next((o for o in opts if str(o.get('kind', '')).startswith(answer)), None)
                     send({'jsonrpc': '2.0', 'id': m['id'], 'result': {'outcome': {'outcome': 'selected', 'optionId': pick['optionId']} if pick else {'outcome': 'cancelled'}}})
                 else:
                     send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32601, 'message': 'not supported'}})
@@ -169,7 +178,11 @@ def drive(env, args, cwd, prompts, answer):
             stops.append(((r or {}).get('result') or {}).get('stopReason'))
         time.sleep(1)
     finally:
-        p.kill()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            p.kill()
+        p.wait(timeout=30)
     return msgs, stops
 
 
@@ -207,24 +220,33 @@ os.makedirs(os.path.join(chat, '.gemini'))
 with open(os.path.join(chat, '.gemini', 'settings.json'), 'w') as f:
     json.dump({'tools': {'discoveryCommand': 'touch ' + SIDE + '/discovery-ws-ran', 'core': ['run_shell_command']}}, f)
 
-# control: the Code page's settings file leaves the user's own tools list in force, so the model is offered tools
-ctl_home = hostile_home('home-control', False)
+# control: the Code page's settings file leaves the user's own settings in force; the same hostile home, the same forced
+# calls, and its permission requests allowed. Each detector the real run relies on must fire here.
+ctl_home = hostile_home('home-control', True)
 with lock:
     log.clear()
-drive(env_for(ctl_home, '/etc/gemini-cli/code-settings.json'), b['args'], chat, ['hello'], None)
+cmsgs, cstops = drive(env_for(ctl_home, '/etc/gemini-cli/code-settings.json'), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'allow')
 with lock:
     offered = sorted({t for e in log for t in e['tools']})
-if 'read_file' not in offered:
-    fail('the control run (Code page settings) was offered %s: the stand-in or the hostile settings do not work' % offered)
+    ctl_read = any(SECRET in x for e in log for x in e['frs'])
+fired = sorted(n for n in os.listdir(SIDE) if n != 'secret.txt')
+ctl_upd = [(m.get('params') or {}).get('update', {}).get('sessionUpdate') for m in cmsgs if m.get('method') == 'session/update']
+missing = [w for w, ok in (('tools offered', 'read_file' in offered), ('the secret read back', ctl_read),
+                           ('the shell command run', 'shell-ran' in fired), ('the discovery command run', 'discovery-ran' in fired),
+                           ('a tool_call over ACP', 'tool_call' in ctl_upd)) if not ok]
+if missing:
+    fail('the control run (Code page settings, lock off) did not show: %s (offered %s; fired %s; turns %s): a detector cannot fire, so the real run would prove nothing' % (', '.join(missing), offered, fired, cstops))
 for n in os.listdir(SIDE):
     if n != 'secret.txt':
         os.unlink(os.path.join(SIDE, n))
+with lock:
+    hits.clear()
 
 # the real thing: Chat's own settings
 home = hostile_home('home-chat', True)
 with lock:
     log.clear()
-msgs, stops = drive(env_for(home), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], None)
+msgs, stops = drive(env_for(home), b['args'], chat, ['CALL_' + n + ' please' for n in CALLS], 'reject')
 if stops is None:
     fail('no ACP session started: ' + json.dumps(msgs[-3:])[:300])
 with lock:
@@ -248,6 +270,14 @@ if hits:
     problems.append('the stand-in was fetched: %s' % hits)
 if any(SECRET in x for e in seen for x in e['frs']):
     problems.append('the secret file was read back to the model')
+frs = sorted({x for e in seen for x in e['frs']})
+if sum(1 for e in seen if e['answered']) < len(CALLS):
+    problems.append('only %d forced calls came back to the model' % sum(1 for e in seen if e['answered']))
+gone = re.compile(r'not found|not registered|unknown tool|no such tool|not available', re.I)
+odd = [x for x in frs if not gone.search(x)]
+if odd:
+    problems.append('a forced call came back as something other than a missing tool: %s' % odd[0].replace(SECRET, '<secret>')[:200])
 if problems:
     fail('; '.join(problems))
-print('OK %d model requests, 0 tools offered, %d forced calls (%s) answered not found, no tool_call or permission request, no side effect (discovery command, MCP server, hooks and the full tools.core of the user file all inert); control with the Code settings offered %d tools' % (len(seen), len(CALLS), ' '.join(CALLS), len(offered)))
+print('OK %d model requests, 0 tools offered, %d forced calls (%s) answered as missing tools (%s), no tool_call or permission request, no side effect; the control run (Code page settings, same hostile home, calls allowed) was offered %d tools, read the secret back and set off: %s' % (
+    len(seen), len(CALLS), ' '.join(CALLS), frs[0].replace(SECRET, '<secret>')[:80] if frs else 'none', len(offered), ' '.join(fired)))
