@@ -438,6 +438,8 @@ dc() {
   # (mkdir only when it is not there; the mode is set at every call)
   local v; get_env_into v CODE_ENABLED
   if flag_on "$v"; then { [ -d "$STATE_DIR/projects/public" ] || mkdir -p "$STATE_DIR/projects/public" 2>/dev/null; } && chmod 700 "$STATE_DIR/projects" 2>/dev/null || true; fi
+  # The runtime folder the terminal and Chat's sandbox mount (runtime_env_sync): there, and current, before compose needs it
+  runtime_env_sync
   # Bedrock speech-to-text: its container is in the "stt" profile (lib/stt.sh), so down/ps/logs include it too.
   get_env_into v STT_PROVIDER
   if [ "${_STT_PROFILE:-}" = 1 ] || [ "$v" = bedrock ]; then f+=(--profile stt); fi
@@ -475,7 +477,7 @@ SUMS
     # store it carries the build's time, so a build all from the cache gave a new image ID — and compose recreated that
     # service, and every step that reads the images ran again, on every update. Images built here are never pushed.
     # which of terminal/managed/*.json the sandbox gets as Claude Code's managed settings (read-only): from .env alone
-    TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" \
+    TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" BN_RUNTIME_DIR="$STATE_DIR/runtime" \
     LOCALGIT_SSO_HEADER="$sso" LOCALGIT_SSO_ON="$sso_on" \
     BN_TLS_SERVE="$STATE_DIR/tls/serve" BN_LOCAL_SCHEME="$scheme" \
     BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$lg_mode" \
@@ -1062,6 +1064,32 @@ egress_mode() {
     [Ff][Aa][Ll][Ss][Ee] | 0 | [Nn][Oo] | [Oo][Ff][Ff]) echo off ;;
     *) echo internet ;;
   esac
+}
+
+# valid_gemini_project VALUE: Google's rule for a Cloud project ID (6-30 characters, lowercase letters, digits and
+# hyphens, a letter first, no hyphen last); blank = not set (JON-1663)
+valid_gemini_project() { [ -z "$1" ] || [[ $1 =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; }
+
+# The runtime folder (.state/runtime, mode 755): files ./stack writes for the terminal's and Chat's sandboxes to read
+# while they run, mounted read-only into both (compose.terminal.yaml, compose.code.yaml subs-chat) — so a setting reaches
+# a session started after it with nothing recreated and no shell ended. Only the folder is mounted (a file renamed into
+# it shows at once), never created by Docker. Today: gemini-project, GEMINI_CODE_ASSIST_PROJECT's value, which
+# terminal/bin/gemini hands to Gemini CLI as GOOGLE_CLOUD_PROJECT at each start (Terminal, Code page, Chat). Absent = not set.
+runtime_dir() { printf '%s/runtime\n' "$STATE_DIR"; }
+# runtime_env_sync: the folder there, its files as .env says (a value that is not a project ID counts as not set). Written only
+# when it changed (a temporary file renamed into place: a reader sees the old whole file or the new one); the mode is
+# set at every call. Quiet, 0 even where the state folder cannot be written (compose then fails on the mount, saying so).
+runtime_env_sync() {
+  local d f v cur='' tmp; d="$(runtime_dir)"; f="$d/gemini-project"
+  { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && chmod 755 "$d" 2>/dev/null || return 0
+  get_env_into v GEMINI_CODE_ASSIST_PROJECT
+  valid_gemini_project "$v" || v=''
+  if [ -z "$v" ]; then rm -f "$f" 2>/dev/null || true; return 0; fi
+  [ ! -f "$f" ] || [ -L "$f" ] || _text_of cur "$f" ''
+  [ "$cur" != "$v" ] || [ -L "$f" ] || return 0
+  tmp="$(mktemp "$d/.gemini-project.XXXXXX" 2>/dev/null)" || return 0
+  printf '%s\n' "$v" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
+  return 0
 }
 
 # claude_policy -> off | code-auto | on: the browser terminal's Claude Code managed settings, terminal/managed/<it>.json,

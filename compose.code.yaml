@@ -155,6 +155,12 @@ services:
       - subs-chat-gemini:/home/claude/.gemini
       - subs-chat-grok:/home/claude/.grok
       - chat-socket:/run/bn-chat
+      # What ./stack tells the sandbox while it runs: as the terminal's (compose.terminal.yaml), the Gemini Code Assist project
+      - type: bind
+        source: ${BN_RUNTIME_DIR:-./.state/runtime}
+        target: /etc/bn-runtime
+        read_only: true
+        bind: { create_host_path: false, selinux: z }
       # Claude Code's managed settings of Chat's own (terminal/managed/chat.json): every file read denied (an @path of
       # a prompt included), no hook, no Bypass or Auto mode — whatever a conversation's own settings would say
       - type: bind

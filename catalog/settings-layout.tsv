@@ -113,6 +113,7 @@ CLAUDE_MODEL_HAIKU	code	more	-	Claude Code's haiku slot: quick background tasks.
 CLAUDE_BEDROCK_HAIKU_MODEL	code	with	CLAUDE_MODEL_HAIKU	-
 TERMINAL_MEM_LIMIT	code	more	TERMINAL_ENABLED	The sandbox container's memory limit.
 TERMINAL_AI_TOOLS	code	more	TERMINAL_ENABLED	Which of your AI subscriptions' own tools the sandbox holds.
+GEMINI_CODE_ASSIST_PROJECT	code	more	TERMINAL_ENABLED	Your organisation's Google Cloud project for Gemini CLI (Gemini Code Assist), in the Terminal, the Code page and Chat.
 GIT_GITHUB_CLIENT_ID	code	more	CODE_ENABLED	Sign in with GitHub (Git hosts): the GitHub App's client ID (blank: DevOS ADE's own).
 GIT_GITHUB_APP_SLUG	code	with	GIT_GITHUB_CLIENT_ID	-
 GIT_GITLAB_CLIENT_ID	code	more	CODE_ENABLED	Sign in with GitLab (Git hosts): the gitlab.com application's ID (blank: none — yours, for gitlab.com).

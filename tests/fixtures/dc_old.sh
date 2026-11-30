@@ -56,7 +56,7 @@ SUMS
     # store it carries the build's time, so a build all from the cache gave a new image ID — and compose recreated that
     # service, and every step that reads the images ran again, on every update. Images built here are never pushed.
     # which of terminal/managed/*.json the sandbox gets as Claude Code's managed settings (read-only): from .env alone
-    TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" \
+    TERMINAL_CLAUDE_POLICY="$policy" BN_PROJECTS_PUBLIC="$STATE_DIR/projects/public" BN_RUNTIME_DIR="$STATE_DIR/runtime" \
     LOCALGIT_SSO_HEADER="$(get_env LOCALGIT_SSO_HEADER)" LOCALGIT_SSO_ON="$([ -n "$(get_env LOCALGIT_SSO_HEADER)" ] && echo true || echo false)" \
     BN_TLS_SERVE="$STATE_DIR/tls/serve" BN_LOCAL_SCHEME="$(old_flag_on "$(get_env PORTAL_HTTPS)" && echo https || echo http)" \
     BN_LOCALGIT_TLS="$STATE_DIR/localgit/tls" BN_LOCALGIT_MODE="$(old_flag_off "$(get_env LOCALGIT)" && echo off || echo on)" \

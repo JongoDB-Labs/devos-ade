@@ -71,7 +71,7 @@ test_every_env_key_is_in_the_settings_table_once() {
   # + the built-in git server's 9: its switch, its owner's password, its host name, its origin, its mirrors' hosts and
   # their way out, the portal sign-in's header name, the portal's read-only search token and the code indexer's switch,
   # + LOCAL_RUNTIME: the runtime local-model downloads go to, JON-829, + UPDATE_PREPARE: preparing a release ahead, JON-972, + PORTAL_HTTPS: the portal over HTTPS, JON-976, + the git server network's 2: LOCALGIT_SUBNET and its derived LOCALGIT_CADDY_IP)
-  assert_eq "$(settings_rows | wc -l | tr -d ' ')" 165
+  assert_eq "$(settings_rows | wc -l | tr -d ' ')" 166
 }
 
 test_table_columns_are_valid() {
@@ -124,7 +124,7 @@ test_config_list_follows_the_pages_sections() {
     "Account & security|Models & providers|Bedrock (AWS)|Spending & budgets|Chat & voice|Claude Code|Files & sharing|Remote access|Updates & backups|Advanced|About this install|"
   # the Code page with Bypass and Auto under it, in Claude Code (they were under Advanced); the terminal's budget with
   # the other budgets; a pair's second half and a switch's dependents indented under it
-  assert_eq "$(printf '%s\n' "$out" | awk '/^Claude Code$/ { f = 1; next } /^[A-Z]/ { f = 0 } f && /CODE_/ { print $1 }' | tr '\n' ' ')" \
+  assert_eq "$(printf '%s\n' "$out" | awk '/^Claude Code$/ { f = 1; next } /^[A-Z]/ { f = 0 } f && $1 ~ /^CODE_/ { print $1 }' | tr '\n' ' ')" \
     "CODE_ENABLED CODE_ALLOW_BYPASS CODE_AUTO_MODE CODE_MODELS CODE_DEFAULT_MODEL "
   # every key that adds models in Models & providers: Bedrock's, OpenRouter's (its models under it), Experiential Labs',
   # and the Claude plan switch of Your AI subscriptions; then Search: Claude Code's WebSearch and its backends
@@ -365,7 +365,7 @@ test_snapshot_masks_every_secret() {
   assert_contains "$s" "\"base\": \"$(env_sha256)\""
   assert_contains "$s" '"key": "MY_OWN_SECRET", "group": "advanced", "secret": "S"'
   if command -v python3 >/dev/null 2>&1; then
-    python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert len(d["keys"]) == 166; assert d["last_change"] is None' "$f"
+    python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert len(d["keys"]) == 167; assert d["last_change"] is None' "$f"
   fi
 }
 
@@ -703,6 +703,57 @@ test_code_page_policy_on_only_locally_off_from_anywhere() {
   setting_allowed CODE_ENABLED false local
   setting_validate CODE_ENABLED true
   if setting_validate CODE_ENABLED yes; then return 1; fi
+}
+
+# JON-1663: the Gemini Code Assist project: edit from anywhere, checked as Google's rule says, and applied by writing one file
+# the terminal's and Chat's sandboxes read at each Gemini start — no container recreated, no shell ended
+test_gemini_code_assist_project_is_checked_and_reaches_the_runtime_file_without_a_restart() {
+  _env; _in_checkout; _stub_stack; _stub_code
+  assert_eq "$(setting_field GEMINI_CODE_ASSIST_PROJECT 4)/$(setting_field GEMINI_CODE_ASSIST_PROJECT 5)/$(setting_field GEMINI_CODE_ASSIST_PROJECT 6)" "edit/gemini_project/gemini-project"
+  assert_eq "$(setting_field GEMINI_CODE_ASSIST_PROJECT 7)" "Gemini Code Assist project"
+  assert_eq "$(get_env GEMINI_CODE_ASSIST_PROJECT)" ""   # empty by default
+  local bad f; f="$(runtime_dir)/gemini-project"
+  for bad in abcde 1project -project project- My-Project my_project 'a b c d e f' "$(printf 'a%.0s' $(seq 1 31))"; do
+    if setting_validate GEMINI_CODE_ASSIST_PROJECT "$bad"; then echo "accepted: $bad" >&2; return 1; fi
+  done
+  setting_validate GEMINI_CODE_ASSIST_PROJECT ""
+  setting_validate GEMINI_CODE_ASSIST_PROJECT my-org-project-1
+  # a bad value from the page: refused, nothing written
+  cp "$ENV_FILE" "$TMP/before"
+  if (_lines GEMINI_CODE_ASSIST_PROJECT=My-Project | _apply --via portal --origin remote --base "$(env_sha256)") >/dev/null 2>&1; then return 1; fi
+  assert_eq "$(cat "$ENV_FILE")" "$(cat "$TMP/before")"
+  [ ! -e "$f" ] || return 1
+  # set (from the page, remotely too): .env and the file, and no container touched
+  : > "$TMP/calls"
+  _lines GEMINI_CODE_ASSIST_PROJECT=my-org-project-1 | _apply --via portal --origin remote --base "$(env_sha256)" 2> "$TMP/err" || { cat "$TMP/err" >&2; return 1; }
+  assert_eq "$(get_env GEMINI_CODE_ASSIST_PROJECT)" my-org-project-1
+  assert_eq "$(cat "$f")" my-org-project-1
+  assert_eq "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")/$(stat -c %a "$(runtime_dir)" 2>/dev/null || stat -f %Lp "$(runtime_dir)")" "644/755"
+  assert_not_contains "$(cat "$TMP/calls")" "dc up"
+  assert_not_contains "$(cat "$TMP/calls")" "terminal"
+  assert_not_contains "$(cat "$TMP/calls")" "subs-chat"
+  # another value: the file follows; cleared: the file is gone (not set)
+  _lines GEMINI_CODE_ASSIST_PROJECT=other-project | _apply --via portal --origin local --base "$(env_sha256)" 2>/dev/null
+  assert_eq "$(cat "$f")" other-project
+  _lines GEMINI_CODE_ASSIST_PROJECT= | _apply --via portal --origin local --base "$(env_sha256)" 2>/dev/null
+  [ ! -e "$f" ] || return 1
+}
+
+# the runtime file follows .env at every dc call too (./stack up, an update, a restored .env), and a bad value in .env is never written
+test_the_runtime_file_follows_env_at_each_compose_call() {
+  _env
+  local f; f="$(runtime_dir)/gemini-project"
+  set_env GEMINI_CODE_ASSIST_PROJECT proj-from-env
+  runtime_env_sync; assert_eq "$(cat "$f")" proj-from-env
+  set_env GEMINI_CODE_ASSIST_PROJECT 'bad;value'
+  runtime_env_sync; [ ! -e "$f" ] || return 1
+  set_env GEMINI_CODE_ASSIST_PROJECT proj-again
+  docker() { :; }; dc ps >/dev/null 2>&1 || true; dc config >/dev/null 2>&1 || true
+  assert_eq "$(cat "$f")" proj-again
+  # a link in the file's place is replaced by a real file, never written through
+  printf 'secret\n' > "$TMP/target"; rm -f "$f"; ln -s "$TMP/target" "$f"
+  set_env GEMINI_CODE_ASSIST_PROJECT proj-link
+  runtime_env_sync; [ ! -L "$f" ] && assert_eq "$(cat "$f")" proj-link && assert_eq "$(cat "$TMP/target")" secret
 }
 
 test_code_allow_bypass_on_only_locally_and_it_recreates_the_code_container() {

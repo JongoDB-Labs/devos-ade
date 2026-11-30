@@ -246,7 +246,9 @@ need_tool() {
 # session that is not bn-coded's, a live agent's or one docker exec started (bn-coded's sweepChat), which ended it before
 # a code could be pasted. It runs in this session, in a process group of its own, stopped whole once its login file is
 # there (or after 15 minutes, or when this ends): Gemini CLI runs again as a child of itself, which outlives a signal to
-# the first. The method is written down first, so it goes straight to the link (no menu, no API key). -> 0 when that
+# the first. The organisation's Google Cloud project (Settings › Gemini Code Assist project, JON-1663) comes with the launcher
+# below (terminal/bin/gemini reads it at each start): GOOGLE_CLOUD_PROJECT here is cleared first, so only the setting's counts.
+# The method is written down first, so it goes straight to the link (no menu, no API key). -> 0 when that
 # file is there.
 gemini_chat_login() {
   local g="$HOME/.gemini" relay rc=1

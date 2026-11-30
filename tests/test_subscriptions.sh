@@ -866,6 +866,57 @@ EOF
   assert_not_contains "$out" "Gemini CLI for Chat"
 }
 
+# JON-1663: the Gemini Code Assist project (Settings) reaches Gemini CLI at each start, from the file ./stack writes to the
+# runtime folder the sandboxes mount (BN_RUNTIME_SRC here; /etc/bn-runtime there): the launcher every place starts it through
+_gemini_project_stub() {   # a Gemini CLI stand-in that says which project it was started with
+  local b="$TMP/tools/gemini/node_modules/.bin"; mkdir -p "$b" "$TMP/rt"
+  printf '#!/bin/sh\nprintf "PROJECT=[%%s] ID=[%%s]\\n" "${GOOGLE_CLOUD_PROJECT:-}" "${GOOGLE_CLOUD_PROJECT_ID:-}"\n' > "$b/gemini"; chmod +x "$b/gemini"
+  export BN_TOOLS_DIR="$TMP/tools" BN_RUNTIME_SRC="$TMP/rt"; unset TMUX TMUX_PANE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_PROJECT_ID
+}
+
+test_the_gemini_launcher_passes_the_settings_project_to_gemini_cli() {
+  _gemini_project_stub
+  local g="$STACK_DIR/terminal/bin/gemini"
+  # no file: nothing set, and a project exported in a Terminal shell is left as it is
+  assert_eq "$(bash "$g")" "PROJECT=[] ID=[]"
+  assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[from-shell] ID=[]"
+  # a project in the file: given, over the shell's own
+  printf 'my-org-project-1\n' > "$TMP/rt/gemini-project"
+  assert_eq "$(bash "$g")" "PROJECT=[my-org-project-1] ID=[]"
+  assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[my-org-project-1] ID=[]"
+  # a change reaches the next start, with nothing restarted
+  printf 'other-project\n' > "$TMP/rt/gemini-project"
+  assert_eq "$(bash "$g")" "PROJECT=[other-project] ID=[]"
+  # what is not a project ID is ignored: the shell's own stays (an empty file, too short, capitals, a hyphen last, an injection)
+  for bad in '' abcde My-Project proj- 'a;touch x' 'a b c d e f'; do
+    printf '%s\n' "$bad" > "$TMP/rt/gemini-project"
+    assert_eq "$(GOOGLE_CLOUD_PROJECT=from-shell bash "$g")" "PROJECT=[from-shell] ID=[]"
+  done
+  # a link in its place is never followed
+  printf 'secret-project\n' > "$TMP/secret"; rm -f "$TMP/rt/gemini-project"; ln -s "$TMP/secret" "$TMP/rt/gemini-project"
+  assert_eq "$(bash "$g")" "PROJECT=[] ID=[]"
+}
+
+test_chats_gemini_sign_in_starts_gemini_cli_with_the_settings_project() {
+  command -v jq >/dev/null 2>&1 || { echo "jq is not installed here (the sandbox has it)" >&2; return 77; }
+  command -v python3 >/dev/null 2>&1 || { echo "python3 is not installed here (the sandbox has it)" >&2; return 77; }
+  _sandbox_bin; _gemini_project_stub
+  # (the sandbox's launcher in place of the stand-in, over a Gemini CLI that says its project, then writes its login a second in)
+  printf '#!/bin/sh\nprintf "PROJECT=[%%s]\\n" "${GOOGLE_CLOUD_PROJECT:-}"\n( sleep 1; printf "{\\"refresh_token\\":\\"r\\"}" > "$HOME/.gemini/oauth_creds.json" ) &\nsleep 30\n' > "$TMP/tools/gemini/node_modules/.bin/gemini"
+  printf '#!/bin/sh\nexec bash "%s/terminal/bin/gemini" "$@"\n' "$STACK_DIR" > "$TMP/sbin/gemini"; chmod +x "$TMP/sbin/gemini"
+  export TMP
+  printf 'chat-org-project\n' > "$TMP/rt/gemini-project"
+  local out rc=0
+  # (a GOOGLE_CLOUD_PROJECT of the sandbox's own environment is dropped there, as before; the setting's comes with the launcher)
+  out="$(BN_CODED_ROLE=chat GOOGLE_CLOUD_PROJECT=stray bash "$STACK_DIR/terminal/bin/subscriptions" login gemini < /dev/null 2>&1)" || rc=$?
+  assert_eq "$rc" 0
+  assert_contains "$out" "PROJECT=[chat-org-project]"
+  assert_not_contains "$out" "stray"
+  rm -f "$HOME/.gemini/oauth_creds.json" "$TMP/rt/gemini-project"
+  out="$(BN_CODED_ROLE=chat GOOGLE_CLOUD_PROJECT=stray bash "$STACK_DIR/terminal/bin/subscriptions" login gemini < /dev/null 2>&1)" || true
+  assert_contains "$out" "PROJECT=[]"
+}
+
 test_a_window_is_named_after_what_runs_in_it() {
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed here (the sandbox has it)" >&2; return 77; }
   _sandbox_bin

@@ -245,6 +245,10 @@ _sv_oauth_client_id() {
 _sv_app_slug() {
   [ -z "$1" ] || _sv_re "$1" '^[a-z0-9]([a-z0-9-]{0,98}[a-z0-9])?$' || { SV_ERR="must be the app's name as its URL has it: lowercase letters, digits and - (github.com/apps/NAME)"; return 1; }
 }
+# a Google Cloud project ID (Gemini Code Assist): 6-30 characters, lowercase letters, digits and hyphens, a letter first, no hyphen last; blank = not set
+_sv_gemini_project() {
+  [ -z "$1" ] || valid_gemini_project "$1" || { SV_ERR="must be a Google Cloud project ID: 6 to 30 lowercase letters, digits and hyphens, starting with a letter, not ending with a hyphen (blank = not set)"; return 1; }
+}
 _sv_models_list() {
   [ -n "$1" ] || return 0
   _sv_re "$1" '^[a-z0-9.-]+(,[a-z0-9.-]+)*$' && [ "${#1}" -le "$SETTINGS_MAX_VALUE" ] ||
@@ -1066,6 +1070,8 @@ _cfg_post() {
   if [ -f "$cfg" ]; then before="$(cat "$cfg")"; old_sum="$(litellm_config_sum_now)"; fi   # (before anything here renders it)
   if _cfg_on openrouter; then _cfg_t "Restart · OpenRouter's models (from the list cached)" _cfg_openrouter; fi
   if _cfg_on explabs; then _cfg_t "Restart · Experiential Labs' models (from the list cached)" _cfg_explabs; fi
+  # Gemini CLI's Google Cloud project (JON-1663): a file the terminal's and Chat's sandboxes read at each Gemini start — nothing restarts
+  if _cfg_on gemini-project; then _cfg_t "Gemini Code Assist project" runtime_env_sync; fi
   if _cfg_on remote-preview; then _cfg_t "Restart · the remote preview address" code_remote_sync; fi   # (blank when off)
   # the portal over HTTPS or plain HTTP again (lib/tls.sh): its own restart of Caddy and the apps, with .env's new origins
   if _cfg_on https; then _cfg_t "Restart · the web app over HTTPS (certificate, trust, Caddy)" _cfg_https; fi

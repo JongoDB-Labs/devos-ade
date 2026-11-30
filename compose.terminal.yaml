@@ -89,6 +89,15 @@ services:
       # The Code page's preview proxy (bn-preview, started by bn-terminal) listens here; only the gateway shares it
       # (read-only: it connects). Always here too, for the same reason.
       - preview-socket:/run/bn-preview
+      # What ./stack tells the sandbox while it runs (lib/common.sh runtime_env_sync): today the Google Cloud project of
+      # Gemini CLI (Settings › Gemini Code Assist project), which terminal/bin/gemini reads at each start. The folder,
+      # read-only (a file renamed into it is seen at once, so nothing is recreated); never created by Docker (./stack makes it).
+      # (a default, not :? — the update's prepare-ahead step runs the installed release's dc against this file; it does not set it)
+      - type: bind
+        source: ${BN_RUNTIME_DIR:-./.state/runtime}
+        target: /etc/bn-runtime
+        read_only: true
+        bind: { create_host_path: false, selinux: z }
       # Claude Code's managed settings (they outrank every other settings tier: permission rules, hooks, the mode), one of
       # terminal/managed/*.json chosen on your computer from Settings' auto mode switches (lib/common.sh claude_policy,
       # passed by ./stack as TERMINAL_CLAUDE_POLICY; anything else: off). Read-only and never created by Docker: nothing

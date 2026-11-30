@@ -243,6 +243,21 @@ app_slug	0	bad	-dash
 app_slug	0	bad	dash-
 app_slug	0	bad	with space
 app_slug	0	bad	under_score
+gemini_project	0	ok	
+gemini_project	0	ok	my-project
+gemini_project	0	ok	abcdef
+gemini_project	0	ok	abbbbbbbbbbbbbbbbbbbbbbbbbbbbc
+gemini_project	0	ok	proj-1-2
+gemini_project	0	bad	abcde
+gemini_project	0	bad	abbbbbbbbbbbbbbbbbbbbbbbbbbbbbc
+gemini_project	0	bad	1project
+gemini_project	0	bad	-project
+gemini_project	0	bad	project-
+gemini_project	0	bad	My-Project
+gemini_project	0	bad	my_project
+gemini_project	0	bad	my project
+gemini_project	0	bad	proj.example
+gemini_project	0	bad	proj;rm
 ws_backend	0	ok
 ws_backend	0	ok	auto
 ws_backend	0	ok	off

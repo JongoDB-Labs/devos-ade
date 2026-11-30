@@ -601,6 +601,7 @@ test_compose_terminal_is_a_sandbox() {
               "pids_limit:" "mem_limit:" "create_host_path: false" 'source: ${TERMINAL_WORKSPACE:?run ./stack terminal enable}' \
               "networks: [terminal]" "ANTHROPIC_BASE_URL: http://gateway:8091" 'ANTHROPIC_AUTH_TOKEN: ${LITELLM_KEY_TERMINAL:-}' \
               'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"' "- terminal-socket:/run/bn-ttyd" \
+              'source: ${BN_RUNTIME_DIR:-./.state/runtime}' "target: /etc/bn-runtime" \
               '"host.docker.internal:192.0.2.1"' '"host.docker.internal:100::1"' '"gateway.docker.internal:100::1"'; do
     assert_contains "$t" "$want"
   done

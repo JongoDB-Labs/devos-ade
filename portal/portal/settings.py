@@ -668,6 +668,11 @@ def _app_slug(v, remote_on=False):
         "must be the app's name as its URL has it: lowercase letters, digits and - (github.com/apps/NAME)"
 
 
+def _gemini_project(v, remote_on=False):
+    return None if v == "" or re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", v) else \
+        "must be a Google Cloud project ID: 6 to 30 lowercase letters, digits and hyphens, starting with a letter, not ending with a hyphen (blank = not set)"
+
+
 def _models_list(v, remote_on=False):
     return None if v == "" or (re.fullmatch(r"[a-z0-9.-]+(,[a-z0-9.-]+)*", v) and len(v) <= MAX_VALUE) else \
         "must be a comma list of model names"
@@ -699,7 +704,7 @@ VALIDATORS = {
     "keep": _range(1, 60, "must be a whole number from 1 to 60 (blank = 7)"),
     "model_pin": _model_pin, "models_list": _models_list, "pw_hash": _pw_hash,
     "code_models": _code_models, "code_model": _code_model, "bedrock_models": _bedrock_models, "local_models": _local_models, "model_servers": _model_servers, "model_server_keys": _model_server_keys, "model_server_models": _model_server_models, "model_server_kinds": _model_server_kinds, "model_server_prices": _model_server_prices, "hf_token": _hf_token,
-    "oauth_client_id": _oauth_client_id, "app_slug": _app_slug,
+    "oauth_client_id": _oauth_client_id, "app_slug": _app_slug, "gemini_project": _gemini_project,
 }
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")

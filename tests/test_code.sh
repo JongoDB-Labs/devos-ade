@@ -579,8 +579,19 @@ test_compose_code_is_a_sandboxed_container_on_its_own_network() {
   # (a network of its own when no overlay says otherwise: nothing else on it, no way out)
   assert_eq "$(grep -v '^[[:space:]]*#' "$STACK_DIR/compose.code.yaml" | grep -c 'subs-chat-internal' | tr -d ' ')" 2
   assert_contains "$(sed -n '/^networks:/,/^volumes:/p' "$STACK_DIR/compose.code.yaml")" "$(printf '  subs-chat-internal:\n    internal: true')"
-  assert_eq "$(printf '%s\n' "$sc" | grep -c 'type: bind')" 1   # (the managed settings, read-only: below)
+  assert_eq "$(printf '%s\n' "$sc" | grep -c 'type: bind')" 2   # (the runtime folder and the managed settings, both read-only: below)
   assert_contains "$sc" "target: /etc/claude-code/managed-settings.json"
+  # JON-1663: the runtime folder (the Gemini Code Assist project's file), read-only, never created by Docker, here as in the terminal
+  assert_contains "$sc" '      - type: bind
+        source: ${BN_RUNTIME_DIR:-./.state/runtime}
+        target: /etc/bn-runtime
+        read_only: true
+        bind: { create_host_path: false, selinux: z }'
+  assert_contains "$(awk '/^  terminal:$/,/^  terminal-gateway:$/' "$STACK_DIR/compose.terminal.yaml")" '      - type: bind
+        source: ${BN_RUNTIME_DIR:-./.state/runtime}
+        target: /etc/bn-runtime
+        read_only: true
+        bind: { create_host_path: false, selinux: z }'
   # (its one network: the sandbox's way out, in place of its own — never the stack's default network)
   assert_contains "$(cat "$STACK_DIR/compose.code-proxy.yaml")" "networks: !override [terminal-proxy]"
   # (host egress: Chat's sandbox through an egress proxy of its own — never on the terminal's networks, never beside
@@ -624,7 +635,7 @@ SUBS = [("subs-chat-claude", "/home/claude/.claude-subscription"), ("subs-chat-c
   ("subs-chat-gemini", "/home/claude/.gemini"), ("subs-chat-grok", "/home/claude/.grok")]
 assert [(v["type"], v.get("source", "").rsplit("/", 1)[-1], v["target"], v.get("read_only")) for v in x["volumes"]] == [
   ("volume", s, t, None) for s, t in SUBS] + [("volume", "chat-socket", "/run/bn-chat", None),
-  ("bind", "chat.json", "/etc/claude-code/managed-settings.json", True)], x["volumes"]
+  ("bind", "runtime", "/etc/bn-runtime", True), ("bind", "chat.json", "/etc/claude-code/managed-settings.json", True)], x["volumes"]
 t_src = [v.get("source") for v in t["volumes"] if v["type"] == "volume"]
 x_src = [v.get("source") for v in x["volumes"] if v["type"] == "volume"]
 assert not set(t_src) & set(x_src), (t_src, x_src)
