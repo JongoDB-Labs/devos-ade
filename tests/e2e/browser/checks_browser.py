@@ -1573,7 +1573,9 @@ def chat_devos_look(ctx):
     expect("div.max-w-lg.max-h-\\[100dvh\\]" in css["text"] and "margin-inline: auto" in css["text"], "the voice-call panel's centring rule is not in the served style sheet")
     for font in ("inter-latin-wght-normal.woff2", "jetbrains-mono-latin-wght-normal.woff2"):
         r = f.evaluate("""async (u) => { const r = await fetch(u); return {status: r.status, type: r.headers.get('content-type'), n: (await r.arrayBuffer()).byteLength}; }""", "/static/devos-fonts/" + font)
-        expect(r["status"] == 200 and r["n"] > 10000 and "font" in (r["type"] or ""), f"{font}: {r}")
+        # (Open WebUI's static files say application/octet-stream for .woff2 — Python's type table has no woff2 there; the
+        # @font-face rules name format("woff2"), so browsers use it either way: that it renders is checked below)
+        expect(r["status"] == 200 and r["n"] > 10000 and ("font" in (r["type"] or "") or r["type"] == "application/octet-stream"), f"{font}: {r}")
     saved = f.evaluate("() => ({theme: localStorage.getItem('theme'), colors: localStorage.getItem('themeColors')})")
     want = {"light": {"appBg": "#f5f3ee", "appFg": "#14151a", "base700": "#4b4e5a", "blue600": "#1b6a5f", "blue500": "#1b6a5f", "page": [245, 243, 238]},
             "dark": {"appBg": "#14110e", "appFg": "#f4ecdf", "base500": "#a8a197", "blue400": "#84c8bf", "blue600": "#2b8173", "blue500": "#3a9184", "page": [20, 17, 14]}}
