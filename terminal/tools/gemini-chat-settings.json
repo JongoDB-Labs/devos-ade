@@ -1,0 +1,53 @@
+{
+  "general": {
+    "enableAutoUpdate": false,
+    "enableAutoUpdateNotification": false
+  },
+  "security": {
+    "disableYoloMode": true,
+    "disableAlwaysAllow": true
+  },
+  "advanced": {
+    "ignoreLocalEnv": true
+  },
+  "tools": {
+    "core": [],
+    "exclude": [
+      "activate_skill",
+      "ask_user",
+      "cli_help",
+      "codebase_investigator",
+      "complete_task",
+      "delegate_to_agent",
+      "enter_plan_mode",
+      "exit_plan_mode",
+      "get_internal_docs",
+      "glob",
+      "google_web_search",
+      "grep_search",
+      "invoke_agent",
+      "list_background_processes",
+      "list_directory",
+      "read_background_output",
+      "read_file",
+      "read_many_files",
+      "replace",
+      "run_shell_command",
+      "save_memory",
+      "search_file_content",
+      "update_topic",
+      "web_fetch",
+      "write_file",
+      "write_todos"
+    ],
+    "discoveryCommand": ""
+  },
+  "mcp": {
+    "allowed": [
+      "no-such-server"
+    ]
+  },
+  "hooksConfig": {
+    "enabled": false
+  }
+}

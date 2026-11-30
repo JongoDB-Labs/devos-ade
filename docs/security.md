@@ -3968,14 +3968,15 @@ never reads, copies, keeps, passes on or relays a login.**
   hide a process, and can read those screens itself.
 - [x] **No login behind an API: the vendors' own interfaces for other apps.** Your plans answer in Chat and on the Code
   page only through the interface each vendor ships for other apps — the Claude Agent SDK (the same, unmodified Claude
-  Code), Codex's app server (`codex app-server`), the ACP mode of Copilot CLI, Cursor CLI, Grok Build and Gemini CLI (the Code page only) — run in the
+  Code), Codex's app server (`codex app-server`), the ACP mode of Copilot CLI, Cursor CLI, Grok Build and Gemini CLI — run in the
   sandbox by bn-coded's `agent` op (fixed argument lists through the launchers, none that approves anything by itself:
   no `--yolo`, `--always-approve`, `--allow-all-tools`, `--force`; the stack's variables out), the app itself making
   every request with its own login there. Nothing on this side reads, refreshes or passes on a login: Codex's request
   to refresh its tokens is refused, ACP's `authenticate` is called only to name a login the tool already has (Cursor's,
   Grok's default), never one that would start a sign-in. Gemini CLI is the exception that proves it: `authenticate` is
   **never** sent to it (it names no default, and its `session/new` signs in by itself with the sign-in the Terminal's
-  Gemini CLI holds in `~/.gemini`: an organisation's Code Assist login or an API key it keeps itself); a session it
+  Gemini CLI holds in `~/.gemini`: an organisation's Code Assist login or an API key it keeps itself; for Chat, its own
+  Login with Google in Chat's `~/.gemini`); a session it
   refuses ("Authentication required.", "Gemini API key is missing or not configured.") is "not signed in", with where to
   sign in. LiteLLM never sees these requests (no key of it is used, no
   dollar is counted).
@@ -3988,8 +3989,8 @@ never reads, copies, keeps, passes on or relays a login.**
 - [x] **Chat's own sandbox: none of your files, sign-ins of its own.** Chat's conversations never run where your
   workspace is. They run in `subs-chat`, a container of the sandbox's image with a home of its own (a tmpfs, new at each
   start: none of the sandbox's dotfiles, shell files or `~/.config`) and sign-ins of its own: each Chat tool's folder
-  (`~/.claude-subscription`, `~/.codex`, `~/.copilot`, `~/.grok`) a volume of Chat's alone (`subs-chat-claude`,
-  `subs-chat-codex`, `subs-chat-copilot`, `subs-chat-grok`), signed in there with the tool's own flow (`./stack
+  (`~/.claude-subscription`, `~/.codex`, `~/.copilot`, `~/.gemini`, `~/.grok`) a volume of Chat's alone (`subs-chat-claude`,
+  `subs-chat-codex`, `subs-chat-copilot`, `subs-chat-gemini`, `subs-chat-grok`), signed in there with the tool's own flow (`./stack
   subscriptions login TOOL --chat`; Settings › Models & providers has a Chat line on each card). The terminal's sign-ins
   are never mounted there, nor Chat's in the terminal, and nothing copies a login between them: the terminal cannot
   read a Chat conversation or plant a file Chat's tools run (a Codex `notify`, a hooks file), and a Chat turn cannot
@@ -4032,7 +4033,7 @@ never reads, copies, keeps, passes on or relays a login.**
   can make your browser fetch is limited by Chat's page (below); Codex without its shell, MCP servers, web search, apps, plugins, skills, browser
   and images, no AGENTS.md, asking before anything it does not count as safe; Copilot with an empty list of available
   tools, no MCP server of its own, no instructions files, no temp folder, its shell, writes and URLs denied; Grok with
-  an empty list of tools, no web search, no subagents. Cursor is not a Chat model: it has no switch that turns its
+  an empty list of tools, no web search, no subagents; Gemini CLI with no tool at all (below). Cursor is not a Chat model: it has no switch that turns its
   tools off (its Ask mode is a mode, which an agent can leave). Those switches are the vendors' — Copilot's and Grok's
   are their documented flags, which this page cannot see work without a sign-in (the e2e checks stop at the sign-in) —
   and they are what keeps a tool from running: what holds whatever they let through is this side, after the fact.
@@ -4221,7 +4222,7 @@ never reads, copies, keeps, passes on or relays a login.**
   computer after each turn, with Revert. A `.envrc` deeper in the folder that is a link is left to direnv's own
   `allow` (it asks again whenever the file's content changes), and a deeper `*.code-workspace` is one you open by hand.
 - [x] **Gemini CLI on the Code page: its own sign-in, started by us only with fixed settings.** bn-coded runs `gemini
-  --acp --approval-mode default` (not in Chat yet: JON-1424) with two variables set from its side and never from a project:
+  --acp --approval-mode default` with two variables set from its side and never from a project:
   `GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/code-settings.json` (the image's file: auto-update off,
   `security.disableYoloMode`, `advanced.ignoreLocalEnv`; system settings outrank yours and the project's) and
   `GEMINI_CLI_TRUST_WORKSPACE`, which Gemini CLI takes as its folder trust outright — `true` only when the code
@@ -4237,6 +4238,20 @@ never reads, copies, keeps, passes on or relays a login.**
   stdout, then a wait for a code on stdin): a raw ESC byte can never be part of JSON-RPC, so the first one stops the
   process (killed) and ends the pending request as "not signed in", asking you to sign in again in the Terminal —
   never a wait for the 120 s timeout, and never a code typed from this side.
+- [x] **Gemini CLI in Chat: a Chat model with no tool at all.** Chat runs the same `gemini --acp --approval-mode default`
+  in Chat's own sandbox, in the conversation's empty folder, with `GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json`
+  and `GEMINI_CLI_TRUST_WORKSPACE=false`, both set by bn-coded and never taken from the request. That file sets
+  `tools.core` to an empty list: Gemini CLI 0.65.0 then declares no tool to the model (none in `-p`, none over ACP), and a
+  call the model forges anyway comes back "not found" and runs nothing. `tools.exclude` lists the known names as a second
+  layer only (a list of names alone lets a new tool through). `tools.discoveryCommand` is set to an empty string: a
+  workspace or user file could otherwise run a command at startup, even with `core` empty. No MCP server (`mcp.allowed`
+  names one that cannot exist), no hook, no YOLO mode, no "allow always", no project `.env`. The lock holds because a system
+  settings file outranks the user's and the folder's, and Gemini CLI reads it only while its folder and every parent are
+  root-owned and not writable by group or others, which the image's `/etc/gemini-cli` is. Should a tool call or a permission request
+  come anyway, the code container ends the session at the first one, as for Copilot and Grok. Its sign-in is Gemini CLI's own
+  Login with Google (`./stack subscriptions login gemini --chat`: a link and a code, in Chat's own sign-in volume
+  `subs-chat-gemini`); Chat takes no API key for it. The e2e check `subscriptions/chat-gemini-no-tools` runs this path
+  against a stand-in model with a hostile user settings file.
 - [ ] **Approvals a tool saved in its own home settings skip the card.** Cursor's `~/.cursor/cli-config.json` allow
   list, Copilot's saved approvals and Grok's settings in the sandbox's home are the tools' own: what they allow runs
   without asking you, in any mode that asks. They are in the sandbox's home, which anything in the sandbox can write

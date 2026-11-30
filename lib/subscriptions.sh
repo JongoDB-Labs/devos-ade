@@ -15,7 +15,7 @@
 #                         shown here as plain text (never a terminal escape of the sandbox's): a link and a code for your
 #                         browser (Claude Code: a link, then the code pasted back on stdin); Gemini CLI signs in inside
 #                         its own screen (Terminal tab)
-#   logout ID [--chat]    its own sign-out (Gemini CLI and Copilot sign out inside them: /auth signout, /logout)
+#   logout ID [--chat]    its own sign-out (Gemini CLI and Copilot sign out inside them: /auth signout, /logout; Chat's: said how)
 #
 # .env: TERMINAL_AI_TOOLS — all (blank: the default) | none | a comma list of codex, gemini, copilot, cursor, grok: which
 # of them the sandbox's image holds, from its next build (./stack update, ./stack terminal enable). Claude Code is
@@ -25,7 +25,7 @@ SUBS_TOOLS="claude codex gemini copilot cursor grok"
 SUBS_OPTIONAL="codex gemini copilot cursor grok"
 SUBS_SIGNOUT="claude codex cursor grok"   # the ones with a sign-out command (the others: inside their own screens)
 # the tools that are Chat models (catalog/ai-tools.tsv chat_model yes): signed in for Chat in Chat's own sandbox
-SUBS_CHAT_TOOLS="claude codex copilot grok"
+SUBS_CHAT_TOOLS="claude codex gemini copilot grok"
 # where a command works: terminal (the sandbox: the terminal's and the Code page's sign-ins) or chat (Chat's sandbox)
 SUBS_WHERE=terminal
 subs_service() { if [ "$SUBS_WHERE" = chat ]; then echo subs-chat; else echo terminal; fi; }
@@ -49,7 +49,7 @@ Usage: ./stack subscriptions <command> [--chat]
   login ID        Its own sign-in, its words shown here: a link and a code for your browser (Gemini CLI: in the
                   Terminal tab, inside its own screen)
   logout ID       Its own sign-out (Gemini CLI and Copilot sign out inside them: /auth signout, /logout)
-  --chat          For Chat's sandbox (your subscriptions as Chat models: claude, codex, copilot, grok): its own
+  --chat          For Chat's sandbox (your subscriptions as Chat models: claude, codex, gemini, copilot, grok): its own
                   sign-ins, never the terminal's — sign in there once more, with the same flow
 
   ID: a TOOL — claude (Claude Code on your Claude plan), codex, gemini, copilot, cursor, grok — or TOOL:NAME, another account
@@ -296,7 +296,7 @@ cmd_subscriptions() {
       if [ "$sub" = logout ]; then
         case " $SUBS_SIGNOUT " in
           *" $tool "*) dc exec -T -e "PATH=$SUBS_PATH" "$svc" "$SUBS_CMD" logout "$1" </dev/null 2>&1 | head -c "$SUBS_STREAM_MAX" | subs_plain_stream; rc="${PIPESTATUS[0]}" ;;
-          *) [ "$tool" = gemini ] && die "Gemini CLI signs out inside it: in the Terminal tab, gemini, then /auth signout"
+          *) [ "$tool" = gemini ] && { [ "$SUBS_WHERE" != chat ] || die "Gemini CLI signs out inside it, and Chat's sandbox has no screen of it: remove Chat's sign-in with docker volume rm $(project_name)_subs-chat-gemini while the Code page is off (./stack code disable)"; die "Gemini CLI signs out inside it: in the Terminal tab, gemini, then /auth signout"; }
              [ "$SUBS_WHERE" != chat ] || die "Copilot signs out inside it, and Chat's sandbox has no screen of it: remove Chat's sign-in with docker volume rm $(project_name)_subs-chat-copilot while the Code page is off (./stack code disable), and revoke it on github.com › Settings › Applications"
              die "Copilot signs out inside it: in the Terminal tab, copilot, then /logout (and revoke it on github.com › Settings › Applications)" ;;
         esac
@@ -306,10 +306,11 @@ cmd_subscriptions() {
         # asks something back — Claude Code (the code your browser shows) and Copilot (whether to keep its login in a
         # file) — and is said first; the others get nothing of this terminal's. The login stays in the sandbox (--chat:
         # in Chat's, its own). Gemini CLI signs in inside its own screen: the Terminal tab's.
-        [ "$tool" != gemini ] || die "Gemini CLI signs in inside its own screen: open it in the Terminal tab (Open › Gemini CLI), or gemini in a shell window there"
+        [ "$tool" != gemini ] || [ "$SUBS_WHERE" = chat ] || die "Gemini CLI signs in inside its own screen: open it in the Terminal tab (Open › Gemini CLI), or gemini in a shell window there"
         [ "$SUBS_WHERE" != chat ] || printf "For Chat: %s's own sign-in, in Chat's sandbox — a sign-in of its own, apart from the terminal's.\n" "$(subs_name "$tool")"
         case "$tool" in
-          claude | copilot)
+          claude | copilot | gemini)
+            [ "$tool" != gemini ] || printf 'Gemini CLI: Login with Google only (an organisation'"'"'s Gemini Code Assist); Chat takes no API key for it.\n'
             [ "$tool" != claude ] || printf 'Claude Code: open the link below in your browser and sign in; then paste the code it shows here and press Enter.\n'
             [ "$tool" != copilot ] || printf 'Copilot: open the link below in your browser and enter the code; it may then ask here whether to keep its login in a file (answer y).\n'
             printf '(What you type here now goes to %s'"'"'s own sign-in in %s, and nowhere else.)\n' "$(subs_name "$tool")" "$(subs_where_words)"

@@ -170,7 +170,7 @@ export class AcpAgent {
   }
 
   signInAgain() {
-    return new NotSignedIn(`${HARNESSES[this.tool]?.name ?? this.tool} took the screen for a sign-in (most likely its Google sign-in wants renewing): open a terminal, run gemini there and sign in again`);
+    return new NotSignedIn(`${HARNESSES[this.tool]?.name ?? this.tool} took the screen for a sign-in (most likely its Google sign-in wants renewing): ${this.chat ? 'run ./stack subscriptions login gemini --chat on your computer' : 'open a terminal, run gemini there and sign in again'}`);
   }
 
   sawTerminal() {
@@ -185,7 +185,7 @@ export class AcpAgent {
       if (this.wantsLogin) throw this.signInAgain();
       if (!(e instanceof RpcError) || !NO_LOGIN.test(`${e.message} ${JSON.stringify(e.data ?? '')}`)) throw e;
       const method = NEVER_AUTH.has(this.tool) ? null : (this.authMethods.find((m) => EXISTING_LOGIN.has(m)) ?? this.defaultAuth);
-      if (!method) throw new NotSignedIn(this.tool === 'gemini' ? 'sign in to Gemini CLI in the Terminal (run gemini there)' : said(e.message, 200));
+      if (!method) throw new NotSignedIn(this.tool === 'gemini' ? (this.chat ? 'sign in to Gemini CLI for Chat: ./stack subscriptions login gemini --chat on your computer' : 'sign in to Gemini CLI in the Terminal (run gemini there)') : said(e.message, 200));
       try { await this.peer.request('authenticate', { methodId: method }, { timeoutMs: 60000 }); } catch (e2) { throw new NotSignedIn(said(e2.message, 200)); }
       try { return await fn(); } catch (e3) {
         if (e3 instanceof RpcError && /auth/i.test(e3.message)) throw new NotSignedIn(said(e3.message, 200));

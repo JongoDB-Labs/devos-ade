@@ -98,10 +98,12 @@ RUN cd /opt/claude-code && npm ci --no-audit --no-fund --loglevel=error --fetch-
 # (claude-sub, codex, gemini, copilot, cursor-agent, grok), which only choose each one's config folder, leave the
 # stack's own variables out and keep its self-updates off (the image pins it). Gemini CLI's system settings (they
 # outrank yours) only turn its auto-update off; the Code page's sessions get a second file (gemini-code-settings.json,
-# named by GEMINI_CLI_SYSTEM_SETTINGS_PATH in bn-coded) that also turns its YOLO mode and project .env files off.
+# named by GEMINI_CLI_SYSTEM_SETTINGS_PATH in bn-coded) that also turns its YOLO mode and project .env files off. Chat's sessions get a third (gemini-chat-settings.json): no
+# tool at all, no hook, no MCP server, no discovery command. A system file outranks the user's and the folder's.
 COPY --from=ai-tools --chown=0:0 /out/ /usr/local/lib/bn-tools/
 COPY tools/gemini-settings.json /etc/gemini-cli/settings.json
 COPY tools/gemini-code-settings.json /etc/gemini-cli/code-settings.json
+COPY tools/gemini-chat-settings.json /etc/gemini-cli/chat-settings.json
 
 # The Code page's spawn server (bin/bn-coded.mjs: Node built-ins only) listens in /run/bn-code — the code-socket volume
 # (compose.terminal.yaml), shared with the code container alone while ./stack code is on; bn-terminal always starts it.
@@ -118,7 +120,7 @@ ARG BN_GID=10104
 RUN set -eu; userdel -r node 2>/dev/null || true; \
     getent group "$BN_GID" >/dev/null || groupadd -g "$BN_GID" claude; \
     useradd -o -M -d /home/claude -s /bin/bash -u "$BN_UID" -g "$BN_GID" claude; \
-    subs="/home/claude/.claude-subscription /home/claude/.codex /home/claude/.copilot /home/claude/.cursor /home/claude/.config/cursor /home/claude/.grok"; \
+    subs="/home/claude/.claude-subscription /home/claude/.codex /home/claude/.copilot /home/claude/.cursor /home/claude/.config/cursor /home/claude/.grok /home/claude/.gemini"; \
     mkdir -p /home/claude /workspace /run/bn-ttyd /run/bn-code /run/bn-preview /run/bn-chat $subs; \
     chown "$BN_UID:$BN_GID" /home/claude /home/claude/.config /workspace /run/bn-ttyd /run/bn-code /run/bn-preview /run/bn-chat $subs; \
     chmod 700 /home/claude /run/bn-ttyd /run/bn-code /run/bn-preview /run/bn-chat $subs
@@ -144,7 +146,7 @@ RUN chmod 755 /etc/claude-code && chmod 644 /etc/claude-code/managed-settings.js
       /usr/local/bin/bn-session /usr/local/bin/bn-coded.mjs /usr/local/bin/bn-preview.mjs /usr/local/bin/bn-ssh-proxy /usr/local/bin/bn-git-credential /usr/local/bin/project \
       /usr/local/bin/bn-gh /usr/local/bin/claude-sub /usr/local/bin/subscriptions /usr/local/bin/codex /usr/local/bin/gemini \
       /usr/local/bin/copilot /usr/local/bin/cursor-agent /usr/local/bin/grok \
- && chmod 755 /etc/gemini-cli && chmod 644 /etc/gemini-cli/settings.json \
+ && chmod 755 /etc/gemini-cli && chmod 644 /etc/gemini-cli/settings.json /etc/gemini-cli/code-settings.json /etc/gemini-cli/chat-settings.json \
  && ln -s bn-gh /usr/local/bin/gh && gh --version | grep -qF "gh version $GH_VERSION " \
  && make --version >/dev/null && test -x /usr/bin/nc.openbsd \
  && printf '\n# DevOS ADE terminal\n[ -r /etc/devos-ade.bashrc ] && . /etc/devos-ade.bashrc\n' >> /etc/bash.bashrc

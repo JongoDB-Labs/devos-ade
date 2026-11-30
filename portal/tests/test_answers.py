@@ -537,6 +537,7 @@ def test_your_subscriptions_as_chat_models_while_they_can_answer(s):
     (s.status_dir / "subscriptions-chat.json").write_text(json.dumps({"version": 1, "written_at": 1792760001, "terminal": "running", "tools": [
         {"id": "claude", "installed": True, "version": "2.1.309", "signed_in": "no", "kind": "", "how": "command"},
         {"id": "codex", "installed": True, "version": "0.163.0", "signed_in": "yes", "kind": "chatgpt", "how": "command"},
+        {"id": "gemini", "installed": True, "version": "0.65.0", "signed_in": "yes", "kind": "google", "how": "file"},
         {"id": "copilot", "installed": True, "version": "1.0.103", "signed_in": "unknown", "kind": "", "how": "none"},
         {"id": "grok", "installed": False, "version": "", "signed_in": "no", "kind": "", "how": "none"}]}))
     t = answers.tools(s.catalog_dir, s.status_dir)
@@ -545,8 +546,9 @@ def test_your_subscriptions_as_chat_models_while_they_can_answer(s):
     by = {r["id"]: r for r in rows}
     assert by["codex"]["chat"]["signed_in"] == "yes" and by["claude"]["chat"]["signed_in"] == "no" and "chat" not in by["cursor"]
     pm = {m["tool"]: m for m in answers.plan_models(s, False, rows)}
-    # (Gemini: Google's plans no longer work in it; Cursor: no switch that turns its tools off)
-    assert list(pm) == ["claude", "codex", "copilot", "grok"]
+    # (Cursor: no switch that turns its tools off; Gemini CLI is one, with its tools off)
+    assert list(pm) == ["claude", "codex", "gemini", "copilot", "grok"]
+    assert pm["gemini"]["ok"] and pm["gemini"]["id"] == "plan-gemini"
     assert pm["codex"]["ok"] and pm["codex"]["id"] == "plan-codex" and pm["copilot"]["ok"]
     assert not pm["claude"]["ok"] and "Use my Claude plan" in pm["claude"]["why"]
     assert not pm["grok"]["ok"] and pm["grok"]["why"] == "not in the sandbox"

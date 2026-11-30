@@ -165,7 +165,8 @@ const CHAT_DIR = process.env.BN_CHAT_DIR || path.join(os.homedir(), '.bn-chat');
 // the tool has that turns its tools off — Codex: no shell, no MCP server, no web search, no apps, plugins, skills,
 // browser or images, no AGENTS.md; Copilot: an empty list of available tools, no MCP server of its own, no
 // instructions files, no temp folder, shell, writes and URLs denied; Grok: an empty list of tools, no web search, no
-// subagents. Cursor is not in Chat: it has no switch that turns its tools off (its Ask mode is a mode, which an agent
+// subagents; Gemini CLI: its asking mode, and a system settings file that gives it no tool at all (tools.core: [], no
+// hook, no MCP server, no discovery command: terminal/tools/gemini-chat-settings.json). Cursor is not in Chat: it has no switch that turns its tools off (its Ask mode is a mode, which an agent
 // can leave), so chat: null. What a tool still reaches for, the code container stops at once (code/server/agents: the
 // process killed, nothing it says after reaching the answer, the session dropped).
 const CODEX_CHAT_OFF = ['shell_tool', 'unified_exec', 'shell_snapshot', 'apps', 'plugins', 'browser_use', 'browser_use_external', 'computer_use',
@@ -177,8 +178,8 @@ export const AGENTS = Object.freeze({
     chat: ['--acp', '--stdio', '--disable-builtin-mcps', '--no-custom-instructions', '--no-ask-user', '--disallow-temp-dir', '--available-tools=',
       '--deny-tool=shell', '--deny-tool=write', '--deny-tool=url'] },
   cursor: { bin: 'cursor-agent', code: ['acp'], chat: null },
-  // Gemini CLI: ACP, starting in its asking mode; not in Chat yet (JON-1424). Its two variables are set in agentEnv.
-  gemini: { bin: 'gemini', code: ['--acp', '--approval-mode', 'default'], chat: null },
+  // Gemini CLI: ACP, starting in its asking mode, in Chat too (never --yolo). Its two variables are set in agentEnv.
+  gemini: { bin: 'gemini', code: ['--acp', '--approval-mode', 'default'], chat: ['--acp', '--approval-mode', 'default'] },
   grok: { bin: 'grok', code: ['agent', '--no-leader', 'stdio'], chat: ['--tools=', '--disable-web-search', '--no-subagents', 'agent', '--no-leader', 'stdio'] },
 });
 // This spawn server's role: the terminal's (everything here: the Code page's sessions in the workspace) or Chat's
@@ -475,12 +476,16 @@ export function planEnv(extra, base = process.env, account = null, root = SUBS_R
 // Gemini CLI's system settings for a Code page session (terminal/tools/gemini-code-settings.json): they outrank the
 // project's and yours — no YOLO mode, and .env files read only from the home folder
 export const GEMINI_CODE_SETTINGS = '/etc/gemini-cli/code-settings.json';
+// ... and for one of Chat's conversations (terminal/tools/gemini-chat-settings.json): no tool of any kind. A system
+// settings file outranks the user's and the folder's, so nothing in the sandbox's home can add one back.
+export const GEMINI_CHAT_SETTINGS = '/etc/gemini-cli/chat-settings.json';
 // agentEnv(base) -> a subscription agent's environment (Codex, Copilot, Cursor, Grok): this container's without the
 // stack's variables; nothing added (each launcher sets its tool's own folder and switches). Gemini CLI's Code page
 // session gets two more, from here and never from the project: its system settings file, and whether it trusts the
 // folder (GEMINI_CLI_TRUST_WORKSPACE decides that outright: untrusted, it ignores the project's .gemini/settings.json) —
-// trust only when the code container said the folder's own settings are trusted.
-export function agentEnv(base = process.env, account = null, tool = null, root = SUBS_ROOT, { code = false, trust = false } = {}) {
+// trust only when the code container said the folder's own settings are trusted. A Chat session of Gemini CLI gets the
+// Chat settings file and never trusts its folder, whatever the request said.
+export function agentEnv(base = process.env, account = null, tool = null, root = SUBS_ROOT, { code = false, trust = false, chat = false } = {}) {
   const env = {};
   for (const [k, v] of Object.entries(base)) if (!STACK_VAR.test(k) && !/^(CLAUDECODE|CLAUDE_CODE_[A-Z0-9_]*|CLAUDE_AGENT_SDK_VERSION)$/.test(k)) env[k] = v;
   // another account of the tool: its launcher takes BN_SUB_ACCOUNT (checked there too); only a name that is a folder here
@@ -492,6 +497,10 @@ export function agentEnv(base = process.env, account = null, tool = null, root =
   if (tool === 'gemini' && code) {
     env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = GEMINI_CODE_SETTINGS;
     env.GEMINI_CLI_TRUST_WORKSPACE = trust === true ? 'true' : 'false';
+  }
+  if (tool === 'gemini' && chat && !code) {
+    env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = GEMINI_CHAT_SETTINGS;
+    env.GEMINI_CLI_TRUST_WORKSPACE = 'false';
   }
   return env;
 }
@@ -7332,7 +7341,7 @@ export function serve(sock) {
       const acct = req.account === undefined || req.account === null ? null : String(req.account);
       if (acct !== null && (req.mode !== 'code' || !ACCOUNT_NAME.test(acct) || !accountDir(req.tool, acct))) return fail('no such account');
       if (req.trust !== undefined && typeof req.trust !== 'boolean') return fail('trust: true or false');
-      return startProcess([...a[req.mode]], cwd, agentEnv(process.env, acct, req.tool, SUBS_ROOT, { code: req.mode === 'code', trust: req.trust === true }), { kind: 'agent', bin });
+      return startProcess([...a[req.mode]], cwd, agentEnv(process.env, acct, req.tool, SUBS_ROOT, { code: req.mode === 'code', chat: req.mode === 'chat', trust: req.mode === 'code' && req.trust === true }), { kind: 'agent', bin });
     }
     if (req.op === 'cli') {
       const why = checkCliArgs(req.args);

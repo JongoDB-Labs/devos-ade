@@ -21,10 +21,10 @@ const seenFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gem-')),
 const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []);
 const make = (scenario, f = null) => { const proc = gemini(scenario, f); return { proc, agent: new AcpAgent(proc, { tool: 'gemini' }) }; };
 
-test('Gemini: a Code harness that is not in Chat; only the modes that ask', () => {
-  assert.deepEqual(HARNESSES.gemini, { id: 'gemini', name: 'Gemini CLI', provider: 'Google', plan: 'your Gemini CLI sign-in', kind: 'acp', noChat: true });
+test('Gemini: a Code harness and a Chat model; only the modes that ask', () => {
+  assert.deepEqual(HARNESSES.gemini, { id: 'gemini', name: 'Gemini CLI', provider: 'Google', plan: 'your Gemini CLI sign-in', kind: 'acp' });
   assert.ok(harnessOk('gemini'));
-  assert.equal(parseChatModel('plan-gemini'), null);
+  assert.deepEqual(parseChatModel('plan-gemini'), { tool: 'gemini', model: null });
   assert.deepEqual([...SAFE_MODES.gemini], ['default', 'plan']);
 });
 
@@ -100,6 +100,27 @@ test('Gemini: "allow always" is never offered to the page nor sent (its own move
     assert.equal(asked[0].always, false);
     assert.deepEqual(lines(f), ['permission proceed_once']);
   } finally { agent.close(); }
+});
+
+test('Gemini in Chat: the first tool call or permission request ends the session; nothing is allowed, nothing is saved', async () => {
+  const f = seenFile();
+  const proc = gemini('ask-always', f);
+  const agent = new AcpAgent(proc, { tool: 'gemini', chat: true, toolStopMs: 300 });
+  try {
+    await agent.init();
+    await agent.open({ cwd: '/home/claude/.bn-chat/x' });
+    const r = await agent.prompt('write a.txt');
+    assert.equal(r.stop, 'cancelled');
+    assert.match(r.tried, /WriteFile/);
+    // (killed at the request: nothing was ever allowed)
+    assert.deepEqual(lines(f).filter((l) => /proceed/.test(l)), []);
+  } finally { agent.close(); }
+  // not signed in, in Chat: the words say Chat's own sign-in
+  const n = new AcpAgent(gemini('no-auth'), { tool: 'gemini', chat: true });
+  try {
+    await n.init();
+    await assert.rejects(n.open({ cwd: '/home/claude/.bn-chat/x' }), (e) => e instanceof NotSignedIn && /login gemini --chat/.test(e.message));
+  } finally { n.close(); }
 });
 
 test('Gemini: its sign-in screen in initialize or in a turn is not signed in too', async () => {

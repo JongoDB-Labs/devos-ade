@@ -430,7 +430,8 @@ test('the page\'s card names and inputs; diffs; ids; plans; limits; the harness 
   assert.deepEqual(codexPlan({ plan: [{ step: 's', status: 'inProgress' }, { step: 7 }] }).todos, [{ content: 's', status: 'in_progress', activeForm: 's' }]);
   assert.deepEqual(rateLimits({ primary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: null }, secondary: { usedPercent: 'x' } }), [{ label: 'weekly', usedPercent: 10, resetsAt: null }]);
   assert.equal(toolOfChatModel(chatModelId('codex')), 'codex');
-  assert.equal(toolOfChatModel('plan-gemini'), null);
+  assert.equal(toolOfChatModel('plan-gemini'), 'gemini');
+  assert.equal(toolOfChatModel('plan-cursor'), null);
   assert.equal(toolOfChatModel('plan-codex2'), null);
   // plan-<tool>--<model>: the model in the characters ids may carry, any other as ~hh; read back only as spelled here
   assert.equal(chatModelId('codex', 'gpt-5.1-codex-max'), 'plan-codex--gpt-5.1-codex-max');
@@ -440,12 +441,15 @@ test('the page\'s card names and inputs; diffs; ids; plans; limits; the harness 
   assert.deepEqual(parseChatModel('plan-copilot--a~2fb~7ec'), { tool: 'copilot', model: 'a/b~c' });
   assert.deepEqual(parseChatModel('plan-grok--grok-code-fast-1'), { tool: 'grok', model: 'grok-code-fast-1' });
   assert.deepEqual(parseChatModel('plan-codex'), { tool: 'codex', model: null });
+  assert.deepEqual(parseChatModel('plan-gemini'), { tool: 'gemini', model: null });
+  assert.deepEqual(parseChatModel('plan-gemini--gemini-2.5-pro'), { tool: 'gemini', model: 'gemini-2.5-pro' });
+  assert.equal(chatModelId('gemini', 'gemini-2.5-flash'), 'plan-gemini--gemini-2.5-flash');
   assert.equal(toolOfChatModel('plan-codex--gpt-x'), 'codex');
   for (const m of ['x[y]', 'a/b', 'a~b', 'a--b', '~', '!']) assert.equal(decodeModelId(encodeModelId(m)), m);
   assert.equal(encodeModelId('a b'), null);   // (a space is no part of an id)
   assert.equal(encodeModelId('é'), null);
   assert.equal(encodeModelId('a'.repeat(201)), null);
-  for (const bad of ['plan-codex--', 'plan-codex--a~5B', 'plan-codex--a~5', 'plan-codex--a~zz', 'plan-codex--a/b', 'plan-codex--%41', 'plan-codex--~41', 'plan-gemini--x', 'plan-cursor--x', 'plan--x', 'plan-codex--x\n', 42, null]) {
+  for (const bad of ['plan-codex--', 'plan-codex--a~5B', 'plan-codex--a~5', 'plan-codex--a~zz', 'plan-codex--a/b', 'plan-codex--%41', 'plan-codex--~41', 'plan-gemini--', 'plan-gemini--a b', 'plan-cursor--x', 'plan--x', 'plan-codex--x\n', 42, null]) {
     assert.equal(parseChatModel(bad), null, String(bad));
   }
   assert.ok(harnessOk('bedrock') && harnessOk('claude') && harnessOk('gemini') && !harnessOk('gem'));

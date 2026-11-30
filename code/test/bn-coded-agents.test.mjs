@@ -144,8 +144,13 @@ test('an agent: its launcher with fixed arguments, in a folder of the workspace 
       assert.deepEqual(c.env, { HTTPS_PROXY: 'http://egress:3128' }, tool);
     }
     assert.match(result(await run({ op: 'agent', tool: 'codex', mode: 'chat', chat: 'x' })).error, /bad conversation id/);
-    // Gemini CLI: not in Chat yet (JON-1424)
-    assert.match(result(await run({ op: 'agent', tool: 'gemini', mode: 'chat', chat: 'cd'.repeat(16) })).error, /not in Chat/);
+    // Gemini CLI: its asking mode, never YOLO; the Chat settings file (no tool at all) and no folder trust, set here and never
+    // taken from the request (its own trust, env or arguments)
+    const g = said(await run({ op: 'agent', tool: 'gemini', mode: 'chat', chat: 'cd'.repeat(16), trust: true, args: ['--yolo'],
+      env: { GEMINI_CLI_TRUST_WORKSPACE: 'true', GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/x' } }));
+    assert.deepEqual(g.args, ['--acp', '--approval-mode', 'default']);
+    assert.deepEqual(g.env, { HTTPS_PROXY: 'http://egress:3128', GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/etc/gemini-cli/chat-settings.json', GEMINI_CLI_TRUST_WORKSPACE: 'false' });
+    assert.equal(g.cwd, fs.realpathSync(path.join(HOME, '.bn-chat', 'cd'.repeat(16))));
     // Cursor: no switch that turns its tools off — not in Chat
     assert.match(result(await run({ op: 'agent', tool: 'cursor', mode: 'chat', chat: 'cd'.repeat(16) })).error, /not in Chat: it has no switch that turns its tools off/);
   });
@@ -341,4 +346,21 @@ test('Chat\'s sweep: everything stopped first, then whatever is in no session of
   assert.equal(coded.killGroup(777, '77700', 'SIGTERM', { procDir: proc, kill: k }), true);
   assert.deepEqual(group, [[-200, 'SIGKILL'], [-777, 'SIGTERM']]);
   fs.rmSync(proc, { recursive: true });
+});
+
+test('Gemini CLI\'s Chat settings (the system file that outranks the user\'s): no tool, no discovery command, no hook, no MCP server, nothing that approves by itself', () => {
+  const j = JSON.parse(fs.readFileSync(path.join(TERMINAL_DIR, 'tools/gemini-chat-settings.json'), 'utf8'));
+  assert.deepEqual(j.tools.core, []);
+  assert.equal(j.tools.discoveryCommand, '');
+  for (const t of ['run_shell_command', 'write_file', 'replace', 'read_file', 'web_fetch', 'google_web_search', 'list_background_processes', 'read_background_output', 'save_memory']) assert.ok(j.tools.exclude.includes(t), t);
+  assert.deepEqual(j.mcp.allowed, ['no-such-server']);
+  assert.equal(j.hooksConfig.enabled, false);
+  assert.equal(j.security.disableYoloMode, true);
+  assert.equal(j.security.disableAlwaysAllow, true);
+  assert.equal(j.advanced.ignoreLocalEnv, true);
+  assert.equal(j.general.enableAutoUpdate, false);
+  // (the image installs it beside the others, root-owned, readable)
+  const d = fs.readFileSync(path.join(TERMINAL_DIR, 'Dockerfile'), 'utf8');
+  assert.match(d, /COPY tools\/gemini-chat-settings\.json \/etc\/gemini-cli\/chat-settings\.json/);
+  assert.match(d, /chmod 644 \/etc\/gemini-cli\/settings\.json \/etc\/gemini-cli\/code-settings\.json \/etc\/gemini-cli\/chat-settings\.json/);
 });

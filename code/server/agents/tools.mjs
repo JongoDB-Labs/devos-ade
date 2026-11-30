@@ -4,12 +4,12 @@
 //   codex  Codex's app server (codex app-server: the interface the Codex extensions use)
 //   acp    the Agent Client Protocol (Copilot CLI --acp, Cursor CLI acp, Grok Build agent stdio, Gemini CLI --acp)
 // Gemini CLI is a Code page harness on the sign-in Gemini CLI holds itself (an organisation's Code Assist login, or an API
-// key): Google's personal plans no longer work in it (since 2026-06-18). It is not in Chat (JON-1424).
+// key): Google's personal plans no longer work in it (since 2026-06-18). It is a Chat model too (JON-1424), with its
+// tools turned off by a system settings file (terminal/tools/gemini-chat-settings.json).
 export const HARNESSES = Object.freeze({
   claude: { id: 'claude', name: 'Claude', provider: 'Anthropic', plan: 'your Claude plan', kind: 'sdk' },
   codex: { id: 'codex', name: 'Codex', provider: 'OpenAI', plan: 'your ChatGPT plan', kind: 'codex' },
-  // (not a Chat model yet: JON-1424)
-  gemini: { id: 'gemini', name: 'Gemini CLI', provider: 'Google', plan: 'your Gemini CLI sign-in', kind: 'acp', noChat: true },
+  gemini: { id: 'gemini', name: 'Gemini CLI', provider: 'Google', plan: 'your Gemini CLI sign-in', kind: 'acp' },
   copilot: { id: 'copilot', name: 'GitHub Copilot', provider: 'GitHub', plan: 'your Copilot plan', kind: 'acp' },
   // (not a Chat model: Cursor CLI has no switch that turns its tools off — its Ask mode is a mode, which it can leave)
   cursor: { id: 'cursor', name: 'Cursor', provider: 'Cursor', plan: 'your Cursor plan', kind: 'acp', noChat: true },

@@ -98,7 +98,7 @@ services:
   # Chat's own sandbox: where your subscriptions answer as Chat models (code/server/chat.mjs). The terminal's image, a
   # home of its own (a tmpfs: nothing of the sandbox's home — no dotfiles, shell files, ~/.config of the terminal's),
   # and sign-ins of its own: each Chat tool's folder a volume of Chat's alone (subs-chat-*: claude-sub's
-  # ~/.claude-subscription, ~/.codex, ~/.copilot, ~/.grok), signed in there with the tool's own flow (./stack
+  # ~/.claude-subscription, ~/.codex, ~/.copilot, ~/.gemini, ~/.grok), signed in there with the tool's own flow (./stack
   # subscriptions login TOOL --chat) — never the terminal's: nothing either one writes there reaches the other, a
   # config file that would run something included. Writable, as each tool writes there: its login when it renews it,
   # and the sessions a conversation takes up again (Codex's rollouts, Copilot's session state, Grok's sessions,
@@ -152,6 +152,7 @@ services:
       - subs-chat-claude:/home/claude/.claude-subscription
       - subs-chat-codex:/home/claude/.codex
       - subs-chat-copilot:/home/claude/.copilot
+      - subs-chat-gemini:/home/claude/.gemini
       - subs-chat-grok:/home/claude/.grok
       - chat-socket:/run/bn-chat
       # Claude Code's managed settings of Chat's own (terminal/managed/chat.json): every file read denied (an @path of
@@ -245,4 +246,5 @@ volumes:
   subs-chat-claude:
   subs-chat-codex:
   subs-chat-copilot:
+  subs-chat-gemini:
   subs-chat-grok:

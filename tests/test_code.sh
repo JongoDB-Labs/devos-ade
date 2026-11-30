@@ -506,7 +506,7 @@ test_images_rollback_and_uninstall() {
   assert_contains "$d" "docker network rm devos-ade_code-link"
   assert_not_contains "$d" "code-socket"   # (the terminal's volume: terminal_uninstall_cleanup)
   # (Chat's own sign-ins, by their exact names)
-  assert_contains "$d" "docker volume rm devos-ade_subs-chat-claude devos-ade_subs-chat-codex devos-ade_subs-chat-copilot devos-ade_subs-chat-grok"
+  assert_contains "$d" "docker volume rm devos-ade_subs-chat-claude devos-ade_subs-chat-codex devos-ade_subs-chat-copilot devos-ade_subs-chat-gemini devos-ade_subs-chat-grok"
   assert_contains "$d" "docker image rm devos-ade/code:local devos-ade/code:previous"
   assert_contains "$d" "docker volume rm devos-ade_code-state"   # (Git hosts' tokens and keys go with the install)
   : > "$TMP/docker"; terminal_uninstall_cleanup
@@ -621,7 +621,7 @@ assert sorted(x["networks"]) == ["terminal-proxy"], x["networks"]
 # (sign-in folders of its own, volumes of Chat alone, never those of the terminal: the terminal keeps its sign-ins in its
 # home, and no volume of either is in the other; and a home of its own, a tmpfs)
 SUBS = [("subs-chat-claude", "/home/claude/.claude-subscription"), ("subs-chat-codex", "/home/claude/.codex"), ("subs-chat-copilot", "/home/claude/.copilot"),
-  ("subs-chat-grok", "/home/claude/.grok")]
+  ("subs-chat-gemini", "/home/claude/.gemini"), ("subs-chat-grok", "/home/claude/.grok")]
 assert [(v["type"], v.get("source", "").rsplit("/", 1)[-1], v["target"], v.get("read_only")) for v in x["volumes"]] == [
   ("volume", s, t, None) for s, t in SUBS] + [("volume", "chat-socket", "/run/bn-chat", None),
   ("bind", "chat.json", "/etc/claude-code/managed-settings.json", True)], x["volumes"]

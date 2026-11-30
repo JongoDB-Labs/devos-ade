@@ -581,7 +581,7 @@ test_one_list_of_tools_everywhere() {
   assert_contains "$(cat "$STACK_DIR/terminal/bin/bn-session")" '  claude | codex | gemini | copilot | cursor | grok) ;;'
   assert_contains "$(cat "$STACK_DIR/portal/portal/answers.py")" 'TERMINAL_TOOLS = ("bedrock", "claude", "codex", "gemini", "copilot", "cursor", "grok", "shell")'
   # the Code page's and Chat's (code/server/agents/tools.mjs): the catalog's tools, all of them (Gemini CLI is a Code harness
-  # on its own sign-in, JON-981), Chat's the catalog's chat_model column — Gemini not yet (JON-1424) — each with the models
+  # on its own sign-in, JON-981), Chat's the catalog's chat_model column (Gemini CLI too, JON-1424), each with the models
   # its tool offers (plan-<tool>--<model>)
   local code_ids chat_ids
   code_ids="$(cd "$STACK_DIR/code" && node --input-type=module -e "import { HARNESSES } from './server/agents/tools.mjs'; console.log(Object.keys(HARNESSES).join(' '))")"
@@ -652,7 +652,7 @@ test_chat_has_sign_ins_of_its_own_asked_and_made_in_its_sandbox_alone() {
   _stubs
   local out f
   set_env CODE_ENABLED true
-  # its status: Chat's sandbox asked, its Chat tools alone kept (a Cursor or Gemini line there is not a Chat model's), in
+  # its status: Chat's sandbox asked, its Chat tools alone kept (a Cursor line there is not a Chat model's), in
   # a file of its own
   export TSV="$(printf 'codex\tyes\t0.163.0\tyes\tchatgpt\tcommand\n')"
   export CHAT_TSV="$(printf 'codex\tyes\t0.163.0\tno\t-\tcommand\ncursor\tyes\t1\tyes\tcursor\tcommand\ngrok\tyes\t1.0.67\tno\t-\tfile\n')"
@@ -663,6 +663,11 @@ test_chat_has_sign_ins_of_its_own_asked_and_made_in_its_sandbox_alone() {
   f="$(SUBS_WHERE=chat subs_status_file)"
   assert_contains "$f" "subscriptions-chat.json"
   assert_contains "$(cat "$f")" '"terminal":"running","tools":[{"id":"codex","account":"","first_name":"","installed":true,"version":"0.163.0","signed_in":"no"'
+  assert_not_contains "$(cat "$f")" "cursor"
+  # (Gemini CLI is a Chat model: its line stays)
+  export CHAT_TSV="$(printf 'gemini\tyes\t0.65.0\tyes\tgoogle\tfile\ncursor\tyes\t1\tyes\tcursor\tcommand\n')"
+  out="$(cmd_subscriptions status --chat)"
+  assert_contains "$(cat "$f")" '"id":"gemini"'
   assert_not_contains "$(cat "$f")" "cursor"
   # the terminal's file untouched by it; both asked by a plain status, each in its own sandbox
   : > "$TMP/dc"
@@ -679,7 +684,15 @@ test_chat_has_sign_ins_of_its_own_asked_and_made_in_its_sandbox_alone() {
   assert_contains "$out" "sandbox│ Open https://auth.openai.com/codex/device"
   assert_contains "$(cat "$TMP/dc")" "subs-chat /usr/local/bin/subscriptions login codex"
   assert_not_contains "$(cat "$TMP/dc")" "terminal /usr/local/bin/subscriptions login"
-  # not a Chat model (Cursor, Gemini CLI): refused before anything is asked; Copilot's sign-out: said how
+  # Gemini CLI for Chat: its own sign-in in Chat's sandbox, Google sign-in only; its sign-out: said how
+  : > "$TMP/dc"
+  out="$(cmd_subscriptions login gemini --chat 2>&1)"
+  assert_contains "$out" "For Chat: Gemini CLI's own sign-in, in Chat's sandbox"
+  assert_contains "$(cat "$TMP/dc")" "subs-chat /usr/local/bin/subscriptions login gemini"
+  assert_not_contains "$(cat "$TMP/dc")" "terminal /usr/local/bin/subscriptions login"
+  out="$( (cmd_subscriptions logout gemini --chat) 2>&1)" && return 1
+  assert_contains "$out" "subs-chat-gemini"
+  # not a Chat model (Cursor): refused before anything is asked; Copilot's sign-out: said how
   : > "$TMP/dc"
   out="$( (cmd_subscriptions login cursor --chat) 2>&1)" && return 1
   assert_contains "$out" "Cursor CLI is not a Chat model"

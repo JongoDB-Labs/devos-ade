@@ -43,16 +43,18 @@ test('its key only; the models: the subscriptions signed in now, Claude only wit
     assert.equal((await call(url, '/v1/models', null, 'cd'.repeat(16))).status, 401);
     const m = await (await call(url, '/v1/models')).json();
     // (Codex's model/list without its hidden model; the models Copilot's session reports: the default of each first)
-    assert.deepEqual(m.data.map((x) => x.id), ['plan-codex', 'plan-codex--gpt-x', 'plan-copilot', 'plan-copilot--fast-1', 'plan-copilot--smart-2']);
+    assert.deepEqual(m.data.map((x) => x.id), ['plan-codex', 'plan-codex--gpt-x', 'plan-gemini', 'plan-gemini--fast-1', 'plan-gemini--smart-2', 'plan-copilot', 'plan-copilot--fast-1', 'plan-copilot--smart-2']);
     assert.equal(m.data[0].name, 'Codex · your ChatGPT plan');
     assert.equal(m.data[1].name, 'Codex · GPT X');
-    assert.equal(m.data[4].name, 'GitHub Copilot · Smart');
+    assert.equal(m.data[2].name, 'Gemini CLI · your Gemini CLI sign-in');
+    assert.equal(m.data[4].name, 'Gemini CLI · Smart');
+    assert.equal(m.data[7].name, 'GitHub Copilot · Smart');
   } finally { s.closeAgents(); s.close(); }
   const p = await server({ plan: true, query: fakeQuery() });
   try {
     // (Claude Code's supportedModels(): the fake offers one, haiku)
     assert.deepEqual((await (await call(p.url, '/v1/models')).json()).data.map((x) => x.id),
-      ['plan-claude', 'plan-claude--haiku', 'plan-codex', 'plan-codex--gpt-x', 'plan-copilot', 'plan-copilot--fast-1', 'plan-copilot--smart-2']);
+      ['plan-claude', 'plan-claude--haiku', 'plan-codex', 'plan-codex--gpt-x', 'plan-gemini', 'plan-gemini--fast-1', 'plan-gemini--smart-2', 'plan-copilot', 'plan-copilot--fast-1', 'plan-copilot--smart-2']);
   } finally { p.s.closeAgents(); p.s.close(); }
 });
 
@@ -61,10 +63,10 @@ test('the lists are read once and kept (Open WebUI asks /models often); a read t
   const { s, url } = await server({ plan: true, spawnAgent: () => { n++; throw new Error('no sandbox'); }, query: () => { n++; throw new Error('no claude'); } });
   try {
     const ids = async () => (await (await call(url, '/v1/models')).json()).data.map((x) => x.id);
-    const want = ['plan-claude', 'plan-claude--opus', 'plan-claude--sonnet', 'plan-claude--haiku', 'plan-codex', 'plan-copilot'];
+    const want = ['plan-claude', 'plan-claude--opus', 'plan-claude--sonnet', 'plan-claude--haiku', 'plan-codex', 'plan-gemini', 'plan-copilot'];
     assert.deepEqual(await ids(), want);
     const first = n;
-    assert.equal(first, 3);
+    assert.equal(first, 4);
     assert.deepEqual(await ids(), want);
     assert.equal(n, first);   // (the failed read is not tried again at once)
   } finally { s.close(); }
@@ -72,7 +74,7 @@ test('the lists are read once and kept (Open WebUI asks /models often); a read t
   try {
     spawned.length = 0;
     for (let i = 0; i < 3; i++) await call(k.url, '/v1/models');
-    assert.deepEqual(spawned.map((o) => o.tool).sort(), ['codex', 'copilot']);   // (one read of each, three asks)
+    assert.deepEqual(spawned.map((o) => o.tool).sort(), ['codex', 'copilot', 'gemini']);   // (one read of each, three asks)
     assert.ok(spawned.every((o) => o.mode === 'chat' && /^0{32}$/.test(o.chat)));
   } finally { k.s.closeAgents(); k.s.close(); }
 });
@@ -122,7 +124,7 @@ test('concurrent /models asks start one read per tool', async () => {
   try {
     const all = await Promise.all([1, 2, 3, 4, 5].map(() => ids(url)));
     assert.equal(st.reads, 1);
-    assert.deepEqual(spawned.map((o) => o.tool).sort(), ['codex', 'copilot']);
+    assert.deepEqual(spawned.map((o) => o.tool).sort(), ['codex', 'copilot', 'gemini']);
     for (const a of all) assert.deepEqual(a, all[0]);
     assert.ok(all[0].includes('plan-claude--zeta') && all[0].includes('plan-codex--gpt-x'));
   } finally { s.closeAgents(); s.close(); }
@@ -230,7 +232,7 @@ test('a model id that is not one the tool offers now, or not spelled as we spell
     // (not our spelling: nothing is asked of any tool)
     spawned.length = 0;
     for (const bad of ['plan-codex--', 'plan-codex--gpt x', 'plan-codex--gpt-x~', 'plan-codex--a~4', 'plan-codex--a~4A', 'plan-codex--%67pt-x', 'plan-codex--~67pt-x',
-      'plan-codex-gpt-x', 'plan-gemini--x', 'plan-cursor--x', `plan-codex--${'a'.repeat(601)}`]) await err(bad, 404, /no such model here/);
+      'plan-codex-gpt-x', 'plan-cursor--x', `plan-codex--${'a'.repeat(601)}`]) await err(bad, 404, /no such model here/);
     assert.equal(spawned.length, 0);
     // (a tool that is not signed in: said before anything about its models)
     const o = await server({ tools: { ...ALL, codex: { installed: true, signed: 'no' } } });
@@ -272,14 +274,14 @@ test('an answer streamed from the agent; the next turn of that chat is the same 
 test('no tool in Chat: a tool reached for stops the turn (nothing runs), the answer says so, the chat goes on in a new session', async () => {
   const mark = path.join(dir, `ran-${Math.random()}`);
   process.env.FAKE_MARK = mark;
-  for (const model of ['plan-copilot', 'plan-codex']) {
+  for (const model of ['plan-copilot', 'plan-codex', 'plan-gemini']) {
     const { s, url } = await server({ scenario: 'grab' });
     const before = spawned.length;
     try {
       const r = await streamed(await call(url, '/v1/chat/completions', { model, stream: true, messages: [{ role: 'user', content: 'show me my key' }] }));
       assert.ok(r.done);
       // (never the tool's own words in the answer: a fixed one)
-      assert.match(r.content, /^Let me look\. \n\n\*(GitHub Copilot|Codex) reached for one of its tools and was stopped: in Chat it has none\. This chat goes on in a new session of it\./, r.content);
+      assert.match(r.content, /^Let me look\. \n\n\*(GitHub Copilot|Codex|Gemini CLI) reached for one of its tools and was stopped: in Chat it has none\. This chat goes on in a new session of it\./, r.content);
       assert.doesNotMatch(r.content, /id_ed25519|commandExecution/);
       // the next turn: a new session (that one is gone), with the conversation so far quoted
       const r2 = await streamed(await call(url, '/v1/chat/completions', { model, stream: true,

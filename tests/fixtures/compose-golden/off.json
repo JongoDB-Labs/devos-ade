@@ -363,6 +363,16 @@
      "type": "volume"
     },
     {
+     "source": "subs-chat-gemini",
+     "target": "/home/claude/.gemini",
+     "type": "volume"
+    },
+    {
+     "source": "subs-chat-gemini",
+     "target": "/home/claude/.gemini",
+     "type": "volume"
+    },
+    {
      "source": "subs-chat-grok",
      "target": "/home/claude/.grok",
      "type": "volume"
@@ -544,6 +554,14 @@
   "subs-chat-copilot": {
    "external": false,
    "name": "devos-ade_subs-chat-copilot"
+  },
+  "subs-chat-gemini": {
+   "external": false,
+   "name": "devos-ade_subs-chat-gemini"
+  },
+  "subs-chat-gemini": {
+   "external": false,
+   "name": "devos-ade_subs-chat-gemini"
   },
   "subs-chat-grok": {
    "external": false,

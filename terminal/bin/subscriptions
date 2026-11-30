@@ -247,8 +247,22 @@ login() {
             "$BIN/claude-sub" auth login || rc=$? ;;
     codex) "$BIN/codex" login --device-auth || rc=$?
            [ "$rc" = 0 ] || printf '\nNo sign-in? Turn on "device code login" in ChatGPT: Settings › Security (a workspace: its admin), then run this again.\n' ;;
-    gemini) printf 'Gemini CLI signs in inside it: choose "Login with Google" (an organisation'"'"'s Gemini Code Assist) — it prints a link and asks for the code your browser shows — or use your own key (GEMINI_API_KEY). Google AI Pro and Ultra no longer work in Gemini CLI.\n'
-            "$BIN/gemini" || rc=$? ;;
+    gemini)
+      if [ "${BN_CODED_ROLE:-}" = chat ]; then
+        # Chat's sandbox: no screen to open it in. Its own Login with Google, from one prompt with every tool off (Chat's
+        # settings file, which outranks the user's): it prints a link, asks for the code your browser shows, and keeps its
+        # login in ~/.gemini. Google sign-in only: the method is written down once that login is there.
+        printf 'Gemini CLI: open the link below in your browser and sign in with Google; then paste the code it shows here and press Enter.\n'
+        ( cd "$HOME" && unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GOOGLE_CLOUD_PROJECT \
+          && GOOGLE_GENAI_USE_GCA=true GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/gemini-cli/chat-settings.json GEMINI_CLI_TRUST_WORKSPACE=false \
+             timeout 900 "$BIN/gemini" -p 'Reply with the word ok.' ) || rc=$?
+        if [ "$rc" = 0 ] && [ -s "$HOME/.gemini/oauth_creds.json" ]; then
+          jq -n '{security: {auth: {selectedType: "oauth-personal"}}}' > "$HOME/.gemini/settings.json.new" && mv "$HOME/.gemini/settings.json.new" "$HOME/.gemini/settings.json" || rc=1
+        elif [ "$rc" = 0 ]; then rc=1; fi
+      else
+        printf 'Gemini CLI signs in inside it: choose "Login with Google" (an organisation'"'"'s Gemini Code Assist) — it prints a link and asks for the code your browser shows — or use your own key (GEMINI_API_KEY). Google AI Pro and Ultra no longer work in Gemini CLI.\n'
+        "$BIN/gemini" || rc=$?
+      fi ;;
     copilot) "$BIN/copilot" login --device-code || rc=$? ;;
     cursor) "$BIN/cursor-agent" login || rc=$? ;;
     grok) "$BIN/grok" login --device-auth || rc=$? ;;
