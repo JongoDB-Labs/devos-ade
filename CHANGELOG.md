@@ -6,6 +6,39 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.86.0] - 2026-11-30
+
+### Added
+
+- **Chat takes the DevOS look.** Chat's greys, background and accent now follow the rest of the web app, in light, dark
+  and OLED. Its text is set in Inter and its code in JetBrains Mono, served from Chat's own address. Text keeps WCAG AA
+  contrast. Colours you pick in Chat's own Settings keep their greys and get the teal accent. The voice-call panel now
+  sits in the middle of a wide Chat tab, not at its left. Chat is still Open WebUI, unforked: the look is a stylesheet
+  in Chat's image, checked against each Open WebUI update. Updating to this release restarts Chat once, so Update now
+  takes about half a minute longer than usual. (JON-501)
+- **Browse models shows the models you can only look at.** Image, video, speech, embedding and rerank models of Bedrock
+  and OpenRouter were only counted under each provider's "Not listed" line. A closed "Show the N models to view only"
+  button now lists them, with their kind and the price the provider states. They have no Add button, since Chat and
+  the pickers cannot run them. (JON-825)
+
+### Removed
+
+- **The old address `bedrock-now.localhost` no longer forwards to the new one.** v0.45.0 renamed the product and kept
+  the old address working for one release. Open `devos-ade.localhost` (or your own address) instead, and update any
+  bookmark that still uses the old one. (JON-865)
+- **The web app's API no longer accepts the old `X-Requested-With: bedrock-now`.** A script that calls the API must
+  send `X-Requested-With: devos-ade`, as the web app's own pages do. (JON-865)
+- An install still named `bedrock-now` still moves to the new name when it updates, from any release. (JON-865)
+
+### Fixed
+
+- **Adding a model takes exactly one model id.** A request with several ids, separated by commas or spaces, is now
+  refused. Such a list could add a model that Chat cannot run. The web app's own pages always sent one id. (JON-825)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.85.1] - 2026-11-30
 
 ### Fixed
