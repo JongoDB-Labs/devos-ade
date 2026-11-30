@@ -425,3 +425,20 @@ test('S3: a bare repository\'s shape is read as a case-folding disk opens it (he
   put(D, 'bare/head', 'ref: x\n'); fs.mkdirSync(path.join(D, 'bare/Objects')); fs.mkdirSync(path.join(D, 'bare/Refs')); put(D, 'bare/hooks/pre-commit');
   assert.ok(paths(await sens(D)).includes('bare/hooks/pre-commit'));
 });
+
+test('S4: a common git folder shared by several work trees: its relative core.hooksPath and core.fsmonitor are watched in each', async () => {
+  // the root's own git folder shared with a nested linked worktree (x), whose work tree is x
+  const D = project();
+  put(D, '.git/config', '[core]\n\thooksPath = hk\n\tfsmonitor = m.sh\n');
+  put(D, '.git/worktrees/w/commondir', '../..\n'); put(D, '.git/worktrees/w/HEAD', 'ref: x\n');
+  put(D, 'x/.git', 'gitdir: ../.git/worktrees/w\n');
+  put(D, 'hk/pre-commit'); put(D, 'x/hk/pre-commit'); put(D, 'm.sh'); put(D, 'x/m.sh');
+  const r = await sens(D);
+  for (const p of ['hk/pre-commit', 'x/hk/pre-commit', 'm.sh', 'x/m.sh']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+  // two nested worktrees of one nested repository (common folder: c)
+  const E = project();
+  put(E, 'c/HEAD', 'ref: x\n'); put(E, 'c/config', '[core]\n\thooksPath = hk\n');
+  for (const w of ['a', 'b']) { put(E, `c/worktrees/${w}/commondir`, '../..\n'); put(E, `c/worktrees/${w}/HEAD`, 'ref: x\n'); put(E, `${w}/.git`, `gitdir: ../c/worktrees/${w}\n`); put(E, `${w}/hk/pre-commit`); }
+  const re = await sens(E);
+  for (const p of ['a/hk/pre-commit', 'b/hk/pre-commit']) assert.ok(paths(re).includes(p), `${p}: ${paths(re).join(' ')}`);
+});

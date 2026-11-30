@@ -6569,7 +6569,7 @@ export const WATCH_WHY = Object.freeze(['many', 'layout', 'config', 'include', '
 const WATCH_MAX_CONFIG_LINES = 5000, WATCH_MODULE_DEPTH = 8;
 // repositories nested in the folder: folders looked into, how deep, and the folders not entered (what dependency managers
 // and builds fill; said in docs/security.md)
-const WATCH_NESTED_DIRS = 3000, WATCH_NESTED_DEPTH = 8, WATCH_NESTED_SKIPPED_DIRS = 5000;
+const WATCH_NESTED_DIRS = 3000, WATCH_NESTED_DEPTH = 8, WATCH_NESTED_SKIPPED_DIRS = 5000, WATCH_MAX_WORKTREES = 8;
 const WATCH_NESTED_SKIP = new Set(['node_modules', '.venv', 'venv', 'vendor', 'target', '__pycache__', 'dist', 'build', '.next', '.cache', '.tox', '.gradle']);
 // nestedScan(root, fresh) -> {found: [{kind: dir|file|link|other|bare, dir, rel}], cuts: [codes]}: the repositories inside the
 // folder (a .git entry of a folder below the root, or a bare repository's shape), looked for breadth first — the folders
@@ -6681,7 +6681,7 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   const hooksPaths = [], fsmonitors = [];   // every distinct value, in the order read
   const note = (list, v) => { if (!list.includes(v)) list.push(v); };
   // a submodule's or a nested repository's own: its git folder (gd) -> {worktree, hooksPaths, fsmonitors, worktreeConfig}
-  const mods = new Map();
+  const mods = new Map(), rootWts = [];
   const walk = (rel, depth, main, gd = null) => {
     // (each reader — the main config, each submodule's or nested repository's — reads a file for itself: its values are
     // resolved against its own work tree)
@@ -6744,7 +6744,7 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   let found = 0, looked = 0;
   const addModule = (gd, wt) => {
     if (mods.has(gd)) return;
-    mods.set(gd, { worktree: null, hooksPaths: [], fsmonitors: [], worktreeConfig: false, wt });
+    mods.set(gd, { worktree: null, hooksPaths: [], fsmonitors: [], worktreeConfig: false, wts: [wt] });
     out.moduleGitDirs.push(gd);
     walk(`${gd}/config`, 0, false, gd);
     // its commondir (a linked worktree's): the folder whose config, hooks and remotes apply — the same rules as the root's;
@@ -6757,7 +6757,12 @@ function gitLayout(root = WS_ROOT, fresh = false) {
       const c = gitdirOf(cd.split('\n')[0].replace(/\s+$/, ''), gd);
       if (!c) cut('layout');
       else {
-        if (!mods.has(c) && !out.gitdirs.includes(c)) { if (++found > WATCH_MAX_MODULES) cut('many'); else addModule(c, wt); }
+        // (the common folder keeps every work tree that shares it)
+        const tree = (list) => { if (!list.includes(wt)) { if (list.length >= WATCH_MAX_WORKTREES) cut('many'); else list.push(wt); } };
+        if (out.gitdirs.includes(c)) tree(rootWts);
+        else if (mods.has(c)) tree(mods.get(c).wts);
+        else if (++found > WATCH_MAX_MODULES) cut('many');
+        else addModule(c, wt);
         shared = mods.get(c)?.worktreeConfig === true || (out.gitdirs.includes(c) && worktreeConfig);
       }
     }
@@ -6832,26 +6837,35 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   // each module's own core.hooksPath and core.fsmonitor: relative to its work tree (core.worktree, which is relative to its
   // git folder; a nested repository's own folder when it names none) — when that is not known, said; an absolute one in
   // the folder needs none
-  for (const [gd, m] of mods) {
-    if (m.worktree !== null && dotsViaLink(m.worktree, gd, root)) cut('layout');
-    const wt = m.worktree !== null ? gitPathRel(m.worktree, gd, root) : m.wt;
-    const place = (v) => {
+  // (values read from a git folder shared by several work trees — a common folder of linked worktrees —: each relative value
+  // is resolved against every one of them, as git does in each; at most WATCH_MAX_WORKTREES, past it many)
+  const resolveFor = (hooksPaths, fsmonitors, wts) => {
+    if (hooksPaths.length > WATCH_MAX_GIT_VALUES || fsmonitors.length > WATCH_MAX_GIT_VALUES) cut('many');
+    const place = (v, wt) => {
       if (v.startsWith('/')) return { f: gitPathRel(v, '.', root), via: dotsViaLink(v, '.', root) };
       if (!wt) { cut('layout'); return { f: null, via: false }; }
       return { f: gitPathRel(v, wt, root), via: dotsViaLink(v, wt, root) };
     };
-    if (m.hooksPaths.length > WATCH_MAX_GIT_VALUES || m.fsmonitors.length > WATCH_MAX_GIT_VALUES) cut('many');
-    for (const v of m.hooksPaths.slice(-WATCH_MAX_GIT_VALUES).reverse()) {
-      const { f, via } = place(v);
-      if (f && (via || linked(f, false))) cut('layout');
-      if (f && !out.moduleHookDirs.includes(f)) out.moduleHookDirs.push(f);
+    for (const wt of wts) {
+      for (const v of hooksPaths.slice(-WATCH_MAX_GIT_VALUES).reverse()) {
+        const { f, via } = place(v, wt);
+        if (f && (via || linked(f, false))) cut('layout');
+        if (f && !out.moduleHookDirs.includes(f)) out.moduleHookDirs.push(f);
+      }
+      for (const v of fsmonitors.slice(-WATCH_MAX_GIT_VALUES).reverse()) {
+        const { f, via } = place(v, wt);
+        if (f && (via || linked(f, false))) cut('layout');
+        if (f && !out.fsmonitor.includes(f)) out.fsmonitor.push(f);
+      }
     }
-    for (const v of m.fsmonitors.slice(-WATCH_MAX_GIT_VALUES).reverse()) {
-      const { f, via } = place(v);
-      if (f && (via || linked(f, false))) cut('layout');
-      if (f && !out.fsmonitor.includes(f)) out.fsmonitor.push(f);
-    }
+  };
+  for (const [gd, m] of mods) {
+    if (m.worktree !== null && dotsViaLink(m.worktree, gd, root)) cut('layout');
+    resolveFor(m.hooksPaths, m.fsmonitors, m.worktree !== null ? [gitPathRel(m.worktree, gd, root)] : m.wts);
   }
+  // the root's own config, read by the work trees of nested linked worktrees too: its relative values against each (its
+  // own, the root, was done above)
+  resolveFor(hooksPaths.filter((v) => !v.startsWith('/')), fsmonitors.filter((v) => !v.startsWith('/')), rootWts);
   // git's legacy remote definitions (a URL, or a program in one): remotes/ and branches/ of every git folder
   for (const g of [...out.gitdirs, ...out.moduleGitDirs]) out.remoteDirs.push(`${g}/remotes`, `${g}/branches`);
   // a hook folder (or a remotes/ or branches/) that is a link, or with a link anywhere in it — folders of it too, up to
