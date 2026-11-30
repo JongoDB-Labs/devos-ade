@@ -6,6 +6,21 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.0] - 2026-11-30
+
+### Added
+
+- **Gemini CLI works with your organisation's Gemini Code Assist.** Settings › Claude Code › More settings has a new
+  field, "Gemini Code Assist project": the Google Cloud project ID of your organisation's Gemini Code Assist (Standard
+  or Enterprise). Organisation accounts that sign in with Google need it. Gemini CLI then uses it in the Terminal, on
+  the Code page and in Chat. A change takes effect at Gemini CLI's next start, within seconds: nothing restarts and no
+  shell ends. A `GOOGLE_CLOUD_PROJECT` you export in a Terminal shell still wins. It is empty by default;
+  `./stack config set GEMINI_CODE_ASSIST_PROJECT` sets it too, asking for the value. (JON-1663)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.87.1] - 2026-11-30
 
 ### Fixed
