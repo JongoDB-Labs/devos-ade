@@ -3309,7 +3309,23 @@ continued line, a comment after a value, more than 5,000 lines: what git's own r
 an include that names a file outside the folder, a submodule folder it cannot read or name (submodules are followed
 8 levels deep, `modules/` within `modules/`, names with spaces and `/` included, 16 in all) — it says so, and the cards
 say that not every file could be checked, and why, in the code container's words (once on its own, then on every
-card) — never a silent cut — when a turn starts (before
+card) — never a silent cut. JON-449 closed these gaps of the list: a path that goes through a link and then `..`
+(`lnk/../x`: git opens it above the link's target, not above the link) is taken as the plain path it reads as *and*
+said (include, layout) — never as resolved; a `gitdir:` line is read as git reads it, a space at either end part of the
+folder's name (said when there is one); an include behind a link whose target is not there yet is said (config); git's
+legacy `remotes/` and `branches/` (a remote's URL, or a program in one) are watched in every git folder; a submodule's
+own `core.hooksPath` and `core.fsmonitor` are watched, against its work tree (its `core.worktree`; said when there is
+none to resolve a relative one by); a link anywhere in a hooks folder, in the folders of it too (4 deep, 512
+entries), is said; and repositories nested in the folder — a `.git` folder, a `.git` file naming a git folder
+(`--separate-git-dir`) or a bare repository's shape — have their config, hooks, attributes, `remotes/` and `branches/`
+watched like a submodule's (at most 3,000 folders looked into, 8 deep, 16 repositories and submodules in all; folders
+dependency managers and builds fill — `node_modules`, `vendor`, `target`, `dist`, `build`, virtual environments and
+caches — are not entered: a repository there is not seen). The Workspace's own list does not look for them (each
+project is its own root). Accept edits never calls a path in or of a nested repository plain (`nested-repo`), and
+reads a `gitdir:` file's folder the same way the list does — it is a detector, as ever. The answer of `project.settings`
+is measured in bytes with its rows: when the rows alone would pass the 4 MiB frame, the other tools' part (then Claude
+Code's) is left out of the rows, says `too many files to list` and is not verifiable (its hash is still that of its
+whole rows) — never a frame error, never a short list shown as whole. The lists are taken when a turn starts (before
 its first prompt is sent, ≤ 5 s) and when it ends; the code container compares the two (and the end of the last turn
 with the start of the next: a background command, the terminal, you) and decides what changed and why it matters —
 from the path, or for git's own files only the sandbox can place (a gitdir, a hooks path, an include, an fsmonitor

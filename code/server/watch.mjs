@@ -48,7 +48,7 @@ export const WATCH = Object.freeze([
 ].map((w) => ({ ...w, why: WHY[w.kind] })));
 // Where git's own files are this time is only known in the sandbox (a gitdir file, core.hooksPath, include.path,
 // core.fsmonitor): bn-coded names these kinds for paths no pattern above has; why they matter is still said here.
-const DYNAMIC = ['git-hooks', 'git-hook', 'git-config', 'fsmonitor'];
+const DYNAMIC = ['git-hooks', 'git-hook', 'git-config', 'fsmonitor', 'git-dir'];
 /** A path this list may name: relative, one line, no "." or ".." part. */
 export const safeRel = (p) => typeof p === 'string' && p.length > 0 && p.length <= 1024 && !p.startsWith('/') &&
   !/[\x00-\x1f\x7f\\]/.test(p) && p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
