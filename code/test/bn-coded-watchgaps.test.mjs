@@ -442,3 +442,14 @@ test('S4: a common git folder shared by several work trees: its relative core.ho
   const re = await sens(E);
   for (const p of ['a/hk/pre-commit', 'b/hk/pre-commit']) assert.ok(paths(re).includes(p), `${p}: ${paths(re).join(' ')}`);
 });
+
+test('S5: a submodule\'s git folder with core.worktree, shared by a linked worktree of the submodule: its hooksPath is watched in each work tree', async () => {
+  const D = project();
+  put(D, '.git/modules/x/HEAD', 'ref: x\n');
+  put(D, '.git/modules/x/config', '[core]\n\tworktree = ../../../x\n\thooksPath = hk\n');
+  put(D, '.git/modules/x/worktrees/xw/commondir', '../..\n'); put(D, '.git/modules/x/worktrees/xw/HEAD', 'ref: x\n');
+  put(D, 'xw/.git', 'gitdir: ../.git/modules/x/worktrees/xw\n');
+  put(D, 'x/hk/pre-commit'); put(D, 'xw/hk/pre-commit');
+  const r = await sens(D);
+  for (const p of ['x/hk/pre-commit', 'xw/hk/pre-commit']) assert.ok(paths(r).includes(p), `${p}: ${paths(r).join(' ')}`);
+});

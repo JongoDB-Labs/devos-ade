@@ -6861,7 +6861,7 @@ function gitLayout(root = WS_ROOT, fresh = false) {
   };
   for (const [gd, m] of mods) {
     if (m.worktree !== null && dotsViaLink(m.worktree, gd, root)) cut('layout');
-    resolveFor(m.hooksPaths, m.fsmonitors, m.worktree !== null ? [gitPathRel(m.worktree, gd, root)] : m.wts);
+    resolveFor(m.hooksPaths, m.fsmonitors, m.worktree !== null ? [gitPathRel(m.worktree, gd, root), ...m.wts.filter((w) => w !== null)] : m.wts);   // (core.worktree names one work tree: the linked ones that share the folder count too)
   }
   // the root's own config, read by the work trees of nested linked worktrees too: its relative values against each (its
   // own, the root, was done above)
