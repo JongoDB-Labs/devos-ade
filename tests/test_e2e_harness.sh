@@ -339,6 +339,26 @@ test_e2e_ports_an_old_hold_of_a_stack_still_there_is_never_taken_over() {
   assert_eq "$d $(cat "$PORT_HELD/18865/project")" "18867 bne2e-hs0671a"
 }
 
+test_e2e_ports_two_takeovers_of_one_old_hold_at_once_never_share_it() {
+  # (JON-1624: the sweep's reference and its candidate, set up at once, both found the last release's old hold on 18780
+  # and both took it over: each removed the other's; the second Caddy failed "port is already allocated", 0.85.1a)
+  AVOID_PORTS=" "; PORT_HELD="$(mktemp -d)/held"
+  port_in_use() { return 1; }
+  docker() { :; }
+  CHOSEN=' '; PROJECT=bne2e-sw0850a; o=""; pick_port o 18780
+  touch -t 2001010000 "$PORT_HELD/18780"
+  nested="$(mktemp)"; : > "$nested.go"
+  # (while the first asks Docker whether that project is gone, the second takes the same hold over)
+  docker() {
+    if [ -e "$nested.go" ]; then
+      rm -f "$nested.go"
+      ( CHOSEN=' '; PROJECT=bne2e-sw0851a-ref; r=""; pick_port r 18780; printf '%s\n' "$r" > "$nested" ) > /dev/null 2>&1
+    fi
+  }
+  CHOSEN=' '; PROJECT=bne2e-sw0851a; c=""; pick_port c 18780
+  assert_eq "$(cat "$nested") $c $(cat "$PORT_HELD/18780/project")" "18780 18781 bne2e-sw0851a-ref"
+}
+
 test_e2e_ports_eight_lanes_set_up_at_once_hold_disjoint_port_sets() {
   AVOID_PORTS=" 80 443 4000 8765 "; PORT_HELD="$(mktemp -d)/held"
   port_in_use() { return 1; }

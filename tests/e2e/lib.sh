@@ -381,11 +381,21 @@ hold_port() { # hold_port P -> 0 when project PROJECT holds P now (a new entry, 
   if mkdir "$d" 2>/dev/null; then printf '%s\n' "$PROJECT" > "$d/project"; return 0; fi
   # (its own: held afresh — a lane named the same in every run, bne2e-hostegress, would otherwise keep an entry of an
   # earlier run, over an hour old, that a lane set up minutes later takes over: two stacks on one port)
-  [ "$(cat "$d/project" 2>/dev/null)" = "$PROJECT" ] && { touch "$d" 2>/dev/null || true; return 0; }
+  local old rc=1
+  old="$(cat "$d/project" 2>/dev/null)"
+  [ "$old" = "$PROJECT" ] && { touch "$d" 2>/dev/null || true; return 0; }
   [ -n "$(find "$d" -maxdepth 0 -mmin +60 2>/dev/null)" ] || return 1
-  port_holder_gone "$(cat "$d/project" 2>/dev/null)" || return 1
-  rm -f "$d/project"; rmdir "$d" 2>/dev/null; mkdir "$d" 2>/dev/null || return 1
-  printf '%s\n' "$PROJECT" > "$d/project"
+  port_holder_gone "$old" || return 1
+  # (one project takes an old hold over: under a folder made atomically, the hold read again first — two stacks set up
+  # at once both found it old and both took it, each removing the other's, JON-1624; a folder left by one that died
+  # there only keeps this one port from being taken over)
+  mkdir "$d.taking" 2>/dev/null || return 1
+  if [ "$(cat "$d/project" 2>/dev/null)" = "$old" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
+    rm -f "$d/project"; rmdir "$d" 2>/dev/null
+    mkdir "$d" 2>/dev/null && printf '%s\n' "$PROJECT" > "$d/project" && rc=0
+  fi
+  rmdir "$d.taking" 2>/dev/null
+  return "$rc"
 }
 port_holder_gone() { # port_holder_gone PROJECT -> 0 when Docker has no container of that project (none named: gone)
   local ids
