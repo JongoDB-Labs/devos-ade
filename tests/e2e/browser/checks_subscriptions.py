@@ -77,9 +77,9 @@ def settings_row(ctx):
     for words in ("Your AI subscriptions", "Codex", "Grok Build", "Check again", "DevOS ADE never opens it", "./stack subscriptions"):
         expect(words in text, f"the row lacks {words!r}")
     # two rows for each Chat model — the terminal's and the Code page's sign-in, and Chat's own — none for the others
-    for t in ("claude", "codex", "copilot", "grok"):
+    for t in ("claude", "codex", "gemini", "copilot", "grok"):
         expect(page.locator(f"#set-subscriptions li[data-tool={t}] [data-where=chat]").count() == 1, f"{t}: no Chat row")
-    for t in ("cursor", "gemini"):
+    for t in ("cursor",):
         expect(page.locator(f"#set-subscriptions li[data-tool={t}] [data-where=chat]").count() == 0, f"{t}: a Chat row")
     # (each tool's card: its accounts with their own Sign in / Sign out / Rename / Remove, Add an account; Chat says one account a tool)
     expect(page.locator("#set-subscriptions [data-act=subscriptions-account-add]").count() >= 1, "no Add an account… in the cards")
@@ -186,14 +186,14 @@ def chat_embed(ctx):
     expect(all(vals.get(f"tool:{t}") is False for t in TOOLS), f"the tools are not all offered: {opts}")
     # as Chat models: each the catalog offers as one — one not signed in for Chat (its own sign-in, apart from the
     # terminal's) as "Sign in for Chat…", Claude greyed (its switch off), Copilot, which cannot say, listed; Cursor (no
-    # switch that turns its tools off) and Gemini CLI (not yet: JON-1424) not Chat models
-    for t in ("codex", "grok"):
+    # switch that turns its tools off) not a Chat model; Gemini CLI (JON-1424) one, as Codex
+    for t in ("codex", "grok", "gemini"):
         expect(vals.get(f"signin:{t}") is False, f"{t}: no 'Sign in for Chat…' entry: {opts}")
     # (greyed out: a choice that goes where it is turned on — catalog/setup-links.tsv)
     expect(vals.get("setup:claude-plan-off:claude") is False and "model:plan-claude" not in vals,
            f"Claude as a Chat model is not a link to its switch (its switch off): {opts}")
     expect(vals.get("model:plan-copilot") is False, f"Copilot as a Chat model is not listed: {opts}")
-    expect(vals.get("as-model:gemini") is True and vals.get("as-model:cursor") is True, f"Gemini CLI or Cursor offered as a Chat model: {opts}")
+    expect(vals.get("as-model:cursor") is True and "as-model:gemini" not in vals, f"Cursor offered as a Chat model, or Gemini CLI not: {opts}")
     # Sign in for Chat…: choosing it moves nothing (a menu's change never does); its button goes to Settings' row for
     # it, its command shown, its Sign in focused
     page.select_option("#answers-chat", "signin:codex")

@@ -1676,7 +1676,7 @@ setTimeout(() => { console.log("timeout"); process.exit(0); }, 20000);'
     docker exec "$sc" sh -c 'touch ~/.codex/.bn-e2e-chat-mark' >/dev/null 2>&1
     homes="$(docker exec "$sc" sh -c 'test -e ~/.bn-e2e-home-mark && echo terminal-home-seen; test -e ~/.codex/.bn-e2e-codex-mark && echo codex-shared; test -e ~/.config/devos-ade && echo terminal-config-seen; true' 2>&1 | tr '\n' ' ')"
     homes="$homes$(docker exec "$tc" sh -c 'test -e ~/.codex/.bn-e2e-chat-mark && echo chat-codex-seen; true' 2>&1 | tr '\n' ' ')"
-    own="$(docker exec "$sc" sh -c 'for d in ~/.claude-subscription ~/.codex ~/.copilot ~/.grok; do test -d "$d" -a -w "$d" && stat -c "%u:%a" "$d"; done' 2>&1 | tr '\n' ' ')"
+    own="$(docker exec "$sc" sh -c 'for d in ~/.claude-subscription ~/.codex ~/.copilot ~/.gemini ~/.grok; do test -d "$d" -a -w "$d" && stat -c "%u:%a" "$d"; done' 2>&1 | tr '\n' ' ')"
     docker exec "$tc" sh -c 'rm -f ~/.bn-e2e-home-mark ~/.codex/.bn-e2e-codex-mark' >/dev/null 2>&1
     docker exec "$sc" sh -c 'rm -f ~/.codex/.bn-e2e-chat-mark' >/dev/null 2>&1
     uid="$(get_env TERMINAL_UID)"; uid="${uid:-10104}"
@@ -1696,7 +1696,7 @@ send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'e2e', title: 
 setTimeout(() => { console.log('timeout'); p.kill(); process.exit(0); }, 30000);
 JS
 )"
-    if [ "$(printf '%s' "$mounts" | tr -d ' ')" = 00 ] && [ -z "$names" ] && [ -z "$homes" ] && [ "$own" = "$uid:700 $uid:700 $uid:700 $uid:700 " ] \
+    if [ "$(printf '%s' "$mounts" | tr -d ' ')" = 00 ] && [ -z "$names" ] && [ -z "$homes" ] && [ "$own" = "$uid:700 $uid:700 $uid:700 $uid:700 $uid:700 " ] \
       && printf '%s' "$chat_refuses" | grep "not in Chat's sandbox" >/dev/null \
       && printf '%s' "$term_refuses" | grep "run in their own sandbox" >/dev/null \
       && printf '%s' "$codex_cfg" | grep '"shell":false,"exec":false,"web":"disabled","mcp":{},"apps":false,"plugins":false' >/dev/null; then
@@ -1711,6 +1711,18 @@ JS
     docker exec "$sc" subscriptions logout codex >/dev/null 2>&1 || true
     if said="$(signin_link "$sc" codex 'auth\.openai\.com/codex/device')"; then record subscriptions signin-codex-chat PASS "$(( $(now) - t0 ))" "Codex's own sign-in, for Chat, in Chat's sandbox: printed its link${said:+ $said}; ended there, never completed"
     else record subscriptions signin-codex-chat FAIL "$(( $(now) - t0 ))" "no device link in two tries: $said"; fi
+    # Gemini CLI is a Chat model with no tool (JON-1424): bn-coded's own argument list and environment for one of Chat's
+    # conversations, a stand-in model on the container's loopback, a hostile user settings file (discovery command, MCP
+    # server, hooks, a full tools.core in a throwaway GEMINI_CLI_HOME) and a forced call to each of the shell, write_file,
+    # read_file and web_fetch tools: 0 tools offered, no tool_call or permission request over ACP, no side effect
+    t0="$(now)"
+    said="$(docker exec -i "$sc" timeout 300 python3 - < "$HERE/gemini-chat-lock.py" 2>&1 | tail -n 3 | tr '\n' ' ' | cut -c1-600)"
+    if printf '%s' "$said" | grep -E '(^| )OK [0-9]+ model requests, 0 tools offered' >/dev/null; then record subscriptions chat-gemini-no-tools PASS "$(( $(now) - t0 ))" "$said"
+    else record subscriptions chat-gemini-no-tools FAIL "$(( $(now) - t0 ))" "${said:-no answer}"; fi
+    # (its own Login with Google, for Chat, in Chat's sandbox: a link, never completed)
+    t0="$(now)"
+    if said="$(signin_link "$sc" gemini 'accounts\.google\.com')"; then record subscriptions signin-gemini-chat PASS "$(( $(now) - t0 ))" "Gemini CLI's own Login with Google, for Chat, in Chat's sandbox: printed its link${said:+ $said}; ended there, never completed"
+    else record subscriptions signin-gemini-chat FAIL "$(( $(now) - t0 ))" "no Google link in two tries: $said"; fi
   else record subscriptions chat-sandbox SKIP 0 "needs the Code page (Chat's sandbox)"; fi
   # claude-sub: the image's claude without the stack's variables (a stand-in in the workspace prints its environment)
   ws="$(get_env TERMINAL_WORKSPACE)"; t0="$(now)"
