@@ -1589,6 +1589,10 @@ def chat_devos_look(ctx):
                 page.evaluate("() => { const i = document.querySelector('iframe[data-app=chat]'); i.src = i.src; }")
                 fl = page.frame_locator("iframe[data-app=chat]")
                 fl.locator("#chat-input").wait_for(timeout=45000)
+                # (the shot is of Chat set up: its model picker names the selected model, as checks_voice.SETTLED
+                # waits for; 501e shot four of six before the model list came, a greeting and no picker)
+                settled = fl.locator("#model-selector-model-button[aria-label^='Selected model:']")
+                settled.wait_for(timeout=30000)
                 f = frame_of(page, "chat")
                 f.wait_for_function(f"() => document.documentElement.classList.contains('{theme}')", timeout=15000)
                 r = f.evaluate(LOOK_JS)
@@ -1607,6 +1611,8 @@ def chat_devos_look(ctx):
                 expect(not bad, f"{theme} {w}: below 4.5:1 {bad}")
                 shown = fl.locator("#chat-input")
                 pw_expect(shown).to_be_visible()
+                pw_expect(settled).to_be_visible()
+                page.wait_for_timeout(500)
                 shot(page, f"chat-devos-look-{theme}-{w}")
                 out.append(f"{theme} {w}: text {r['text_on_page']:.1f} muted {r['muted_on_page']:.1f} accent {r['accent_on_page']:.1f} button {r['white_on_button']:.1f}")
     finally:
