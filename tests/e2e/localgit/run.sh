@@ -57,6 +57,7 @@ export STACK_DIR="$W" ENV_FILE="$S/env" STATE_DIR="$S/state"
 cd "$W" || exit 2
 # shellcheck disable=SC1091
 . lib/common.sh; . lib/ports.sh; . lib/portal.sh; . lib/models.sh; . lib/commands.sh; . lib/prices.sh
+. "$HERE/helpers.sh"   # (csp_frames_only, new_token: unit-tested in tests/test_e2e_harness.sh)
 cleanup() {
   docker rm -f "$P-portal-stub" "$P-remote" "$P-mclient" "$P-git-restore" >/dev/null 2>&1
   _LG_PROFILE=1 dc down -v --remove-orphans >/dev/null 2>&1
@@ -84,7 +85,7 @@ else fail "the services start healthy ($(tail -n 5 "$S/up.log" | tr '\n' ' '))";
 localgit_ensure_admin && pass "the owner account is made" || fail "the owner account is made"
 check "it is a site admin named devos" "$(_lg_forgejo admin user list 2>/dev/null | awk 'NR > 1 { print $2 " admin=" $5 }')" "devos admin=true"
 localgit_ensure_admin && pass "made again: idempotent (the password set again)" || fail "made again"
-tok="$(_lg_forgejo admin user generate-access-token --username devos --token-name e2e --scopes "$LOCALGIT_TOKEN_SCOPES" --raw 2>/dev/null | tail -n 1 | tr -d '\r')"
+tok="$(new_token _lg_forgejo admin user generate-access-token --username devos --scopes "$LOCALGIT_TOKEN_SCOPES")"
 check "a repository-scoped token is made (40 characters)" "${#tok}" 40
 # the portal's Git search token (JON-979): ./stack's own function makes it, read-only; the server accepts it for the two searches
 # and refuses it for a change (the token goes to curl on stdin as a header line, never on a command line)
@@ -152,7 +153,8 @@ case "$known" in "200 "[1-9]*) pass "(control) a peer that knows the secret name
 check "no container but Caddy's and Forgejo's has the name in its environment" "$(docker ps -q --filter "label=com.docker.compose.project=$P" | while read -r c; do docker inspect -f '{{.Name}} {{range .Config.Env}}{{println .}}{{end}}' "$c" | grep -l "$ssoh" >/dev/null 2>&1 && docker inspect -f '{{.Name}}' "$c"; done | sort | tr '\n' ' ')" "/$P-caddy-1 /$P-forgejo-1 "
 login="$(curl -s -m 10 -D "$S/login.hdr" -H "Host: $host" "http://127.0.0.1:$PORT/devos/e2e-one")"
 printf '%s' "$login" | grep -q 'Forgejo' && pass "its pages are Forgejo's" || fail "its pages are Forgejo's"
-tr -d '\r' < "$S/login.hdr" | grep -qi '^content-security-policy: frame-ancestors http://'"$P"'.localhost:'"$PORT"'$' && pass "framed by the portal only (CSP frame-ancestors)" || fail "framed by the portal only ($(grep -i 'content-security-policy' "$S/login.hdr" | head -n 1))"
+csp_frames_only "http://$P.localhost:$PORT" < "$S/login.hdr" && pass "framed by the portal only (CSP frame-ancestors)" \
+  || fail "framed by the portal only ($(grep -i 'content-security-policy' "$S/login.hdr" | tr -d '\r' | tr '\n' '|' | cut -c1-300))"
 grep -qi '^x-frame-options' "$S/login.hdr" && fail "no X-Frame-Options left" || pass "no X-Frame-Options left"
 other="$(curl -s -m 10 -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/user/login")"
 printf '%s' "$other" | grep -q 'Forgejo' && fail "another Host name never reaches Forgejo" || pass "another Host name never reaches Forgejo (the unknown-host route)"
@@ -234,7 +236,7 @@ docker cp "$S/remote" "$P-remote:/certs" >/dev/null 2>&1
 docker start "$P-remote" >/dev/null 2>&1 || fail "the stand-in remote starts"
 for i in $(seq 1 60); do docker exec "$P-remote" curl -ksf https://localhost:3000/api/healthz >/dev/null 2>&1 && break; sleep 1; done
 docker exec "$P-remote" forgejo admin user create --admin --username rem --email rem@example.com --password 'Rem9-0123456789abcdef' --must-change-password=false >/dev/null 2>&1
-rtok="$(docker exec "$P-remote" forgejo admin user generate-access-token --username rem --token-name m --scopes all --raw 2>/dev/null | tail -n 1 | tr -d '\r')"
+rtok="$(new_token docker exec "$P-remote" forgejo admin user generate-access-token --username rem --scopes all)"
 check "the stand-in remote has an account and a token" "${#rtok}" 40
 docker exec "$P-remote" curl -ks -H "Authorization: token $rtok" -H 'Content-Type: application/json' -d '{"name":"copy","private":true}' https://localhost:3000/api/v1/user/repos >/dev/null 2>&1
 docker cp "$S/remote/tls.crt" "$(dc ps -q forgejo):/var/lib/gitea/remote-ca.pem" >/dev/null 2>&1

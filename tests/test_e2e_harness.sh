@@ -1570,3 +1570,47 @@ test_e2e_browser_net_gives_the_linux_browser_a_network_of_its_own_and_cleans_up(
   _relay_done || rc=1
   return "$rc"
 }
+
+# --- the local git server's e2e (tests/e2e/localgit/helpers.sh, JON-1146) ---
+test_localgit_csp_frames_only_reads_the_policy_not_the_line() {
+  . "$STACK_DIR/tests/e2e/localgit/helpers.sh"
+  local o=http://e2e-localgit.localhost:18080 r=''
+  for h in "Content-Security-Policy: frame-ancestors $o" \
+           "content-security-policy:   frame-ancestors   $o ;  " \
+           "content-security-policy: default-src 'none'; frame-ancestors $o/" \
+           "content-security-policy: frame-ancestors $o https://x.example
+content-security-policy: frame-ancestors $o"; do
+    printf 'HTTP/1.1 200 OK\r\n%s\r\n\r\n' "$h" | csp_frames_only "$o" && r="${r}y" || r="${r}n"
+  done
+  for h in "content-security-policy: frame-ancestors $o https://x.example" \
+           "content-security-policy: frame-ancestors *" \
+           "content-security-policy: frame-ancestors 'none'" \
+           "content-security-policy: default-src 'self'" \
+           "x-frame-options: DENY" \
+           "content-security-policy: frame-ancestors http://e2e-localgit.localhost:18081"; do
+    printf 'HTTP/1.1 200 OK\r\n%s\r\n\r\n' "$h" | csp_frames_only "$o" && r="${r}y" || r="${r}n"
+  done
+  assert_eq "$r" "yyyynnnnnn"
+}
+
+test_localgit_new_token_tries_again_with_a_new_name_and_says_why() {
+  . "$STACK_DIR/tests/e2e/localgit/helpers.sh"
+  S="$(mktemp -d)"; LG_TOKEN_PAUSE=0
+  mint() { # (Forgejo's command, stand-in: no answer twice, then a token; each call is logged: it runs in a pipeline)
+    printf '%s\n' "$*" >> "$S/calls"
+    [ "$(wc -l < "$S/calls")" -ge 3 ] && { printf 'warning line\n0123456789abcdef0123456789abcdef01234567\n'; return 0; }
+    echo "database is locked" >&2; return 1
+  }
+  tok="$(new_token mint admin user generate-access-token --username devos 2> "$S/said")"
+  names="$(awk '{ for (i = 1; i <= NF; i++) if ($i == "--token-name") print $(i + 1) }' "$S/calls" | sort -u | wc -l | tr -d ' ')"
+  assert_eq "$tok $(wc -l < "$S/calls" | tr -d ' ') $names $(grep -c 'database is locked' "$S/said")" \
+    "0123456789abcdef0123456789abcdef01234567 3 3 2"
+}
+
+test_localgit_new_token_gives_up_after_its_tries_with_nothing() {
+  . "$STACK_DIR/tests/e2e/localgit/helpers.sh"
+  S="$(mktemp -d)"; LG_TOKEN_PAUSE=0; LG_TOKEN_TRIES=4
+  mint() { printf 'x\n' >> "$S/calls"; printf 'not-a-token\n'; return 0; }
+  rc=0; tok="$(new_token mint admin 2>/dev/null)" || rc=$?
+  assert_eq "[$tok] $rc $(wc -l < "$S/calls" | tr -d ' ')" "[] 1 4"
+}
