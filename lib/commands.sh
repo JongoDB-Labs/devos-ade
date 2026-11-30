@@ -318,8 +318,11 @@ $img
   done
 }
 _missing_candidates() {
+  # (this install's own builds, <project>/NAME:local, are never downloaded: as update_pull_refs and `dc pull
+  # --ignore-buildable` leave them out — every one, LM Studio's included, without a list to keep in step)
+  local p; p="$(project_name)"
   { dc config --images 2>/dev/null; compose_refs < "$STACK_DIR/compose.yaml" 2>/dev/null; } | awk '!seen[$0]++' | while IFS= read -r img; do
-    case "$img" in '' | */shared-mcp:local | */portal:local | */stt:local | */caddy-dns:local | */terminal:local | */terminal-egress:local | */code:local | */open-webui:local | */litellm:local) continue ;; esac
+    case "$img" in '' | "$p"/*:local) continue ;; esac
     printf '%s\n' "$img"
   done
 }

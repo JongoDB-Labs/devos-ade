@@ -152,6 +152,21 @@ test_missing_images_skips_local_builds_and_present_images() {
   assert_eq "$(missing_images | tr '\n' ' ')" "ghcr.io/berriai/litellm:1.105.0 ghcr.io/open-webui/open-webui:v9-slim@sha256:$(printf '%064d' 0) "
 }
 
+# Every image a compose file of this checkout names with the :local tag is one this install builds (LM Studio's only once
+# it is installed): setup never downloads one — a release that added lmstudio:local without it failed every setup (JON-971)
+test_missing_images_never_downloads_any_local_build() {
+  local refs
+  refs="$(for f in "$STACK_DIR"/compose.yaml "$STACK_DIR"/compose.*.yaml; do [ -f "$f" ] && compose_refs < "$f"; done | grep ':local$' | sort -u)"
+  [ "$(printf '%s\n' "$refs" | grep -c .)" -ge 10 ] || fail "too few :local images found in the compose files: $refs"
+  assert_contains "$refs" "/lmstudio:local"
+  dc() { printf '%s\n' "$refs"; }
+  compose_refs() { printf '%s\n' "$refs"; }
+  assert_eq "$(_missing_candidates)" ""
+  # (an image of another project tagged :local is not this install's build: still a candidate)
+  dc() { printf 'someone/else:local\n'; }; compose_refs() { :; }
+  assert_eq "$(_missing_candidates)" "someone/else:local"
+}
+
 test_ensure_images_announces_size_and_pulls_only_missing() {
   missing_images() { printf 'ghcr.io/berriai/litellm:1.105.0\nghcr.io/open-webui/open-webui:v0.12.0-slim\n'; }
   docker() { echo "docker $*" >> "$TMP/calls"; }
