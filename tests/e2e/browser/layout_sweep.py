@@ -22,7 +22,7 @@ the second in cyan). layout-allowlist.json lists the reviewed findings that are 
   findings.json   [{sig, check, kind, allowed, why, a, b, detail, first, seen, widths, heights, themes, states, shot}]
   summary.txt     counts by check and the findings not allowed
   shots/          one PNG per finding
-  notes.json      states not reached, states a resize ended
+  notes.json      states not reached, states a resize ended, a layout not put back
 
 Run inside the e2e suite's Playwright container (ui-sweep.sh, checks_layout.py) or anywhere with Python Playwright:
   python3 layout_sweep.py --origin URL --password-file F [--code URL] [--mock URL] [--mode fast|full] [--out DIR]
@@ -905,9 +905,9 @@ def code_states(prefix):
                 esc(p)
                 code_fresh(p, base, path)
         # the terminal panel (the chrome around its frame). The page keeps it open or closed for each of its layouts, and
-        # below 1100 px it is laid out as on a tablet, a desktop window too: opened where that layout has it closed, and
-        # closed there again afterwards, so what follows sees both layouts as they were (JON-1744: opened at the widest
-        # width only, the panel was never measured in a desktop window 800 to 1080 px wide)
+        # below 1100 px it is laid out as on a tablet, a desktop window too: opened where the layout in use has it closed,
+        # and closed there again afterwards, so the states that follow see that layout as it was (JON-1744: opened at the
+        # widest width only, the panel was never measured in a desktop window 800 to 1080 px wide)
         t = p.get_by_test_id("toggle-terminal")
         if device != "phone" and t.count() and t.first.is_visible():
             t.first.click()
@@ -922,13 +922,23 @@ def code_states(prefix):
             yield f"{prefix}-terminal-panel", "[data-testid=terminal]", terminal
             if opened:
                 was = p.viewport_size
-                p.set_viewport_size(opened[0])
-                S.settle(p)
-                if t.first.get_attribute("aria-pressed") == "true":
+                pressed = ("(on) => { const b = document.querySelector('[data-testid=toggle-terminal]'); "
+                           "return !!b && (b.getAttribute('aria-pressed') === 'true') === on; }")
+                try:
+                    # (the button as the page shows it once laid out for that width, then closed; the page sends its
+                    # layouts to the backend 600 ms after a change)
+                    p.set_viewport_size(opened[0])
+                    S.settle(p)
+                    p.wait_for_function(pressed, arg=True, timeout=5000)
                     t.first.click()
-                    p.wait_for_timeout(400)
-                p.set_viewport_size(was)
-                S.settle(p)
+                    p.wait_for_function(pressed, arg=False, timeout=5000)
+                    p.wait_for_timeout(800)
+                except PwError as e:
+                    S.note("restore failed", f"{prefix}-terminal-panel ({device}): not closed again at {opened[0]['width']}x"
+                           f"{opened[0]['height']}: {str(e).splitlines()[0][:160]}")
+                finally:
+                    p.set_viewport_size(was)
+                    S.settle(p)
         # Customize (JON-946): a header with a handle and an eye on every widget, the tray under the top bar; then the
         # left dock stacked; then Explorer hidden (in the tray). Reset and Done afterwards: nothing is kept
         c = p.get_by_test_id("customize-layout")

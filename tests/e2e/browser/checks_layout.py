@@ -134,12 +134,13 @@ def layout_no_overlap(ctx):
     res = layout_sweep.run(ctx.browser, cfg)
     bad = layout_sweep.write(out, res)
     lost = [n for n in res["notes"] if n["what"] == "state not reached"]
-    cut = [n for n in res["notes"] if n["what"] == "state ended by a resize"]
+    cut = [n for n in res["notes"] if n["what"] in ("state ended by a resize", "restore failed")]
     expect(res["counts"].get("measurements", 0) > 0, "nothing was measured: " + "; ".join(n["detail"] for n in res["notes"][:3]))
     # (a state the check could not reach is a gap in what it covers: said, and a failure; so is one that a resize ended at
-    # a width, not measured there — JON-1744: the Code page's terminal panel, in a desktop window 1024 px wide)
+    # a width, not measured there — JON-1744: the Code page's terminal panel, in a desktop window 1024 px wide — and a
+    # layout the sweep changed and could not put back, which the states and checks after it would see)
     expect(not lost, "state(s) not reached: " + "; ".join(n["detail"] for n in lost)[:600])
-    expect(not cut, "state(s) a resize ended, not measured at every width: " + "; ".join(n["detail"] for n in cut)[:600])
+    expect(not cut, "state(s) not measured at every width, or not put back: " + "; ".join(f"{n['what']}: {n['detail']}" for n in cut)[:600])
     expect(not bad, f"{len(bad)} layout finding(s) not in layout-allowlist.json: "
            + "; ".join(f"{f['check']}: {f['detail']} at {f['widths'][0]}–{f['widths'][-1]} px ({f['states'][0]})" for f in bad[:4])
            + (" …" if len(bad) > 4 else "") + " — browser/layout/summary.txt and shots/")
