@@ -6,6 +6,24 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.7] - 2026-12-01
+
+### Tests
+
+- **Bedrock's guessed inference profiles are now checked against real boto3.** When your AWS key may not list
+  Bedrock's inference profiles, Browse models guesses each one's id, asks AWS about it, and stops asking at the first
+  refusal. Every release now runs the stack's own Bedrock list in LiteLLM's image, with no network and a made-up key,
+  against a stand-in Bedrock (`tests/e2e/fake-bedrock.py`). Three cases are checked:
+  - the key may list the profiles;
+  - it may only ask about one by its id: a guess is confirmed, the global profile tried next, or the model left out;
+  - it may do neither: the guess is shown as a guess.
+  Before, only a hand-written stand-in for boto3 tried this, so a wrong call name or parameter could not be caught.
+  No AWS key is used, and nothing is sent outside the container. (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.6] - 2026-12-01
 
 ### Fixed
