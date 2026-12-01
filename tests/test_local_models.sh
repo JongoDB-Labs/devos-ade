@@ -1035,6 +1035,7 @@ test_cancel_deletes_an_unfinished_download_of_devos_ade_s_own_ollama_but_never_a
   assert_contains "$(cat "$(local_job_file)")" '"state":"cancelled"'
   assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
   assert_eq "$(_ol_left)" "sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  [ ! -e "$(local_dir)/pull.digests" ]                                     # (nothing left to delete later)
   # Cancel while it runs: the same
   : > "$OLB/sha256-$A-partial"; : > "$OLB/sha256-$A-partial-0"
   ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
@@ -1044,6 +1045,27 @@ test_cancel_deletes_an_unfinished_download_of_devos_ade_s_own_ollama_but_never_a
   assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
   assert_eq "$(_ol_left)" "sha256-$W sha256-$U-partial sha256-$U-partial-0 "
   ! local_job_running
+  # Paused, resumed, and cancelled before Ollama names a layer again (Resume's pull.log starts over): the layers the
+  # paused pull named are still known, and their parts go
+  : > "$OLB/sha256-$A-partial"; : > "$OLB/sha256-$A-partial-0"
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop pause >/dev/null 2>&1; wait "$bg"
+  curl() { case "$*" in *api/version*) return 0 ;; *api/pull*) printf '{"status":"pulling manifest"}\n'; sleep 30; return 0 ;; esac; return 7; }
+  ( local_resume ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F manifest "$(local_dir)/pull.log" >/dev/null 2>&1'
+  ! grep -F "$A" "$(local_dir)/pull.log" >/dev/null
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
+  assert_eq "$(_ol_left)" "sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  # a download cancelled before Ollama named any layer: nothing is known, so nothing is said to be deleted
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F manifest "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled. Ollama keeps anything that had arrived."'
 }
 test_cancel_never_touches_an_ollama_of_yours_and_on_linux_deletes_in_the_container() {
   _ol_parts_env
@@ -1052,7 +1074,16 @@ test_cancel_never_touches_an_ollama_of_yours_and_on_linux_deletes_in_the_contain
   local bg=$!
   _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
   local_stop cancel >/dev/null 2>&1; wait "$bg"
-  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled."'
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled. Ollama keeps anything that had arrived."'
+  assert_eq "$(_ol_left)" "sha256-$A-partial sha256-$A-partial-0 sha256-$A-partial-1 sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  # DevOS ADE's Ollama installed, but what answers is an Ollama of yours (it got the pull): the same
+  mkdir -p "$(rt_dir ollama)"; echo 0.40.18 > "$(rt_dir ollama)/installed"
+  rt_kind() { echo agent; }; rt_state() { echo external; }
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled. Ollama keeps anything that had arrived."'
   assert_eq "$(_ol_left)" "sha256-$A-partial sha256-$A-partial-0 sha256-$A-partial-1 sha256-$W sha256-$U-partial sha256-$U-partial-0 "
   # DevOS ADE's own on Linux: the parts are deleted inside its container, the digests as arguments (never a whole blob)
   mkdir -p "$(rt_dir ollama)"; echo 0.40.18 > "$(rt_dir ollama)/installed"
@@ -1060,7 +1091,6 @@ test_cancel_never_touches_an_ollama_of_yours_and_on_linux_deletes_in_the_contain
   dc() { case "$*" in "ps -q ollama") echo 0123456789ab ;; esac; }
   docker() { printf '%s\n' "$*" >> "$TMP/ol-docker.log"; }
   : > "$TMP/ol-docker.log"
-  local_stop cancel >/dev/null 2>&1   # (the cancelled job: nothing running, its pull.log still names the layers)
   ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
   bg=$!
   _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
@@ -1076,7 +1106,7 @@ test_cancel_never_touches_an_ollama_of_yours_and_on_linux_deletes_in_the_contain
   bg=$!
   _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
   local_stop cancel >/dev/null 2>&1; wait "$bg"
-  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled."'
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled. Ollama keeps anything that had arrived."'
 }
 test_a_stop_asked_before_the_download_starts_stops_it_there() {
   _lm_env; _fake_apply; VET_REASON=''; unset FAKE_DL_SHA FAKE_CFG FAKE_DL_SLOW; _fake_mlx
