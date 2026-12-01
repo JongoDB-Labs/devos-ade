@@ -6,6 +6,37 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.10] - 2026-12-01
+
+### Fixed
+
+- **Start git here no longer fails because another project is being pushed.** The sandbox makes one git change at a
+  time. When DevOS ADE was pushing another project to your local git server at that moment, Start git here, Connect a
+  git repository and New project with "keep" on failed with an error, and the new project was then not kept. `git init`
+  now waits for the other change, up to 30 seconds. If the sandbox is still busy after that, it says "busy: another git
+  change is on its way" instead of a bad-request error. (JON-1841)
+- **A llama.cpp, LM Studio or vLLM download no longer ends on its own if a file finishes as its size is read.** While
+  a download runs, DevOS ADE adds up the sizes of the files that have arrived. A file renamed in the moment its size
+  was read gave an empty size, and the sum then ended the download's own process: the download went on, but nothing
+  registered the model. A size that cannot be read now counts as 0. This was found by reading the code, not seen
+  happening. (JON-1854)
+- **With nightly backups off, the background helper no longer does the automatic update's work twice per loop.** It
+  wrongly took "nightly backups off" as "a backup just ran", and worked out the automatic update's state again on
+  every loop. When an update runs is unchanged. (JON-1855)
+
+### Tests
+
+- The llama.cpp, LM Studio, vLLM, MLX and local-models end-to-end scripts run their downloads, Pause and Resume the
+  way `./stack` runs them, stopping at the first error. (JON-1854)
+- Checks in the middle of unit tests that could never fail now do: 129 negative checks, 18 chains of checks, and 4
+  pattern checks that macOS's bash 3.2 never stops at. This found JON-1855 and one wrong test. (JON-1854, JON-1856)
+- The browser suite keeps the reason a failed request gave, the body of every 4xx or 5xx answer, and says it in the
+  failure line. A journey reports its final error check together with its own failed steps. (JON-1841)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.9] - 2026-12-01
 
 ### Fixed
