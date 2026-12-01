@@ -147,7 +147,7 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
   reloadPollMs, reloadMaxMs, maxBufferedBytes = LIMITS.wsMaxBufferedBytes, maxSocketAgeMs = LIMITS.wsMaxAgeHours * 3600000, broker: brokerOpts = {},
   allowBypass = false, allowAuto = false, sandbox = {}, watch = true, gitHosts = null, openBroker = null, gitConnect = null, gitApps = {}, gitOAuthDelay = null,
   projects = null, imports = null, setup = null, spawnAgent = null, agentStore = null, planAllowed = false, subsStatus = null, userPrefs = null,
-  keepSweepMs = SWEEP_MS, autoProjectMs = null, autoProjectIdleMs = null, titles = false, titleMaker = null }) {
+  keepSweepMs = SWEEP_MS, autoProjectMs = null, autoProjectIdleMs = null, titles = false, titleMaker = null, gitInitWaitMs }) {
   if (!/^[0-9a-f]{32,}$/.test(secret || '')) throw new Error('CODE_PROXY_SECRET missing or weak (32+ hex characters)');
   const want = Buffer.from(secret);
   const proxied = (req) => {
@@ -284,7 +284,7 @@ export function createServer({ secret, query, spawn, call, distDir = path.join(H
       shortTitles: () => proj().shortTitles(), removedRoots: () => proj().removedRoots(), notices: () => proj().notices(), dismissNotice: (id) => proj().dismissNotice(id), localgit: (id) => proj().localgit(id),
       writeSummary: (o) => proj().writeSummary(o) },
     autoScan: autoProjectMs === null ? null : () => auto().scan(),
-    reloadPollMs, reloadMaxMs, log: logger,
+    reloadPollMs, reloadMaxMs, gitInitWaitMs, log: logger,
     settingsKnown: (id) => trust.known(id), agentStore: agents, plan: () => planAllowed === true,
     planAccounts: async () => ((await subs()).tools?.claude?.accounts ?? []).map((a) => a.name) });
   // rootFor(v) -> the project a request names (?project= or {project}): its {id, rel, abs} from the records — never a

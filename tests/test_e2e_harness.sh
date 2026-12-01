@@ -1757,3 +1757,77 @@ PY
   python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" run "$TMP/fb-asks-again.py" us-east-1 > "$TMP/fb-runs2.jsonl" 2> "$TMP/fb-run2.log"
   assert_eq "$(python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" check "$TMP/fb-runs2.jsonl" | cut -f1-2 | tr '\t\n' ': ')" "PASS:listed PASS:unlisted FAIL:sealed "
 }
+
+test_e2e_a_refused_fetch_says_why_and_a_journey_says_it_with_its_own_steps() {
+  # JON-1841: a 400 of Start git here was said as "400 POST …/git-init" alone: a fetch's body was read only for a 5xx; and
+  # csp_clean's error hid the journey's own steps.
+  # (Recorder and Journey, taken out of checks_browser.py and checks_journeys.py with ast: the modules only import in the
+  # suite's container; the secret is a stand-in.)
+  cat > "$TMP/rec.py" <<'PY'
+import __future__, ast, json, re, sys, tempfile
+from pathlib import Path
+def cls(path, name, ns):
+    node = next(n for n in ast.parse(open(path, encoding="utf-8").read()).body if isinstance(n, ast.ClassDef) and n.name == name)
+    exec(compile(ast.Module([node], []), path, "exec", flags=__future__.annotations.compiler_flag), ns)
+    return ns[name]
+def check(ok, what):
+    if not ok:
+        print("FAIL", what); sys.exit(1)
+net = Path(tempfile.mkdtemp())
+Recorder = cls(sys.argv[1] + "/checks_browser.py", "Recorder",
+               {"json": json, "re": re, "NET": net, "NETWORK_CHANGED": [0], "redact": lambda s: str(s).replace("sk-stand-in-0123", "***")})
+class Req:
+    def __init__(self, method, kind): self.method, self.resource_type = method, kind
+class Resp:
+    reads = 0
+    def __init__(self, status, url, body, kind="fetch", method="POST"):
+        self.status, self.url, self.request, self.body = status, url, Req(method, kind), body
+    def text(self):
+        Resp.reads += 1
+        if isinstance(self.body, Exception): raise self.body
+        return self.body
+rec = Recorder("t")
+rec._resp(Resp(400, "http://code.x/api/projects/p_1/git-init", json.dumps({"error": "busy: another git change is on its way"})))
+check(rec.events[0].get("body", "").startswith('{"error"'), f"read when the response comes, not when saved: {rec.events}")
+rec._resp(Resp(404, "http://code.x/missing.css", "nope", kind="stylesheet", method="GET"))
+check(Resp.reads == 1 and "body" not in rec.events[1], "only a fetch's body is read")
+rec._resp(Resp(502, "http://portal.x/api/chat", "upstream   LiteLLM\n said no to sk-stand-in-0123"))
+rec._resp(Resp(500, "http://code.x/api/gone", RuntimeError("Target page, context or browser has been closed")))
+rec._resp(Resp(200, "http://code.x/api/ok", "{}"))
+probs = rec.problems()
+check(len(probs) == 4, probs)
+# a secret across the cut at 300 characters is redacted before the cut, never left as a piece of itself
+rec2 = Recorder("t2")
+rec2._resp(Resp(400, "http://code.x/api/a", "x" * 290 + " sk-stand-in-0123 tail"))
+check("sk-stand" not in rec2.events[0]["body"] and "***" in rec2.events[0]["body"], rec2.events[0]["body"][-30:])
+check(probs[0] == "400 POST http://code.x/api/projects/p_1/git-init (busy: another git change is on its way)", probs)
+check(probs[1] == "404 GET http://code.x/missing.css", probs)
+check(probs[2] == "502 POST http://portal.x/api/chat (upstream LiteLLM said no to ***)", probs)
+check(probs[3] == "500 POST http://code.x/api/gone", probs)
+# an allow pattern is matched without the reason, an anchored one too
+left = rec.problems(allow=[r"^400 POST \S+/git-init$"])
+check(len(left) == 3 and left[0].startswith("404 GET"), left)
+rec.save()
+text = (net / "t.jsonl").read_text()
+lines = [json.loads(x) for x in text.splitlines()]
+check(lines[3]["body"] == "(unavailable: RuntimeError)" and "***" in lines[2]["body"] and "sk-stand-in" not in text, lines)
+# a journey says csp_clean's errors with its own steps, never instead of them
+def csp_clean(page, rec, allow=()):
+    raise AssertionError("CSP violations [], errors ['400 POST …/git-init (busy: another git change is on its way)']")
+def expect(ok, msg):
+    if not ok:
+        raise AssertionError(msg)
+j = cls(sys.argv[1] + "/checks_journeys.py", "Journey", {"csp_clean": csp_clean, "expect": expect})("journey-x")
+j.step(False, "Start git here did not lead to keeping it")
+j.clean(None, None)
+m = ""
+try:
+    j.done("ok")
+except AssertionError as e:
+    m = str(e)
+check("2 step(s)" in m and "Start git here did not lead" in m and "busy: another git change" in m, m)
+print("ok")
+PY
+  python3 -I "$TMP/rec.py" "$STACK_DIR/tests/e2e/browser" > "$TMP/out" 2>&1 || { cat "$TMP/out" >&2; return 1; }
+  assert_contains "$(cat "$TMP/out")" "ok"
+}

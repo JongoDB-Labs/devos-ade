@@ -21,7 +21,7 @@ const SECRET = 'ef'.repeat(16);
 const calls = [];
 const S = { app: crypto.randomUUID(), ws: crypto.randomUUID(), nested: crypto.randomUUID(), etc: crypto.randomUUID(), up: crypto.randomUUID(), rel: crypto.randomUUID(),
   ssh: crypto.randomUUID(), old: crypto.randomUUID() };
-const state = { folders: {}, real: {}, check: 'ok', sessions: null, settings: {}, trash: null };
+const state = { folders: {}, real: {}, check: 'ok', sessions: null, settings: {}, trash: null, initBusy: 0 };
 const row = (id, cwd, extra = {}) => ({ id, mtimeMs: 1_700_000_000_000, size: 10, firstPrompt: `in ${cwd}`, ...(cwd === undefined ? {} : { cwd }), ...extra });
 // a folder's own settings as the sandbox reports them: state.settings[folder] is a fixture, or a list of them (each
 // call takes the next: what a sandbox changes between two looks)
@@ -71,7 +71,8 @@ const answers = {
     { id: 'fedcba9876543210', source: 'npm', name: 'x', command: 'x', window: null, startedAt: 1, state: 'running', root: '../etc' }] } }),
   'terminal.window': (req) => ({ result: { ok: true, window: req.root ? path.basename(req.root) : 'workspace', id: '@9' } }),
   'terminal.resume': (req) => ({ result: { ok: true, window: `resume-${req.id.slice(0, 8)}` } }),
-  'git.init': () => ({ result: { ok: true } }),
+  // (state.initBusy: that many refusals first, as bn-coded refuses a second git change while one runs: an automatic push)
+  'git.init': () => (state.initBusy-- > 0 ? Promise.reject(new SandboxError('busy: another git change is on its way', 'refused')) : { result: { ok: true } }),
   // Export to Files: the zip passes through onStdout, never held whole (state.zip: 'over' / 'busy' refuse, 'half' fails half way)
   'fs.zip': async (req, opts) => {
     const meta = { files: 2, bytes: 11, via: 'git', skippedLinks: 1, skippedOther: 0, cap: req.max, over: state.zip === 'over' };
@@ -97,7 +98,7 @@ let srv, base, store;
 before(async () => {
   const dist = stubDist('bnpjdist');
   store = new Projects({ dir: tmp('bnpjstate') });
-  srv = createServer({ secret: SECRET, query, spawn: () => {}, call, distDir: dist, logger: () => {}, projects: store });
+  srv = createServer({ secret: SECRET, query, spawn: () => {}, call, distDir: dist, logger: () => {}, projects: store, gitInitWaitMs: 3000 });
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.server.address().port}`;
   fs.rmSync(dist, { recursive: true, force: true });
@@ -618,6 +619,25 @@ test('a trust recorded before v0.21.1 (no epoch): not applied, said as recheck â
   fs.writeFileSync(file, JSON.stringify(v3));
   assert.equal((await req('DELETE', `/api/projects/${id}`)).status, 200);
   delete state.settings[W];
+});
+
+test('git init refused as busy (one git change at a time in the sandbox: an automatic push of another project) is asked again, then 429 in our words (JON-1841)', async () => {
+  try {
+    const inits = () => calls.filter((c) => c.op === 'git.init').length;
+    state.initBusy = 3;
+    let n = inits();
+    let r = await req('POST', `/api/projects/${app.id}/git-init`);
+    assert.deepEqual([r.status, r.json], [200, { ok: true }], 'Start git here waits for the other change');
+    assert.equal(inits() - n, 4, 'three refusals, then git init');
+    // (never a 400: nothing was wrong with the request; still busy after the wait (3 s here, 30 s by default): 429, as the Git panel's changes say it)
+    state.initBusy = Infinity;
+    n = inits();
+    const t0 = Date.now();
+    r = await req('POST', `/api/projects/${app.id}/git-init`);
+    assert.deepEqual([r.status, r.json], [429, { error: 'busy: another git change is on its way' }]);
+    assert.ok(Date.now() - t0 >= 2000 && Date.now() - t0 < 8000, `${Date.now() - t0} ms`);
+    assert.ok(inits() - n >= 2, `asked again: ${inits() - n}`);
+  } finally { state.initBusy = 0; }
 });
 
 test('a project\'s terminal, git init; removal: the record only, its folder into the trash only when named again and idle', async () => {

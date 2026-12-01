@@ -98,8 +98,14 @@ export const CARRY_CHARS = QUOTE_MAX;
 // a Git panel read refused as busy: asked again up to GIT_READ_TRIES times, GIT_READ_WAIT_MS apart (about 3 s in all)
 export const GIT_READ_TRIES = 12;
 const GIT_READ_WAIT_MS = 250;
+// a git init the sandbox refused as busy (it runs one git change at a time: an automatic push of another project, the
+// keeper's snapshot) is asked again for up to GIT_INIT_WAIT_MS, GIT_INIT_STEP_MS apart. It only ever runs in a folder that
+// is no repository yet (one that became one meanwhile: 409, as before), so a later try does just what was asked, and Start
+// git here or a new project's keeping does not fail because a push happened to run (JON-1841). Then 429, in gitCall's words
+export const GIT_INIT_WAIT_MS = 30000;
+const GIT_INIT_STEP_MS = 500;
 export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, reloadMaxMs = 10000, log = () => {}, settingsKnown = () => null,
-  agentStore = null, plan = () => false, planAccounts = async () => [], autoScan = null }) {
+  agentStore = null, plan = () => false, planAccounts = async () => [], autoScan = null, gitInitWaitMs = GIT_INIT_WAIT_MS }) {
   const AUTO_WAIT_MS = 4000;
   const need = (v, what) => { if (v === null) throw new HttpError(400, `bad ${what}`); return v; };
   const okPath = (v) => short(v, 4096);
@@ -1232,14 +1238,19 @@ export function makeApi({ call, sessions, projects = null, reloadPollMs = 1000, 
   }
   // Connect a git repository: a project's folder made a repository (git init: no template, the first branch main)
   async function projectGitInit(root) {
-    try {
-      await call({ op: 'git.init', repo: root?.rel ?? '' }, { timeoutMs: 30000 });
-    } catch (e) {
-      if (unknownOp(e)) throw new HttpError(501, 'the sandbox is older than this Code page: ./stack up restarts it');
-      if (e instanceof SandboxError && e.kind === 'refused' && /already/.test(e.message)) throw refused(409, e, HttpError);
-      throw e;
+    const until = Date.now() + gitInitWaitMs;
+    for (;;) {
+      try {
+        await call({ op: 'git.init', repo: root?.rel ?? '' }, { timeoutMs: 30000 });
+        return { ok: true };
+      } catch (e) {
+        if (unknownOp(e)) throw new HttpError(501, 'the sandbox is older than this Code page: ./stack up restarts it');
+        if (e instanceof SandboxError && e.kind === 'refused' && /already/.test(e.message)) throw refused(409, e, HttpError);
+        if (!(e instanceof SandboxError && e.kind === 'refused' && /^busy/.test(e.message))) throw e;
+        if (Date.now() + GIT_INIT_STEP_MS > until) throw new HttpError(429, 'busy: another git change is on its way');
+        await new Promise((r) => { setTimeout(r, GIT_INIT_STEP_MS); });
+      }
     }
-    return { ok: true };
   }
 
   /** resumeAccount(id, asked) -> the account a session is resumed on: the one it ran on (accountOf), whether or not the page

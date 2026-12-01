@@ -37,7 +37,6 @@ class Recorder:
 
     def __init__(self, name: str):
         self.name, self.events = name, []
-        self._bodies = []   # (event, response) of each 5xx fetch: its body is read when the record is saved
 
     def attach(self, page):
         page.on("response", self._resp)
@@ -56,23 +55,35 @@ class Recorder:
 
     def _resp(self, r):
         e = {"t": "resp", "status": r.status, "method": r.request.method, "url": r.url, "type": r.request.resource_type}
-        # (a 5xx of a fetch: its body says which upstream failed and how — the portal's 502s name LiteLLM's answer —
-        # read when the record is saved, not here inside Playwright's event dispatch; the events themselves stay plain
-        # JSON, which some checks search)
-        if r.status >= 500 and r.request.resource_type in ("fetch", "xhr"):
-            self._bodies.append((e, r))
         self.events.append(e)
+        # (a 4xx or 5xx of a fetch: its body says why — the sandbox's refusal, which upstream failed and how (the portal's
+        # 502s name LiteLLM's answer). A 400 of Start git here lost its reason because only a 5xx's body was read (JON-1841).
+        # Read now, while the page surely has it, rather than when the record is saved (Playwright 1.55 allows the read in
+        # this handler: tried in the suite's image). Redacted before it is cut, so no secret is cut past its pattern.
+        # Appended first, so the events keep their order while the read waits; they stay plain JSON, which checks search)
+        if r.status >= 400 and r.request.resource_type in ("fetch", "xhr"):
+            try:
+                e["body"] = redact(r.text()[:4000])[:300]
+            except Exception as x:  # noqa: BLE001 — (the page gone, the body not kept: said, never a failure of the check)
+                e["body"] = f"(unavailable: {type(x).__name__})"
+
+    @staticmethod
+    def _why(e) -> str:
+        """' (reason)': what a refused or failed fetch's body says (its JSON "error", else its first words); '' for none"""
+        b = e.get("body")
+        if not b or b.startswith("(unavailable"):
+            return ""
+        try:
+            j = json.loads(b)
+            w = j.get("error") if isinstance(j, dict) else None
+        except ValueError:
+            w = None
+        return f" ({' '.join(str(w if isinstance(w, str) and w else b).split())[:200]})"
 
     def mark(self, label: str):
         self.events.append({"t": "mark", "label": label})
 
     def save(self):
-        for e, r in self._bodies:
-            try:
-                e["body"] = r.text()[:300]
-            except Exception as x:   # (the page gone, the body no longer kept)
-                e["body"] = f"(unavailable: {type(x).__name__})"
-        self._bodies = []
         with (NET / f"{self.name}.jsonl").open("w", encoding="utf-8") as f:
             for e in self.events:
                 f.write(redact(json.dumps(e)) + "\n")
@@ -80,8 +91,9 @@ class Recorder:
     def problems(self, host_filter: str | None = None, allow=(), start: int = 0, end: int | None = None) -> list[str]:
         """4xx/5xx responses, failed requests (not mere aborts), console errors and page errors — optionally only for
         URLs containing host_filter, and only among events[start:end]. allow: regexes of 'STATUS METHOD URL' / message
-        strings that are expected. Chrome's own "Failed to load resource: … status of N" console line for an allowed
-        (or filtered-out) response is dropped with it."""
+        strings that are expected (matched without the reason below). Chrome's own "Failed to load resource: … status of N"
+        console line for an allowed (or filtered-out) response is dropped with it. A 4xx/5xx fetch's line ends with what
+        its body said, in brackets."""
         out, excused = [], {}
         for e in self.events[start:end]:
             if e["t"] == "resp" and e["status"] >= 400:
@@ -103,7 +115,7 @@ class Recorder:
             if m and excused.get(int(m.group(1)), 0) > 0:
                 excused[int(m.group(1))] -= 1
                 continue
-            out.append(redact(s)[:300])
+            out.append(redact(s + self._why(e))[:400] if e["t"] == "resp" else redact(s)[:300])
         return out
 
     def responses(self, pattern: str):

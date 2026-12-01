@@ -48,6 +48,14 @@ class Journey:
         (self.seen if ok else self.problems).append(said)
         return ok
 
+    def clean(self, page, rec, allow=()):
+        """csp_clean as a step: its errors are said with the steps that did not work, never instead of them (JON-1841: a 400
+        at the end hid whether Start git here had worked)"""
+        try:
+            csp_clean(page, rec, allow)
+        except AssertionError as e:
+            self.step(False, str(e))
+
     def done(self, ok_text):
         expect(not self.problems, f"{self.name}: {len(self.problems)} step(s) did not work as a user expects: " + " | ".join(self.problems))
         return ok_text
@@ -277,7 +285,7 @@ def code_to_git(ctx):
         shot(page, "j1-5-push-now")
         st, _ = wait_repo(ctx, J1, "/contents/second.txt?ref=main", 30)
         j.step(st == 200, f"second.txt is not on the server after Push now (HTTP {st})")
-        csp_clean(page, rec)
+        j.clean(page, rec)
     finally:
         try:
             for sid in sids:
@@ -389,7 +397,7 @@ def terminal_folder_to_git(ctx):
         c = Code.on(page, rec, goto=False)   # (a reload takes the page's test hooks away: put back)
         gone = not any(x["root"] == J2 for x in c.api("GET", "/api/projects")["json"]["projects"])
         j.step(gone, f"{J2} was added again after Remove from Code")
-        csp_clean(page, rec)
+        j.clean(page, rec)
     finally:
         try:
             _drop_projects(c, (J2, J4))
@@ -469,7 +477,7 @@ def code_terminal_commit(ctx):
         j.step("term.txt" in text and msg in text, f"the Git tab's page of {owner}/{J3} does not show term.txt with the commit {msg!r}")
         shot(gp, "j3-4-git-tab")
         gp.close()
-        csp_clean(page, rec)
+        j.clean(page, rec)
     finally:
         try:
             _drop_projects(c, (J3,))

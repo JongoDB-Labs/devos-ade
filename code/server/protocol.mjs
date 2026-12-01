@@ -116,7 +116,8 @@
 //                                           still runs in its own folder); "ws": back to the Workspace
 //   POST   /api/projects/ID/terminal       {ok, window} — a new window of the terminal in its folder
 //   POST   /api/projects/ID/git-init       {ok} — Connect a git repository: its folder made a repository (git init,
-//                                           no template); 409 it is one already
+//                                           no template); 409 it is one already; the sandbox busy with another git
+//                                           change (an automatic push): asked again for up to 30 s, then 429
 //   GET    /api/projects/ID/settings       {project, path, state, hash, trustedAt, files: [{name, type, size, target}],
 //                                           summary: {hooks, allow, ask, deny, defaultMode, directories, env, commands,
 //                                           mcp, mcpServers, other, notes, complete, missing}} — its own
