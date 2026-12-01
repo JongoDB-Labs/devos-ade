@@ -1000,6 +1000,84 @@ test_cancel_deletes_an_unfinished_mlx_download_running_or_paused_but_never_a_who
   assert_contains "$(local_stop pause 2>&1)" "No download is running"
   ! ( local_stop stop ) >/dev/null 2>&1
 }
+# A stand-in Ollama whose pull names two layers (W, whole already, and A, arriving) and then takes its time; OLB: the
+# blobs folder of DevOS ADE's own Ollama on a Mac, with A's unfinished part, W whole, and U's part (a layer of no pull here)
+_ol_parts_env() {
+  _lm_env; _fake_dmr off; _fake_apply
+  export LOCAL_PARTS_SETTLE_S=0
+  A="$(printf 'a%.0s' $(seq 64))"; W="$(printf 'b%.0s' $(seq 64))"; U="$(printf 'c%.0s' $(seq 64))"
+  curl() {
+    case "$*" in
+      *api/version*) return 0 ;;
+      *api/pull*) printf '{"status":"pulling manifest"}\n{"status":"pulling %s","digest":"sha256:%s","total":500,"completed":500}\n{"status":"pulling %s","digest":"sha256:%s","total":105000000,"completed":5000000}\n' \
+                    "${W:0:12}" "$W" "${A:0:12}" "$A"; sleep 30; return 0 ;;
+    esac
+    return 7
+  }
+  OLB="$(rt_dir ollama)/models/blobs"; mkdir -p "$OLB"
+  : > "$OLB/sha256-$A-partial"; : > "$OLB/sha256-$A-partial-0"; : > "$OLB/sha256-$A-partial-1"
+  : > "$OLB/sha256-$W"; : > "$OLB/sha256-$U-partial"; : > "$OLB/sha256-$U-partial-0"
+}
+_ol_left() { (cd "$OLB" && ls | sort | tr '\n' ' '); }
+test_cancel_deletes_an_unfinished_download_of_devos_ade_s_own_ollama_but_never_a_whole_blob_or_another_s_part() {
+  _ol_parts_env
+  mkdir -p "$(rt_dir ollama)"; echo 0.40.18 > "$(rt_dir ollama)/installed"
+  rt_kind() { echo agent; }; rt_state() { echo running; }   # (DevOS ADE's own, on a Mac)
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  local bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  # Pause keeps what arrived (Resume continues from it)
+  local_stop pause >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" '"state":"paused"'
+  assert_eq "$(_ol_left)" "sha256-$A-partial sha256-$A-partial-0 sha256-$A-partial-1 sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  # Cancel of the paused one: A's part goes; W (whole) and U's part (no layer of this pull) stay
+  local_stop cancel >/dev/null 2>&1
+  assert_contains "$(cat "$(local_job_file)")" '"state":"cancelled"'
+  assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
+  assert_eq "$(_ol_left)" "sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  # Cancel while it runs: the same
+  : > "$OLB/sha256-$A-partial"; : > "$OLB/sha256-$A-partial-0"
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
+  assert_eq "$(_ol_left)" "sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  ! local_job_running
+}
+test_cancel_never_touches_an_ollama_of_yours_and_on_linux_deletes_in_the_container() {
+  _ol_parts_env
+  # An Ollama of yours (not DevOS ADE's install): its files are never touched, and nothing is said to be deleted
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  local bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled."'
+  assert_eq "$(_ol_left)" "sha256-$A-partial sha256-$A-partial-0 sha256-$A-partial-1 sha256-$W sha256-$U-partial sha256-$U-partial-0 "
+  # DevOS ADE's own on Linux: the parts are deleted inside its container, the digests as arguments (never a whole blob)
+  mkdir -p "$(rt_dir ollama)"; echo 0.40.18 > "$(rt_dir ollama)/installed"
+  rt_kind() { echo container; }; rt_state() { echo running; }
+  dc() { case "$*" in "ps -q ollama") echo 0123456789ab ;; esac; }
+  docker() { printf '%s\n' "$*" >> "$TMP/ol-docker.log"; }
+  : > "$TMP/ol-docker.log"
+  local_stop cancel >/dev/null 2>&1   # (the cancelled job: nothing running, its pull.log still names the layers)
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  : > "$TMP/ol-docker.log"
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" "Cancelled: what had arrived was deleted."
+  assert_contains "$(cat "$TMP/ol-docker.log")" "exec 0123456789ab sh -c"
+  assert_contains "$(cat "$TMP/ol-docker.log")" " sh 0 $W $A"   # (the settle time, then the layers in the order Ollama named them)
+  assert_not_contains "$(cat "$TMP/ol-docker.log")" "$U"
+  # its container not running: nothing to reach, and nothing is said to be deleted
+  dc() { :; }
+  ( local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 ) >/dev/null 2>&1 &
+  bg=$!
+  _wait_for '[ -s "$(local_dl_pid_file)" ] && grep -F "$A" "$(local_dir)/pull.log" >/dev/null 2>&1'
+  local_stop cancel >/dev/null 2>&1; wait "$bg"
+  assert_contains "$(cat "$(local_job_file)")" '"message":"Cancelled."'
+}
 test_a_stop_asked_before_the_download_starts_stops_it_there() {
   _lm_env; _fake_apply; VET_REASON=''; unset FAKE_DL_SHA FAKE_CFG FAKE_DL_SLOW; _fake_mlx
   launchctl() { echo "$*" >> "$TMP/launchctl.log"; MLX_UP=1; return 0; }

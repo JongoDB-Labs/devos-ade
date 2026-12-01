@@ -1460,11 +1460,42 @@ _local_kill_tree() {
   case "$1" in '' | *[!0-9]*) return 0 ;; esac
   pkill "-$2" -P "$1" 2>/dev/null || true; kill "-$2" "$1" 2>/dev/null || true
 }
-# _local_discard RUNTIME REPO — an unfinished MLX, llama.cpp or LM Studio download's files deleted: never a model this
-# stack has whole (that is Remove's; llama.cpp and LM Studio: another quantization of the same repo keeps its files, only
-# this one's parts go). Docker Model Runner and Ollama keep their own unfinished parts.
+# _local_ollama_parts_rm — DevOS ADE's own Ollama: the unfinished parts of the layers its last pull named deleted (pull.log,
+# where Ollama streams each layer's digest; a part is sha256-HEX-partial and its sha256-HEX-partial-N records, never a
+# whole blob), and again LOCAL_PARTS_SETTLE_S seconds later (an Ollama that is just stopping writes its records once
+# more). An Ollama of yours is never touched. 1: not DevOS ADE's, or its container is not running (nothing deleted)
+_local_ollama_parts_rm() {
+  local ds d c b p s="${LOCAL_PARTS_SETTLE_S:-2}"
+  declare -F rt_installed >/dev/null && rt_installed ollama || return 1
+  ds="$(grep -oE '"digest":"sha256:[0-9a-f]{64}"' "$(local_dir)/pull.log" 2>/dev/null | sed 's/.*sha256:\([0-9a-f]*\)"/\1/' | awk '!seen[$0]++' | tr '\n' ' ')" || ds=''
+  case "$s" in '' | *[!0-9]*) s=2 ;; esac
+  if [ "$(rt_kind ollama)" = container ]; then
+    c="$(dc ps -q ollama 2>/dev/null | head -n 1)" || c=''
+    [ -n "$c" ] || return 1
+    [ -n "$ds" ] || return 0
+    # shellcheck disable=SC2086  # one digest a word (each is 64 hex characters)
+    docker exec "$c" sh -c 's="$1"; shift; cd /root/.ollama/models/blobs || exit 0; for p in 1 2; do for d in "$@"; do rm -f -- "sha256-$d-partial" "sha256-$d-partial-"*; done; [ "$p" = 2 ] || sleep "$s"; done' \
+      sh "$s" $ds >/dev/null 2>&1 || return 1
+  else
+    [ "$(rt_state ollama)" != external ] || return 1
+    b="$(rt_dir ollama)/models/blobs"
+    [ -n "$ds" ] || return 0
+    for p in 1 2; do
+      for d in $ds; do rm -f -- "$b/sha256-$d-partial" "$b/sha256-$d-partial-"*; done
+      [ "$p" = 2 ] || sleep "$s"
+    done
+  fi
+}
+# _local_discard RUNTIME REPO — an unfinished download's files deleted: never a model this stack has whole (that is
+# Remove's; llama.cpp and LM Studio: another quantization of the same repo keeps its files, only this one's parts go).
+# Ollama: DevOS ADE's own only (_local_ollama_parts_rm). Docker Model Runner keeps its own unfinished parts. 1: nothing
+# could be deleted (an Ollama of yours, or one not reachable)
 _local_discard() {
-  case "$1" in mlx | llamacpp | lmstudio | vllm) valid_hf_repo "$2" || return 0 ;; *) return 0 ;; esac
+  case "$1" in
+    mlx | llamacpp | lmstudio | vllm) valid_hf_repo "$2" || return 0 ;;
+    ollama) _local_ollama_parts_rm; return $? ;;
+    *) return 0 ;;
+  esac
   local d n h b
   if [ "$1" = mlx ]; then d="$(local_mlx_repo_dir "$2")"; else d="$(rt_dir "$1")/hub/models--${2//\//--}"; fi
   if [ -n "$(local_registry_rows | awk -F'\t' -v r="$2" -v t="$1" '$1 == t && tolower($3) == tolower(r)')" ]; then
@@ -1482,9 +1513,10 @@ _local_stopped() {
   if [ "$op" = pause ]; then
     _local_job paused "$repo" "$quant" "$done_b" "$total" "Paused at $(_local_size "$done_b")$([ "$total" -gt 0 ] 2>/dev/null && echo " of $(_local_size "$total")"). Resume continues from there."
   else
-    _local_discard "$rt" "$repo"
     local gone=""   # (not a case inside "$(…)": bash 3.2 ends the substitution at a pattern's ")")
-    case "$rt" in mlx | llamacpp | lmstudio | vllm) gone=": what had arrived was deleted" ;; esac
+    if _local_discard "$rt" "$repo"; then
+      case "$rt" in mlx | llamacpp | lmstudio | vllm | ollama) gone=": what had arrived was deleted" ;; esac
+    fi
     _local_job cancelled "$repo" "$quant" 0 "$total" "Cancelled$gone."
   fi
   rm -f "$(local_dir)/job.pid"

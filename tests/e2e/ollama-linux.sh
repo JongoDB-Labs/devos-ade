@@ -20,7 +20,8 @@
 #      restarted by Docker; Home's and Settings' row counts it (status/runtimes.json), Activity has Docker's restart of
 #      the ollama container (lib/health.sh, container-health.json), and the model is still there
 #   8  Stop, then Start: stopped and its port closed, then running and answering again; Activity says both
-#   9  a second download cancelled part-way: cancelled, the model not listed, LOCAL_MODELS unchanged
+#   9  a second download cancelled part-way: cancelled, saying what arrived was deleted; 5 s later Ollama has no unfinished
+#      part left (JON-1848) and every whole blob it had before is still there; the model not listed, LOCAL_MODELS unchanged
 #  10  Remove deletes the model: Ollama no longer lists it, LOCAL_MODELS is empty
 #  11  Uninstall deletes the containers, the models' volume and its folder (Ollama's image stays, as Uninstall leaves it)
 # What the host needs: Linux, Docker with Compose, about 9 GB of disk for Ollama's image (none when it is there already)
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:?--repo ORG/NAME}"; shift 2 ;;
     --quant) QUANT="${2:?--quant Q}"; shift 2 ;;
     --out) OUT="${2:?--out DIR}"; shift 2 ;;
-    -h | --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (tests/e2e/ollama-linux.sh --help)" >&2; exit 2 ;;
   esac
 done
@@ -247,6 +248,9 @@ else fail "8 Stop: state $S1, port $A1; Start: state $(rt_state ollama), answers
 # --- 9. Cancel part-way ---
 say "downloading $REPO's Q4_K_M and cancelling it part-way"
 M0="$(get_env LOCAL_MODELS)"
+# blobs -> Ollama's blob files, one a line; WHOLE0: the whole ones before (a cancel deletes unfinished parts only)
+blobs() { docker exec "$(oc)" sh -c 'ls /root/.ollama/models/blobs' 2>/dev/null; }
+WHOLE0="$(blobs | grep -v -- '-partial' | sort)"
 ( LOCAL_POLL_S=0.2 local_pull "$REPO" Q4_K_M --tools no ) > "$WORK/cancel.log" 2>&1 &
 PULL=$!; CAT=0
 for _ in $(seq 1 1500); do
@@ -258,9 +262,13 @@ done
 if [ "$CAT" -gt 0 ]; then ( local_stop cancel ) >> "$WORK/cancel.log" 2>&1; fi
 wait "$PULL" 2>/dev/null || true
 CID="$(printf 'hf.co/%s:Q4_K_M' "$REPO" | tr 'A-Z' 'a-z')"
-if [ "$CAT" -gt 0 ] && [ "$(job state)" = cancelled ] && ! tags | grep -Fix "$CID" >/dev/null && [ "$(get_env LOCAL_MODELS)" = "$M0" ]; then
-  ok "9 cancelled at $((CAT / MB)) MB: '$(job message)', $CID not listed, LOCAL_MODELS unchanged"
-else fail "9 cancel: asked at $((CAT / MB)) MB, state '$(job state)', listed: $(tags | tr '\n' ' '), LOCAL_MODELS '$(get_env LOCAL_MODELS)' (was '$M0')"; fi
+sleep 5   # (an Ollama still stopping its download would write its part records again by now)
+PARTS="$(blobs | grep -c -- '-partial' || true)"
+LOST="$(printf '%s\n' "$WHOLE0" | grep -vxF -f <(blobs) | grep -c . || true)"
+if [ "$CAT" -gt 0 ] && [ "$(job state)" = cancelled ] && [ "$(job message)" = "Cancelled: what had arrived was deleted." ] && [ "${PARTS:-1}" = 0 ] \
+   && [ "${LOST:-1}" = 0 ] && [ -n "$WHOLE0" ] && ! tags | grep -Fix "$CID" >/dev/null && tags | grep -Fix "$ID" >/dev/null && [ "$(get_env LOCAL_MODELS)" = "$M0" ]; then
+  ok "9 cancelled at $((CAT / MB)) MB: '$(job message)'; 5 s later no unfinished part left and all $(printf '%s\n' "$WHOLE0" | grep -c .) whole blobs still there; $CID not listed, $ID still is; LOCAL_MODELS unchanged"
+else fail "9 cancel: asked at $((CAT / MB)) MB, state '$(job state)', '$(job message)', unfinished part files left: ${PARTS:-?}, whole blobs lost: ${LOST:-?}, listed: $(tags | tr '\n' ' '), LOCAL_MODELS '$(get_env LOCAL_MODELS)' (was '$M0')"; fi
 
 # --- 10. Remove, 11. Uninstall ---
 ( local_rm "$REPO" "$QUANT" ) > "$WORK/rm.log" 2>&1 || fail "10 Remove: $(tail -n 3 "$WORK/rm.log" | tr '\n' ' ')"
