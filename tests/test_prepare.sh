@@ -129,8 +129,8 @@ test_stale_records_are_turned_off_applied_or_superseded() {
   prepare_stale on v0.4.0 v0.4.0 v0.4.0                  # installed: applied
   prepare_stale on v0.4.0 v0.5.0 v0.5.0 && return 1      # (the installed one is older: still wanted)
   prepare_stale on v0.3.0 v0.5.0 v0.4.0                  # a newer release is named: superseded
-  ! prepare_stale on v0.3.0 v0.4.0 v0.4.0                # current
-  ! prepare_stale on v0.3.0 '' v0.4.0                    # (no check result: kept)
+  ! prepare_stale on v0.3.0 v0.4.0 v0.4.0 || return 1                # current
+  ! prepare_stale on v0.3.0 '' v0.4.0 || return 1                    # (no check result: kept)
   ! prepare_stale on v0.3.0 v0.4.0 ''                    # (no record)
 }
 

@@ -96,7 +96,9 @@ check "2 a foreign web page is not allowed to read its answers (CORS)" \
 # --- 3: a model, downloaded the way Settings does it, answered, listed as loaded, removed ---
 if [ "$MODEL" = 1 ]; then
   say "downloading $REPO $QUANT (about 100 MB) the way Settings does"
-  if ( local_pull "$REPO" "$QUANT" --context 8192 --tools no ) > "$WORK/pull.log" 2>&1; then
+  # (under errexit, as ./stack (set -euo pipefail) runs it: JON-1852, JON-1854)
+  ( set -e; local_pull "$REPO" "$QUANT" --context 8192 --tools no ) > "$WORK/pull.log" 2>&1; PRC=$?
+  if [ "$PRC" = 0 ]; then
     ok "3 the download finished"
     ID="$REPO:$QUANT"
     check "3 presets.ini names it" grep -F "[$ID]" "$D/etc/presets.ini"

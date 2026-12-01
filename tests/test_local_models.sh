@@ -42,17 +42,17 @@ _lm_env() { mkdir -p "$STATE_DIR/status" "$STATE_DIR/requests" "$STATE_DIR/helpe
 
 test_ids_are_checked() {
   valid_hf_repo bartowski/SmolLM2-135M-Instruct-GGUF
-  ! valid_hf_repo 'a/b/c'
-  ! valid_hf_repo '../x/y'
-  ! valid_hf_repo 'a b/c'
+  ! valid_hf_repo 'a/b/c' || return 1
+  ! valid_hf_repo '../x/y' || return 1
+  ! valid_hf_repo 'a b/c' || return 1
   valid_hf_quant Q4_K_M; valid_hf_quant 'SmolLM2-135M-Instruct-Q4_K_M.gguf'
-  ! valid_hf_quant 'Q4;rm'
+  ! valid_hf_quant 'Q4;rm' || return 1
   valid_local_models ''
   valid_local_models 'dmr:hf.co/a/b:q4_k_m,ollama:hf.co/C/d:Q8_0'
-  ! valid_local_models 'dmr:'
-  ! valid_local_models 'dmr:a b'
-  ! valid_local_models 'x:a'
-  ! valid_local_models ',dmr:a'
+  ! valid_local_models 'dmr:' || return 1
+  ! valid_local_models 'dmr:a b' || return 1
+  ! valid_local_models 'x:a' || return 1
+  ! valid_local_models ',dmr:a' || return 1
   valid_hf_token ''; valid_hf_token "$TOKEN_FAKE"; ! valid_hf_token 'sk-abc'
   [ "$(local_model_name dmr:hf.co/bartowski/smollm2-gguf:q4_k_m)" = "lm/bartowski/smollm2-gguf:q4_k_m" ]
 }
@@ -95,7 +95,7 @@ test_a_pull_downloads_with_progress_registers_and_lands_in_the_pickers_at_zero()
   grep -q 'model pull hf.co/bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M' "$TMP/docker.log"
   # the token reached the runner's environment, never an argument or a log
   assert_contains "$(cat "$TMP/docker.env")" "HF_TOKEN set: yes"
-  ! grep -rq "$TOKEN_FAKE" "$TMP/docker.log" "$STATE_DIR" 2>/dev/null
+  ! grep -rq "$TOKEN_FAKE" "$TMP/docker.log" "$STATE_DIR" 2>/dev/null || return 1
   job="$(cat "$STATE_DIR/local-models/job.json")"
   assert_contains "$job" '"state":"done"'
   assert_contains "$job" '"done_bytes":105000000'
@@ -269,11 +269,11 @@ test_the_helper_checks_a_local_request_field_by_field() {
   act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
   # a URL, a path or an extra field is refused
   mk "{\"action\":\"local-pull\",$base,\"repo\":\"https://evil.com/x\",\"quant\":\"Q4_K_M\",\"bytes\":1,\"tools\":\"yes\",\"context\":1,\"params_m\":1,\"license\":\"mit\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   mk "{\"action\":\"local-pull\",$base,\"repo\":\"a/b\",\"quant\":\"../x\",\"bytes\":1,\"tools\":\"yes\",\"context\":1,\"params_m\":1,\"license\":\"mit\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   mk "{\"action\":\"local-remove\",$base,\"repo\":\"a/b\",\"quant\":\"Q4\",\"path\":\"/etc\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   # the model-server form's request: op, name, address, trust, key (base64), models, ref — and nothing else
   local k64; k64="$(printf 'secretkey123456' | openssl base64 -A)"
   mk "{\"action\":\"local-server\",$base,\"op\":\"save\",\"name\":\"lab\",\"url\":\"https://10.0.0.5:8000/x\",\"trust\":true,\"key\":\"$k64\",\"models\":\"qwen/Qwen3-8B,llama3:8b\",\"ref\":\"0123456789abcdef\"}"
@@ -290,7 +290,7 @@ test_the_helper_checks_a_local_request_field_by_field() {
              '"op":"models","name":"x","url":"","trust":false,"key":"","models":"","ref":"xyz"' \
              '"op":"key","name":"x","url":"","trust":false,"key":"a$b","models":"","ref":"0123456789abcdef"'; do
     mk "{\"action\":\"local-server\",$base,$bad}"
-    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   done
 }
 
@@ -317,17 +317,17 @@ test_the_form_check_is_read_only_so_it_carries_no_password_and_nothing_else_may_
   assert_contains "$out" "probe-local||http://localhost:11434|false|$k64||0123456789abcdef"
   # a password in it, another op, a path or any extra field is not a probe request
   mk "{\"action\":\"local-probe\",\"requested_at\":$now,\"nonce\":\"$n\",\"auth\":\"$auth\",\"url\":\"http://localhost:11434\",\"trust\":false,\"key\":\"\",\"ref\":\"0123456789abcdef\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   mk "{\"action\":\"local-probe\",\"requested_at\":$now,\"nonce\":\"$n\",\"url\":\"file:///etc/passwd\",\"trust\":false,\"key\":\"\",\"ref\":\"0123456789abcdef\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   mk "{\"action\":\"local-probe\",\"requested_at\":$now,\"nonce\":\"$n\",\"op\":\"save\",\"name\":\"lab\",\"url\":\"http://10.0.0.5:8000\",\"trust\":false,\"key\":\"\",\"models\":\"*\",\"ref\":\"0123456789abcdef\"}"
-  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+  ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   # (local-server with no password, whatever its op, is still refused: only the check is read-only)
   for op in probe save models key remove; do
     mk "{\"action\":\"local-server\",\"requested_at\":$now,\"nonce\":\"$n\",\"op\":\"$op\",\"name\":\"lab\",\"url\":\"http://10.0.0.5:8000\",\"trust\":false,\"key\":\"\",\"models\":\"\",\"ref\":\"0123456789abcdef\"}"
-    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
     mk "{\"action\":\"local-server\",\"requested_at\":$now,\"nonce\":\"$n\",\"auth\":\"\",\"op\":\"$op\",\"name\":\"lab\",\"url\":\"http://10.0.0.5:8000\",\"trust\":false,\"key\":\"\",\"models\":\"\",\"ref\":\"0123456789abcdef\"}"
-    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   done
   case " $LOCAL_HELPER_ACTIONS " in *" local-probe "*) ;; *) return 1 ;; esac
   # local-stop (Pause / Cancel): no password either, just the op; the op comes out in project's place
@@ -338,7 +338,7 @@ test_the_form_check_is_read_only_so_it_carries_no_password_and_nothing_else_may_
   done
   for bad in "\"op\":\"delete\"" "\"op\":\"pause\",\"repo\":\"a/b\"" "\"auth\":\"$auth\",\"op\":\"pause\"" "\"op\":\"pause; rm -rf /\""; do
     mk "{\"action\":\"local-stop\",\"requested_at\":$now,\"nonce\":\"$n\",$bad}"
-    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1
+    ! act_check_request "$TMP/act-$n.json" "act-$n.json" >/dev/null 2>&1 || return 1
   done
   case " $LOCAL_HELPER_ACTIONS " in *" local-stop "*) ;; *) return 1 ;; esac
 }
@@ -453,7 +453,7 @@ test_a_pause_or_cancel_from_the_portal_runs_without_the_password_while_the_downl
   # with a password field it is not a stop request at all (nothing else rides on one)
   n="$(printf 'fe%.0s' $(seq 16))"
   printf '{"action":"local-stop","requested_at":%s,"nonce":"%s","auth":"eA==","op":"cancel"}' "$now" "$n" > "$(request_dir)/act-$n.json"
-  ! settings_poll_once 2>/dev/null
+  ! settings_poll_once 2>/dev/null || return 1
   assert_eq "$(grep -c . "$TMP/stack.args")" 1
 }
 
@@ -539,7 +539,7 @@ test_mlx_is_the_runtime_on_apple_silicon_and_a_pull_installs_vets_downloads_serv
 test_mlx_refuses_a_repo_that_runs_custom_code_and_deletes_what_it_fetched() {
   _lm_env; _fake_apply; _fake_mlx; VET_REASON="its config.json asks to run custom code (model_file)"
   mkdir -p "$STATE_DIR/mlx/hf/hub/models--evil--Model"
-  ! ( local_pull evil/Model mlx ) >/dev/null 2>&1
+  ! ( local_pull evil/Model mlx ) >/dev/null 2>&1 || return 1
   assert_contains "$(cat "$(local_job_file)")" '"state":"failed"'
   assert_contains "$(cat "$(local_job_file)")" "never runs a model"
   [ ! -d "$STATE_DIR/mlx/hf/hub/models--evil--Model" ]
@@ -548,7 +548,7 @@ test_mlx_refuses_a_repo_that_runs_custom_code_and_deletes_what_it_fetched() {
 test_mlx_refused_by_hugging_face_says_what_a_gated_model_needs_not_what_its_code_would_do() {
   _lm_env; _fake_apply; _fake_mlx
   VET_REASON="Hugging Face does not let this computer see it: a gated or private model needs a Hugging Face token (Settings > Models & providers) and its license accepted on huggingface.co"
-  ! ( local_pull org/Gated mlx ) >/dev/null 2>&1
+  ! ( local_pull org/Gated mlx ) >/dev/null 2>&1 || return 1
   local j; j="$(cat "$(local_job_file)")"
   assert_contains "$j" '"state":"failed"'
   assert_contains "$j" "Not downloaded: Hugging Face does not let this computer see it: a gated or private model needs a Hugging Face token"
@@ -648,7 +648,7 @@ test_server_urls_are_normalized_and_localhost_means_this_computer() {
   assert_eq "$(msrv_norm_url https://gpu.example.org/v1/)" "https://gpu.example.org"
   assert_eq "$(msrv_norm_url http://lab.local:1234/api/v1)" "http://lab.local:1234/api"
   assert_eq "$(msrv_norm_url 'http://[::1]:8080')" "http://[::1]:8080"
-  ! msrv_norm_url 'http://user:pw@10.0.0.5' ; ! msrv_norm_url 'http://h/?key=1' ; ! msrv_norm_url 'ftp://h' ; ! msrv_norm_url 'http://h:99999999'
+  ! msrv_norm_url 'http://user:pw@10.0.0.5' || return 1 ; ! msrv_norm_url 'http://h/?key=1' || return 1 ; ! msrv_norm_url 'ftp://h' || return 1 ; ! msrv_norm_url 'http://h:99999999' || return 1
   _lm_env 'MODEL_SERVERS=a=http://localhost:11434,b=http://127.0.0.1:8080/x,c=http://[::1]:9,d=http://10.1.2.3:8000,e=https://gpu.example.org;trust
 '
   _fake_srv 0 200 "$VLLM"; msrv_probe_all
@@ -718,8 +718,8 @@ test_adding_enabling_and_removing_a_server_apply_live_and_a_removal_takes_its_mo
   _lm_env ''; _fake_apply; _fake_srv 0 200 "$VLLM"
   msrv_add lab 10.0.0.5:8000 >/dev/null 2>&1
   assert_eq "$(get_env MODEL_SERVERS)" "lab=http://10.0.0.5:8000"
-  ! ( msrv_add lab http://x ) >/dev/null 2>&1                    # a name is used once
-  ! ( msrv_add 'Bad Name' http://x ) >/dev/null 2>&1
+  ! ( msrv_add lab http://x ) >/dev/null 2>&1 || return 1                    # a name is used once
+  ! ( msrv_add 'Bad Name' http://x ) >/dev/null 2>&1 || return 1
   msrv_enable lab 'llama3:8b' on >/dev/null 2>&1
   assert_eq "$(get_env MODEL_SERVER_MODELS)" "lab:llama3:8b"
   assert_contains "$(local_models_yaml)" 'model_name: "ms/lab/llama3:8b"'
@@ -799,9 +799,9 @@ MODEL_SERVER_MODELS=lab:*,box:*,box:phi,gone:x,num:x,imds:x,missing:x
 
 test_a_blocked_server_is_not_added_and_one_that_turns_blocked_leaves_the_gateway() {
   _lm_env ''; _fake_apply; _fake_srv 0 200 "$VLLM"
-  ! ( msrv_add imds http://169.254.169.254 ) >/dev/null 2>&1
-  ! ( msrv_add meta http://metadata.google.internal ) >/dev/null 2>&1
-  ! ( msrv_add hex http://0xa9fea9fe ) >/dev/null 2>&1
+  ! ( msrv_add imds http://169.254.169.254 ) >/dev/null 2>&1 || return 1
+  ! ( msrv_add meta http://metadata.google.internal ) >/dev/null 2>&1 || return 1
+  ! ( msrv_add hex http://0xa9fea9fe ) >/dev/null 2>&1 || return 1
   assert_eq "$(get_env MODEL_SERVERS)" ""
   _lm_env 'MODEL_SERVERS=lab=http://lab.example.org:8000
 MODEL_SERVER_MODELS=lab:*
@@ -947,7 +947,7 @@ test_a_download_is_pinned_to_the_vetted_commit_and_a_different_one_at_download_t
   _lm_env; _fake_apply; VET_REASON=''; VET_SHA="$SHA_A"; unset FAKE_CFG; export FAKE_DL_SHA="$SHA_B"; _fake_mlx
   launchctl() { echo "$*" >> "$TMP/launchctl.log"; MLX_UP=1; return 0; }
   # the Hub answers another commit than the one that was checked (a push in between, or anything else): refused, not served
-  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1
+  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1 || return 1
   assert_contains "$(cat "$STATE_DIR/mlx/hf/fetch-args")" " $SHA_A "
   assert_contains "$(cat "$(local_job_file)")" '"state":"failed"'
   assert_contains "$(cat "$(local_job_file)")" "not the revision that was checked"
@@ -956,7 +956,7 @@ test_a_download_is_pinned_to_the_vetted_commit_and_a_different_one_at_download_t
   # a vet that gives no commit at all downloads nothing
   unset FAKE_DL_SHA; rm -f "$STATE_DIR/mlx/hf/fetch-args"
   printf '#!/bin/sh\necho garbage\n' > "$STATE_DIR/mlx/venv/bin/python"; chmod +x "$STATE_DIR/mlx/venv/bin/python"
-  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1
+  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1 || return 1
   [ ! -e "$STATE_DIR/mlx/hf/fetch-args" ]
   assert_eq "$(get_env LOCAL_MODELS)" ""
 }
@@ -978,7 +978,7 @@ test_pause_keeps_an_mlx_download_s_part_and_resume_continues_it_with_what_it_was
   assert_contains "$(cat "$(local_job_file)")" "Resume continues from there"
   [ -s "$TINY/blobs/w.part" ]                                                # what arrived is kept
   [ ! -e "$(local_dl_pid_file)" ] && [ ! -e "$(local_stop_file)" ] && [ ! -e "$(local_dir)/job.pid" ]
-  ! local_job_running
+  ! local_job_running || return 1
   assert_eq "$(get_env LOCAL_MODELS)" ""
   # another download waits for the paused one (its part would be left on disk unseen)
   local out; out="$( ( local_pull other-org/Other-4bit mlx ) 2>&1)" && { echo "a second download started" >&2; return 1; }
@@ -1003,7 +1003,7 @@ test_cancel_deletes_an_unfinished_mlx_download_running_or_paused_but_never_a_who
   assert_contains "$(cat "$(local_job_file)")" '"state":"cancelled"'
   assert_contains "$(cat "$(local_job_file)")" "what had arrived was deleted"
   [ ! -d "$TINY" ]
-  ! local_job_running
+  ! local_job_running || return 1
   # paused, then cancelled: the part goes too
   ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1 &
   bg=$!
@@ -1280,7 +1280,7 @@ test_hf_fetch_stops_at_once_on_term_keeping_the_part_and_the_next_run_continues_
   [ $(($(date +%s) - t0)) -le 3 ]                                          # (at once: curl is stopped with it)
   local had; had="$(wc -c < "$BLOBS/$BIG.part" | tr -d ' ')"
   [ "$had" -gt 0 ] && [ "$had" -lt 300000 ]
-  ! pgrep -f "$BLOBS/$BIG.part" >/dev/null                                 # (no curl left behind)
+  ! pgrep -f "$BLOBS/$BIG.part" >/dev/null || return 1                                 # (no curl left behind)
   rm -f "$TMP/hub-files/.slow"; : > "$TMP/hub.log"
   ( _fetch ) 2>/dev/null || { kill "$HUB_PID"; return 1; }
   assert_contains "$(grep '^/cdn/model.safetensors' "$TMP/hub.log")" "bytes=$had-"
@@ -1340,14 +1340,14 @@ test_a_failed_download_names_a_hugging_face_token_only_when_hugging_face_refused
 test_a_config_that_fails_the_check_after_the_download_is_deleted_and_never_registered() {
   _lm_env; _fake_apply; VET_REASON=''; VET_SHA="$SHA_A"; unset FAKE_DL_SHA; export FAKE_CFG='{"model_type":"llama","auto_map":{"AutoModel":"x.Y"}}'; _fake_mlx
   launchctl() { echo "$*" >> "$TMP/launchctl.log"; MLX_UP=1; return 0; }
-  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1
+  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1 || return 1
   assert_contains "$(cat "$(local_job_file)")" "Deleted, not registered"
   assert_contains "$(cat "$(local_job_file)")" "custom code (auto_map)"
   [ ! -d "$STATE_DIR/mlx/hf/hub/models--mlx-community--Tiny-4bit" ]
   assert_eq "$(get_env LOCAL_MODELS)" ""; assert_eq "$(local_registry_rows)" ""
   [ ! -e "$TMP/launchctl.log" ] || assert_not_contains "$(cat "$TMP/launchctl.log")" bootstrap   # (never served)
   export FAKE_CFG='{"model_file":"x.py"}'
-  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1
+  ! ( local_pull mlx-community/Tiny-4bit mlx --bytes 2000000 ) >/dev/null 2>&1 || return 1
   assert_contains "$(cat "$(local_job_file)")" "model_file"
   assert_eq "$(local_registry_rows)" ""
   unset FAKE_CFG
@@ -1471,7 +1471,7 @@ test_the_default_kind_follows_the_address_loopback_private_and_tailnet_are_self_
 
 test_the_kind_and_price_lists_are_validated() {
   valid_msrv_kinds ''; valid_msrv_kinds 'lab=self,groq=hosted'
-  ! valid_msrv_kinds 'lab=free'; ! valid_msrv_kinds 'lab'; ! valid_msrv_kinds 'Lab=self'
+  ! valid_msrv_kinds 'lab=free' || return 1; ! valid_msrv_kinds 'lab' || return 1; ! valid_msrv_kinds 'Lab=self' || return 1
   valid_msrv_prices ''; valid_msrv_prices 'groq:*=0.59;0.79,groq:llama-3.3-70b=1;2.5,oai:gpt-4o:2024=2.5;10'
   ! valid_msrv_prices 'groq:*=0.59'; ! valid_msrv_prices 'groq:*=abc;1'; ! valid_msrv_prices 'groq:*=-1;1'; ! valid_msrv_prices 'groq=1;2'
 }
@@ -1562,12 +1562,12 @@ test_adding_a_server_stores_its_kind_by_address_or_as_asked_and_kind_and_price_c
   msrv_add paid 192.168.1.9:9000 --hosted >/dev/null 2>&1
   assert_eq "$(get_env MODEL_SERVER_KINDS)" "lab=self,groq=hosted,forced=self,paid=hosted"
   msrv_set_kind forced hosted >/dev/null 2>&1; assert_eq "$(msrv_kind forced)" hosted
-  ! ( msrv_set_kind forced bogus ) >/dev/null 2>&1
-  ! ( msrv_set_kind nope self ) >/dev/null 2>&1
+  ! ( msrv_set_kind forced bogus ) >/dev/null 2>&1 || return 1
+  ! ( msrv_set_kind nope self ) >/dev/null 2>&1 || return 1
   msrv_set_price groq '*' 0.59 0.79 >/dev/null 2>&1;      assert_eq "$(get_env MODEL_SERVER_PRICES)" 'groq:*=0.59;0.79'
   msrv_set_price groq llama3:8b 1 2 >/dev/null 2>&1;      assert_eq "$(get_env MODEL_SERVER_PRICES)" 'groq:*=0.59;0.79,groq:llama3:8b=1;2'
   msrv_set_price groq '*' 0.6 0.8 >/dev/null 2>&1;        assert_eq "$(get_env MODEL_SERVER_PRICES)" 'groq:llama3:8b=1;2,groq:*=0.6;0.8'
-  ! ( msrv_set_price groq llama3:8b abc 2 ) >/dev/null 2>&1
+  ! ( msrv_set_price groq llama3:8b abc 2 ) >/dev/null 2>&1 || return 1
   assert_eq "$(msrv_price groq llama3:8b)" "1;2"; assert_eq "$(msrv_price groq other)" "0.6;0.8"; assert_eq "$(msrv_price lab x)" ""
   msrv_set_price groq llama3:8b clear >/dev/null 2>&1;    assert_eq "$(get_env MODEL_SERVER_PRICES)" 'groq:*=0.6;0.8'
   msrv_rm groq >/dev/null 2>&1
@@ -1590,8 +1590,8 @@ test_the_settings_form_saves_a_hosted_server_with_prices_and_the_billing_op_chan
   assert_eq "$(msrv_kind lan)" hosted; assert_eq "$(msrv_price lan llama3:8b)" "3;4"
   msrv_apply_op billing lan '' 0 '' '' self none >/dev/null 2>&1
   assert_eq "$(msrv_kind lan)" self; assert_eq "$(get_env MODEL_SERVER_PRICES)" 'groq:*=0.59;0.79'
-  ! ( msrv_apply_op billing lan '' 0 '' '' hosted 'llama3:8b=x;4' ) >/dev/null 2>&1
-  ! ( msrv_apply_op billing nope '' 0 '' '' hosted '' ) >/dev/null 2>&1
+  ! ( msrv_apply_op billing lan '' 0 '' '' hosted 'llama3:8b=x;4' ) >/dev/null 2>&1 || return 1
+  ! ( msrv_apply_op billing nope '' 0 '' '' hosted '' ) >/dev/null 2>&1 || return 1
   # the status file the page reads carries each server's kind and prices
   msrv_probe_all; local_status_write
   assert_contains "$(cat "$(local_status_file)")" '"kind":"hosted","prices":"*=0.59;0.79"'
@@ -1666,6 +1666,6 @@ test_moving_a_server_to_another_address_without_a_kind_judges_it_afresh_and_a_fa
   assert_eq "$(get_env MODEL_SERVER_PRICES)" ""
   # a bad price list dies before the state file or .env change
   local before_state before_env; before_state="$(cat "$(msrv_state_file)")"; before_env="$(cat "$ENV_FILE")"
-  ! ( msrv_apply_op save lab https://other.example.org 0 '' '*' hosted 'x=bad' ) >/dev/null 2>&1
+  ! ( msrv_apply_op save lab https://other.example.org 0 '' '*' hosted 'x=bad' ) >/dev/null 2>&1 || return 1
   assert_eq "$(cat "$(msrv_state_file)")" "$before_state"; assert_eq "$(cat "$ENV_FILE")" "$before_env"
 }

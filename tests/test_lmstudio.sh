@@ -489,13 +489,13 @@ test_its_key_is_the_new_one_lm_studio_lists_when_it_names_no_path_and_nothing_el
   assert_eq "$(wc -l < "$(rt_lmstudio_models)" | tr -d ' ')" 1
   # what is not one is never handed to lms
   : > "$TMP/lms.args"
-  ! rt_lmstudio_model_add 'org/X;rm' org/X "models--org--X/snapshots/$SHA_A/x.gguf" x.gguf
-  ! rt_lmstudio_model_add org/X:Q4 org/X "models--org--X/snapshots/$SHA_A/../../../../etc/x" x.gguf
-  ! rt_lmstudio_model_add org/X:Q4 org/X "models--org--X/snapshots/$SHA_A/x.gguf" ../x.gguf
+  ! rt_lmstudio_model_add 'org/X;rm' org/X "models--org--X/snapshots/$SHA_A/x.gguf" x.gguf || return 1
+  ! rt_lmstudio_model_add org/X:Q4 org/X "models--org--X/snapshots/$SHA_A/../../../../etc/x" x.gguf || return 1
+  ! rt_lmstudio_model_add org/X:Q4 org/X "models--org--X/snapshots/$SHA_A/x.gguf" ../x.gguf || return 1
   assert_not_contains "$(cat "$TMP/lms.args")" import
   # LM Studio never lists it: not added
   RT_START_WAIT=1; : > "$TMP/import-noop"
-  ! rt_lmstudio_model_add org/N:Q8_0 org/N "models--org--N/snapshots/$SHA_A/n.gguf" n.gguf
+  ! rt_lmstudio_model_add org/N:Q8_0 org/N "models--org--N/snapshots/$SHA_A/n.gguf" n.gguf || return 1
   assert_eq "$(rt_lmstudio_key org/N:Q8_0)" ""
 }
 

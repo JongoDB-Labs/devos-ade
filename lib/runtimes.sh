@@ -110,8 +110,9 @@ rt_address() {
 # rt_installed ID -> 0 when this stack installed it (and has not removed it)
 rt_installed() { [ -s "$STATE_DIR/runtimes/$1/installed" ]; }   # (rt_dir's path, without its two subshells: dc asks 8 times a call)
 rt_installed_version() { [ -s "$(rt_dir "$1")/installed" ] || return 0; head -n 1 "$(rt_dir "$1")/installed" | LC_ALL=C tr -cd '0-9A-Za-z.+-' | cut -c1-40; }
-# _rt_bytes FILE -> its size (0: there is none)
-_rt_bytes() { if [ -f "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+# _rt_bytes FILE -> its size (0: there is none, or it went before its size was read: a part renamed when it is whole.
+# Always a number: an empty size would end a sum that uses it, lib/local_models.sh _local_manifest_bytes)
+_rt_bytes() { local b=''; [ ! -f "$1" ] || b="$(wc -c 2>/dev/null < "$1" | tr -d ' ')" || b=''; case "$b" in '' | *[!0-9]*) b=0 ;; esac; echo "$b"; }
 # rt_kind ID -> how it runs here: agent (a launchd user agent: macOS), container (compose: Linux), none (vLLM on a Mac)
 rt_kind() { case "$(rt_os):${1:-}" in mac:vllm) echo none ;; mac:*) echo agent ;; linux:*) echo container ;; *) echo none ;; esac; }
 # _rt_lmstudio_arch -> x64 or arm64, the archive for this computer (Linux); nothing: LM Studio has none

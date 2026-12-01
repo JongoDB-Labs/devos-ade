@@ -69,8 +69,10 @@ fi
 ok "1 a runtime answers: $RT"
 
 say "pulling hf.co/$REPO:$QUANT with $RT"
-# (a subshell: local_pull exits on some failures, which would end this script before it says why)
-( LOCAL_POLL_S=2 local_pull "$REPO" "$QUANT" --tools no --params-m 135 --context 8192 --license apache-2.0 ) >"$WORK/pull.log" 2>&1 || { fail "2 the download failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"; exit 1; }
+# (a subshell: local_pull exits on some failures, which would end this script before it says why; under errexit,
+# as ./stack runs it: JON-1852, JON-1854)
+( set -e; LOCAL_POLL_S=2 local_pull "$REPO" "$QUANT" --tools no --params-m 135 --context 8192 --license apache-2.0 ) >"$WORK/pull.log" 2>&1; PRC=$?
+[ "$PRC" = 0 ] || { fail "2 the download failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"; exit 1; }
 ENTRY="$(get_env LOCAL_MODELS)"; NAME="$(local_model_name "${ENTRY%%,*}")"
 case "$ENTRY" in dmr:* | ollama:*) ok "2 downloaded and registered: LOCAL_MODELS=$ENTRY" ;; *) fail "2 LOCAL_MODELS is '$ENTRY'" ;; esac
 

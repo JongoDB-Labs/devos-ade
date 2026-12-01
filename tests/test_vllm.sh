@@ -219,7 +219,7 @@ test_without_nvidia_or_avx2_nothing_is_installed() {
   : > "$TMP/no-nvidiactl"   # (a driver, but Docker has no NVIDIA runtime)
   ( rt_install vllm ) > "$TMP/out" 2>&1 && return 1
   assert_contains "$(cat "$TMP/out")" "this processor has no AVX2 for vLLM's CPU build: nothing was installed"
-  ! rt_installed vllm
+  ! rt_installed vllm || return 1
   # with Docker's NVIDIA runtime: the GPU image
   : > "$TMP/nvidia"
   rt_install vllm > "$TMP/out" 2>&1 || { cat "$TMP/out" >&2; return 1; }
@@ -347,7 +347,7 @@ test_a_model_vllm_cannot_load_leaves_the_one_before_served_and_stays_downloaded(
   [ ! -s "$TMP/apply" ]
   # with none before: no container, waiting again — and its log is that start's, said so (Settings' Log, ./stack runtimes logs)
   rm -f "$d/etc/serve.yaml" "$d/serving" "$d/hub/current" "$TMP/vl-up"
-  ! rt_vllm_serve org/B org/B "$SHA_B" "" > /dev/null 2>&1
+  ! rt_vllm_serve org/B org/B "$SHA_B" "" > /dev/null 2>&1 || return 1
   assert_eq "$(rt_state vllm)" waiting
   assert_contains "$(cat "$TMP/docker")" " rm -sf vllm"
   assert_eq "$_RT_VLLM_HINT" "ValueError: Qwen9ForCausalLM is not supported"

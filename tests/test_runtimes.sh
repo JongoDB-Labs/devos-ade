@@ -60,6 +60,22 @@ _events() { cut -f2- "$(rt_events_file)" 2>/dev/null | tr '\t' ' '; }
 
 # --- the pins ---
 
+# A file still arriving is renamed when it is whole: one that went between "it is there" and its size counts 0, not an
+# empty size (an empty operand ends the download's sum, lib/local_models.sh _local_manifest_bytes, JON-1854)
+test_a_file_s_size_is_a_number_even_when_it_cannot_be_read() {
+  _rt_env
+  printf '12345' > "$TMP/f"
+  assert_eq "$(_rt_bytes "$TMP/f")" 5
+  assert_eq "$(_rt_bytes "$TMP/gone")" 0
+  wc() { return 1; }   # (gone between the look and the read)
+  assert_eq "$(_rt_bytes "$TMP/f")" 0
+  unset -f wc
+  mkdir -p "$TMP/m/blobs"; printf 'abc' > "$TMP/m/blobs/h1.part"; printf 'h1\t3\th1\t\n' > "$TMP/m.tsv"
+  assert_eq "$(_local_manifest_bytes "$TMP/m.tsv" "$TMP/m" 2>/dev/null || echo ended)" 3
+  wc() { return 1; }
+  assert_eq "$(_local_manifest_bytes "$TMP/m.tsv" "$TMP/m" 2>/dev/null || echo ended)" 0
+}
+
 test_the_pins_are_a_version_and_a_sha256_and_linux_pins_the_same_version_by_digest() {
   [[ $(rt_pin OLLAMA_VERSION) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
   [[ $(rt_pin OLLAMA_SHA256_DARWIN) =~ ^[0-9a-f]{64}$ ]]
@@ -187,9 +203,9 @@ assert d["os"] == "mac" and d["job"]["state"] == "done" and d["events"][0]["kind
 test_a_file_that_does_not_match_its_sha256_is_deleted_and_nothing_is_installed() {
   _rt_env
   printf '%064d\n' 0 > "$TMP/sha"
-  ! ( rt_install ollama ) > "$TMP/out" 2>&1
+  ! ( rt_install ollama ) > "$TMP/out" 2>&1 || return 1
   assert_contains "$(cat "$TMP/out")" "does not match the SHA-256 DevOS ADE pins"
-  ! rt_installed ollama
+  ! rt_installed ollama || return 1
   [ ! -e "$(rt_dir ollama)/ollama-darwin-0.40.11.tgz.part" ] && [ ! -e "$(rt_dir ollama)/bin" ] && [ ! -e "$(rt_plist ollama)" ]
   assert_eq "$(_job state)" failed
   assert_contains "$(_events)" "ollama failed What arrived does not match"
@@ -295,10 +311,10 @@ test_an_ollama_of_yours_is_never_installed_over_stopped_or_removed() {
   _rt_env
   echo 0.39.0 > "$TMP/up"                                            # (the Ollama app, say)
   assert_eq "$(rt_state ollama)" external
-  ! ( rt_install ollama ) > "$TMP/out" 2>&1
+  ! ( rt_install ollama ) > "$TMP/out" 2>&1 || return 1
   assert_contains "$(cat "$TMP/out")" "already answers on 127.0.0.1:11434"
-  ! ( rt_stop ollama ) 2>/dev/null
-  ! ( rt_uninstall ollama ) 2>/dev/null
+  ! ( rt_stop ollama ) 2>/dev/null || return 1
+  ! ( rt_uninstall ollama ) 2>/dev/null || return 1
   [ ! -e "$(rt_dir ollama)/bin" ] && [ ! -s "$TMP/launchctl.args" ] && [ -f "$TMP/up" ]
   rt_status_write
   python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]))["runtimes"][0]; assert (r["state"], r["managed"], r["version"]) == ("external", False, "0.39.0"), r' "$(rt_status_file)"

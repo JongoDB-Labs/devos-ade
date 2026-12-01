@@ -214,7 +214,7 @@ test_validators_for_the_settings() {
   for v in '-x' 'a b' 'a,b' "$(printf 'x%.0s' $(seq 1 129))"; do ! valid_code_model "$v" || { echo "taken: $v" >&2; return 1; }; done
   . "$STACK_DIR/lib/settings.sh"
   setting_validate CODE_MODELS 'anthropic' && setting_validate CODE_DEFAULT_MODEL 'or/x/y:free'
-  ! setting_validate CODE_MODELS 'a b'
+  ! setting_validate CODE_MODELS 'a b' || return 1
   assert_contains "$SV_ERR" "CODE_MODELS must be all, anthropic or a comma list of model ids"
 }
 
@@ -726,7 +726,7 @@ test_added_bedrock_models_render_and_show_in_the_code_rows() {
   _cm_env 'BEDROCK_MODELS=us.anthropic.claude-haiku-4-5-20251001-v1:0,meta.llama4-x-v1:0'
   # the ids BEDROCK_MODELS names, valid, each once (an ARN is dropped; a catalog id is never double-rendered)
   assert_eq "$(bedrock_extra_wanted | tr '\n' ' ')" "us.anthropic.claude-haiku-4-5-20251001-v1:0 meta.llama4-x-v1:0 "
-  ! valid_bedrock_extra_id 'arn:aws:bedrock:us-east-1::foundation-model/x'; valid_bedrock_extra_id 'us.anthropic.claude-haiku-4-5-20251001-v1:0'
+  ! valid_bedrock_extra_id 'arn:aws:bedrock:us-east-1::foundation-model/x' || return 1; valid_bedrock_extra_id 'us.anthropic.claude-haiku-4-5-20251001-v1:0'
   # rendered as their own model_list entries (converse path, the region), no price in the config (LiteLLM prices them)
   local yaml; yaml="$(bedrock_extra_yaml us-east-1)"
   assert_contains "$yaml" "$(printf '  - model_name: "us.anthropic.claude-haiku-4-5-20251001-v1:0"\n    litellm_params:\n      model: "bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0"')"
@@ -753,8 +753,8 @@ test_other_region_and_application_profile_models_render_in_their_region_and_by_t
   STATE_DIR="$TMP/state"
   # the forms: a region that is one, an app id of lower-case letters and digits, one slash; never an ARN
   valid_bedrock_extra_id 'eu-west-1/eu.mistral.pixtral-large-2502-v1:0'; valid_bedrock_extra_id 'app/a1b2c3d4e5f6'
-  ! valid_bedrock_extra_id 'app/A1'; ! valid_bedrock_extra_id 'Us West/x'; ! valid_bedrock_extra_id 'us-west-2/a/b'
-  ! valid_bedrock_extra_id 'us-west-2/'; ! valid_bedrock_extra_id 'arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/a1'
+  ! valid_bedrock_extra_id 'app/A1' || return 1; ! valid_bedrock_extra_id 'Us West/x' || return 1; ! valid_bedrock_extra_id 'us-west-2/a/b' || return 1
+  ! valid_bedrock_extra_id 'us-west-2/' || return 1; ! valid_bedrock_extra_id 'arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/a1' || return 1
   # the browser's read keeps the ARN apart, readable by you only
   local arn="arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/a1b2c3d4e5f6"
   printf 'ARN\tapp/a1b2c3d4e5f6\t%s\tanthropic.claude-haiku-4-5-20251001-v1:0\tTeam Haiku\nARN\tapp/bad\tarn:aws:s3:::x\tx\ty\n' "$arn" |

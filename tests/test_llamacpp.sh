@@ -247,8 +247,8 @@ test_presets_name_each_model_with_its_file_and_a_capped_context_and_forget_delet
   assert_contains "$(cat "$d/etc/presets.ini")" "model = /models/models--org--M-GGUF/snapshots/$SHA_A/M-Q4_K_M.gguf"
   rt_llamacpp_presets_write
   # an id or a file that is not one is never written
-  ! rt_llamacpp_model_put 'org/X;rm' "models--org--X/snapshots/$SHA_A/x.gguf" - x.gguf
-  ! rt_llamacpp_model_put org/X:Q4 "models--org--X/snapshots/$SHA_A/../../../../etc/x" - x.gguf
+  ! rt_llamacpp_model_put 'org/X;rm' "models--org--X/snapshots/$SHA_A/x.gguf" - x.gguf || return 1
+  ! rt_llamacpp_model_put org/X:Q4 "models--org--X/snapshots/$SHA_A/../../../../etc/x" - x.gguf || return 1
   assert_eq "$(wc -l < "$(rt_llamacpp_models)" | tr -d ' ')" 2
   # Remove Q8_0: its parts and their blobs go, Q4_K_M stays, and llama.cpp is started again without it
   : > "$TMP/launchctl.args"

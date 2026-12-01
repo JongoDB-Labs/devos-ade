@@ -260,7 +260,9 @@ case "$OUTSIDE" in *reached*) fail "7 from its container: $OUTSIDE" ;; *refused*
 if [ "$MODEL" = 1 ]; then
   say "downloading $REPO $QUANT (about 100 MB) the way Settings does"
   ID="$REPO:$QUANT"
-  if ( local_pull "$REPO" "$QUANT" --context 8192 --tools no ) > "$WORK/pull.log" 2>&1; then
+  # (under errexit, as ./stack (set -euo pipefail) runs it: JON-1852, JON-1854)
+  ( set -e; local_pull "$REPO" "$QUANT" --context 8192 --tools no ) > "$WORK/pull.log" 2>&1; PRC=$?
+  if [ "$PRC" = 0 ]; then
     ok "8 the download finished and LM Studio took it"
     KEY="$(rt_lmstudio_key "$ID")"
     if [ -n "$KEY" ]; then ok "8 LM Studio gave it a key ($KEY)"; else fail "8 LM Studio gave it no key (models.tsv: $(cat "$(rt_lmstudio_models)" 2>/dev/null | cut -c1-200))"; fi

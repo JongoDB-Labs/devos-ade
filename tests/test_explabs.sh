@@ -355,19 +355,19 @@ assert m["id"] == "xl/glm-5.3-uncensored" and m["free"] is False and m["prompt"]
 
 test_validators_for_the_key_and_the_models() {
   valid_xl_key "$XL_KEY"; valid_xl_key "test-key-for-the-validator-only"
-  ! valid_xl_key ''; ! valid_xl_key 'short-key'; ! valid_xl_key "$XL_KEY x"; ! valid_xl_key "${XL_KEY}\""
-  ! valid_xl_key "$(printf '%0257d' 0)"
+  ! valid_xl_key '' || return 1; ! valid_xl_key 'short-key' || return 1; ! valid_xl_key "$XL_KEY x" || return 1; ! valid_xl_key "${XL_KEY}\"" || return 1
+  ! valid_xl_key "$(printf '%0257d' 0)" || return 1
   valid_xl_models ''; valid_xl_models qwen3.8-27b; valid_xl_models 'xl/qwen3.8-27b,gpt-5-mini,deepseek-v4.1-flash:free'
-  ! valid_xl_models 'a,'; ! valid_xl_models ',a'; ! valid_xl_models 'a,,b'; ! valid_xl_models 'a/b'; ! valid_xl_models '-a'
-  ! valid_xl_models 'a b'; ! valid_xl_models "a;rm"
-  ! setting_validate EXPLABS_API_KEY 'not a key'
+  ! valid_xl_models 'a,' || return 1; ! valid_xl_models ',a' || return 1; ! valid_xl_models 'a,,b' || return 1; ! valid_xl_models 'a/b' || return 1; ! valid_xl_models '-a' || return 1
+  ! valid_xl_models 'a b' || return 1; ! valid_xl_models "a;rm" || return 1
+  ! setting_validate EXPLABS_API_KEY 'not a key' || return 1
   assert_eq "$SV_ERR" "EXPLABS_API_KEY must be an Experiential Labs key (20-256 letters, digits, - and _)"
-  ! setting_validate EXPLABS_MODELS 'qwen3.8-27b,'
+  ! setting_validate EXPLABS_MODELS 'qwen3.8-27b,' || return 1
   assert_contains "$SV_ERR" "EXPLABS_MODELS must be a comma list of the gateway's model ids"
   # the key: a secret nothing shows, changed only from this computer; the models: from anywhere
   assert_eq "$(setting_field EXPLABS_API_KEY 3)/$(setting_field EXPLABS_API_KEY 4)" "S/local"
   assert_eq "$(setting_field EXPLABS_MODELS 3)/$(setting_field EXPLABS_MODELS 4)" "-/edit"
-  ! setting_allowed EXPLABS_API_KEY "$XL_KEY" remote
+  ! setting_allowed EXPLABS_API_KEY "$XL_KEY" remote || return 1
   assert_contains "$SV_ERR" "can only be changed from the computer running"
   setting_allowed EXPLABS_MODELS gpt-5-mini remote
   assert_eq "$(_settings_mask EXPLABS_API_KEY "$XL_KEY")" "(set)"
@@ -400,7 +400,7 @@ test_a_malformed_key_is_off_and_never_sent() {
   _stub_curl
   STACK_DIR="$TMP"; mkdir -p "$TMP/litellm"
   printf 'EXPLABS_API_KEY=xpl_has spaces in it\n' > "$ENV_FILE"
-  ! explabs_enabled
+  ! explabs_enabled || return 1
   assert_contains "$(xl_key_problem 2>&1)" "EXPLABS_API_KEY in .env is not a valid key"
   explabs_refresh 2>/dev/null
   assert_eq "$(cat "$TMP/calls" 2>/dev/null)$(explabs_yaml)" ""   # no request, no model
@@ -1197,7 +1197,7 @@ test_a_refresh_never_saves_one_keys_list_as_anothers() {
   explabs_refresh 2> "$TMP/err"
   [ $((SECONDS - t0)) -lt 15 ] || { echo "the Settings refresh waited for the background one" >&2; return 1; }
   assert_contains "$(cat "$TMP/err")" "Experiential Labs: stopped the background read of the model details"
-  ! kill -0 "$bg" 2>/dev/null
+  ! kill -0 "$bg" 2>/dev/null || return 1
   assert_eq "$(xl_cached_rows | cut -f1 | tr '\n' ' ')" "qwen3.8-27b org2-only "
   xl_cache_current; xl_fresh 720
   [ ! -e "$(xl_bg_pid_file)" ] && [ ! -d "$(xl_lock_dir)" ]
@@ -1207,7 +1207,7 @@ test_a_refresh_never_saves_one_keys_list_as_anothers() {
   SWITCH_TO="$K1" explabs_refresh 2> "$TMP/err"
   assert_contains "$(cat "$TMP/err")" "the key or EXPLABS_MODELS changed while the model list was read — that read is dropped"
   assert_eq "$(cat "$(xl_cache_tsv)")/$(cat "$(xl_key_mark)")" "$before/$mark"
-  ! xl_cache_current                                                                   # (K1 now: not K2's list)
+  ! xl_cache_current || return 1                                                                   # (K1 now: not K2's list)
   printf 'EXPLABS_API_KEY=%s\nEXPLABS_MODELS=qwen3.8-27b\n' "$K2" > "$ENV_FILE"
   SWITCH_TO="$K2" SWITCH_MODELS=qwen3.8-27b,org2-only explabs_refresh 2> "$TMP/err"
   assert_contains "$(cat "$TMP/err")" "that read is dropped"
@@ -1241,7 +1241,7 @@ test_the_background_refresh_is_one_stoppable_and_said() {
   dc() { :; }
   cmd_down 2> "$TMP/down"
   assert_contains "$(cat "$TMP/down")" "stopped the background read of the model details"
-  ! kill -0 "$bg" 2>/dev/null
+  ! kill -0 "$bg" 2>/dev/null || return 1
   [ ! -e "$(xl_bg_pid_file)" ] && [ ! -d "$(xl_lock_dir)" ]
   assert_eq "$(find "$STATE_DIR" "$TMP/litellm" -maxdepth 1 -name 'explabs-tmp.*' -o -maxdepth 1 -name 'explabs-models.tsv.*')" ""
   assert_not_contains "$(explabs_status_line)" "under way"
@@ -1269,7 +1269,7 @@ test_stopping_a_refresh_removes_only_its_own_temp_folder() {
   local n=0; while [ -z "$(ls -d "$STATE_DIR"/explabs-tmp.?* 2>/dev/null)" ] && [ "$n" -lt 40 ]; do n=$((n + 1)); sleep 0.1; done
   [ -n "$(ls -d "$STATE_DIR"/explabs-tmp.?* 2>/dev/null)" ]   # (its temp folder, while it runs)
   xl_bg_stop 2>/dev/null
-  ! kill -0 "$bg" 2>/dev/null
+  ! kill -0 "$bg" 2>/dev/null || return 1
   assert_eq "$(cat "$top/Code/canary.txt")" keep
   assert_eq "$(ls "$top" | tr '\n' '|')" "Code|Code Projects|"
   assert_eq "$(ls -d "$STATE_DIR"/explabs-tmp.?* 2>/dev/null)" ""
@@ -1298,7 +1298,7 @@ test_a_pid_file_is_acted_on_only_while_it_names_that_process() {
   # a shell, but started at another time than the file says, or a file hours old: left alone
   printf '%s Thu Jan  1 00:00:00 2026\n' "$sh_other" > "$f"; xl_bg_stop 2>/dev/null; kill -0 "$sh_other"
   _xl_pid_line "$sh_other" > "$f"; touch -t 202601010000 "$f"; xl_bg_stop 2>/dev/null; kill -0 "$sh_other"
-  ! xl_bg_running
+  ! xl_bg_running || return 1
   # the same file naming it as it is: that one is ours, and is stopped
   _xl_pid_line "$sh_other" > "$f"; xl_bg_running; xl_bg_stop 2>/dev/null; ! kill -0 "$sh_other" 2>/dev/null
   # a lock naming a reused pid, or an old one: taken over
@@ -1368,7 +1368,7 @@ test_without_lstart_the_start_time_comes_from_proc() {
   _xl_pid_line "$sh_other" > "$f"
   # the pid since taken by another process (its start time not the one recorded): left alone, the file removed
   _stat "$sh_other" 9999
-  ! xl_bg_running
+  ! xl_bg_running || return 1
   xl_bg_stop 2>/dev/null; kill -0 "$sh_other"; [ ! -e "$f" ]
   # a pid file written with no start time while /proc has one: not ours either
   printf '%s\n' "$sh_other" > "$f"; xl_bg_stop 2>/dev/null; kill -0 "$sh_other"

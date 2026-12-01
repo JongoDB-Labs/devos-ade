@@ -67,8 +67,9 @@ fi
 [ "$RT" = mlx ] && ok "1 the runtime is MLX" || { fail "1 the runtime is $RT, not mlx"; exit 1; }
 
 say "pulling hf.co/$REPO:$QUANT with $RT, pausing it part way and resuming it"
-# (a subshell: local_pull exits on some failures, which would end this script before it says why)
-( LOCAL_POLL_S=1 local_pull "$REPO" "$QUANT" --tools yes --params-m 494 --context 32768 --license apache-2.0 ) >"$WORK/pull.log" 2>&1 &
+# (a subshell: local_pull exits on some failures, which would end this script before it says why; under errexit,
+# as ./stack runs it: JON-1852, JON-1854)
+( set -e; LOCAL_POLL_S=1 local_pull "$REPO" "$QUANT" --tools yes --params-m 494 --context 32768 --license apache-2.0 ) >"$WORK/pull.log" 2>&1 &
 PB=$!
 for _ in $(seq 1 900); do   # (until the model's weights have a part of a few MB, or the download ended)
   kill -0 "$PB" 2>/dev/null || break
@@ -76,12 +77,13 @@ for _ in $(seq 1 900); do   # (until the model's weights have a part of a few MB
   sleep 0.2
 done
 if kill -0 "$PB" 2>/dev/null; then
-  ( local_stop pause ) >"$WORK/pause.log" 2>&1; wait "$PB" || true
+  ( set -e; local_stop pause ) >"$WORK/pause.log" 2>&1; wait "$PB" || true
   PART="$(find "$(local_mlx_repo_dir "$REPO")/blobs" -name '*.part' 2>/dev/null | head -n 1)"; HAD="$(wc -c < "${PART:-/dev/null}" | tr -d ' ')"
   if grep -q '"state":"paused"' "$(local_job_file)" && [ "${HAD:-0}" -gt 0 ] && ! pgrep -f "hf_fetch.py $REPO" >/dev/null && ! pgrep -f "$PART" >/dev/null; then
     ok "1b Pause stopped it part way: ${HAD} bytes kept, nothing left downloading"
   else fail "1b Pause: $(cat "$(local_job_file)") part=${HAD:-none} $(pgrep -fl "hf_fetch.py $REPO")"; fi
-  ( LOCAL_POLL_S=2 local_resume ) >>"$WORK/pull.log" 2>&1 || { fail "2 Resume failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"; exit 1; }
+  ( set -e; LOCAL_POLL_S=2 local_resume ) >>"$WORK/pull.log" 2>&1; PRC=$?
+  [ "$PRC" = 0 ] || { fail "2 Resume failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"; exit 1; }
   ok "1c Resume continued it to the end (every file checked against its hash)"
 else
   wait "$PB" || { fail "2 the download failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"; exit 1; }

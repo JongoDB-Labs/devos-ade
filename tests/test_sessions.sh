@@ -484,8 +484,8 @@ test_what_a_store_said_is_printed_as_plain_ascii() {
   sessions_consent --project app --always 2>/dev/null
   _store claude >/dev/null
   printf '' | (sessions_import --project app --rows 1 > "$TMP/out" 2>&1) || true
-  ! LC_ALL=C grep -q "$(printf '\033')" "$TMP/out"
-  ! LC_ALL=C grep -q "$(printf '\342\200\256')" "$TMP/out"
+  ! LC_ALL=C grep -q "$(printf '\033')" "$TMP/out" || return 1
+  ! LC_ALL=C grep -q "$(printf '\342\200\256')" "$TMP/out" || return 1
   assert_contains "$(cat "$TMP/out")" "evil ??? title"
 }
 
@@ -506,7 +506,7 @@ test_the_whole_import_in_a_terminal_as_stack_runs_it() {
   # (a refusal in the sandbox's words: shown apart, labelled as the sandbox's, as printable text)
   assert_contains "$out" "not copied: $UUID_B — the sandbox refused it. What it said:"
   assert_contains "$out" "      | GitHub says: ?]0;run this? now"
-  ! printf '%s' "$out" | LC_ALL=C grep -q "$(printf '\033')"
+  ! printf '%s' "$out" | LC_ALL=C grep -q "$(printf '\033')" || return 1
   assert_contains "$(cat "$TMP/dc")" "copy --project p_0000aaaa --ids $UUID_A --tsv"
   assert_not_contains "$(cat "$TMP/dc")" "--keep-secrets"
   assert_not_contains "$(cat "$TMP/dc")" "--with-tool-outputs"

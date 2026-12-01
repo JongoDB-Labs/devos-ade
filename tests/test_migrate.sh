@@ -166,20 +166,20 @@ _mg_old_untouched() { # the old volumes are as seeded, and nothing was ever remo
 test_the_allowed_list_names_only_this_installs_own_things() {
   _mg_env; mg_init
   mg_allowed dir "$INST"; mg_allowed dir "$NEW"
-  ! mg_allowed dir "$HOME/.local/state/devos-heavy"
-  ! mg_allowed dir "$HOME"
+  ! mg_allowed dir "$HOME/.local/state/devos-heavy" || return 1
+  ! mg_allowed dir "$HOME" || return 1
   mg_allowed volume "${OLDP}_pgdata"; mg_allowed volume "${NEWP}_owui"
-  ! mg_allowed volume "bn-dev_pgdata"
-  ! mg_allowed volume "${OLDP}-2_pgdata"
-  ! mg_allowed volume "bne2e-x_pgdata"
+  ! mg_allowed volume "bn-dev_pgdata" || return 1
+  ! mg_allowed volume "${OLDP}-2_pgdata" || return 1
+  ! mg_allowed volume "bne2e-x_pgdata" || return 1
   mg_allowed image "$OLDP/portal:local"; ! mg_allowed image "bn-dev/portal:local"; ! mg_allowed image "caddy:2"
   mg_allowed container "$OLDP"; ! mg_allowed container bn-dev; ! mg_allowed network bne2e-x
   mg_allowed launchd "$HOME/Library/LaunchAgents/io.$OLDP.helper.$OLDP.plist"
   mg_allowed launchd "$HOME/Library/LaunchAgents/io.$NEWP.helper.$NEWP.plist"
   mg_allowed launchd "$HOME/Library/LaunchAgents/dev.devos.ade.ollama.123.plist.pre-devos-ade"
-  ! mg_allowed launchd "$HOME/Library/LaunchAgents/io.devos-companion.main.plist"
-  ! mg_allowed launchd "$HOME/Library/LaunchAgents/io.$OLDP.helper.plist.bak/../x"
-  ! mg_allowed launchd "/tmp/io.$OLDP.helper.$OLDP.plist"
+  ! mg_allowed launchd "$HOME/Library/LaunchAgents/io.devos-companion.main.plist" || return 1
+  ! mg_allowed launchd "$HOME/Library/LaunchAgents/io.$OLDP.helper.plist.bak/../x" || return 1
+  ! mg_allowed launchd "/tmp/io.$OLDP.helper.$OLDP.plist" || return 1
   mg_allowed bin "$HOME/.local/bin/devos-claude"; mg_allowed bin "$HOME/.local/bin/claude-bedrock"; ! mg_allowed bin "$HOME/.local/bin/xirp"
   mg_allowed config ".config/$NEWP"; ! mg_allowed config ".config/devos-heavy"; ! mg_allowed config ".ssh"
   mg_allowed systemd "$(mg_systemd_dir)/$OLDP-helper-$OLDP.service"; ! mg_allowed systemd "$(mg_systemd_dir)/xirp.service"
@@ -468,7 +468,7 @@ test_the_helper_is_not_relabelled_from_inside_its_own_job_but_by_its_next_idle_s
   _mg_env; DEVOS_ADE_JOB_ORIGIN=helper; export DEVOS_ADE_JOB_ORIGIN; _mg_run 2>/dev/null
   local la="$HOME/Library/LaunchAgents"
   [ -f "$la/io.$NEWP.helper.$NEWP.plist" ] && [ -f "$la/io.$OLDP.helper.$OLDP.plist" ]       # the new one written, the old one left
-  ! grep -q "io.$OLDP.helper" "$TMP/lc.log"                                                    # and nothing was booted out under the update
+  ! grep -q "io.$OLDP.helper" "$TMP/lc.log" || return 1                                                    # and nothing was booted out under the update
   assert_eq "$(_get helper)" pending
   [ -x "$NEW/bin/$OLDP-helper" ] && assert_contains "$(cat "$NEW/bin/$OLDP-helper")" "migrate --finish-helper"
   grep -qx "/bin/$OLDP-helper" "$NEW/.git/info/exclude"
@@ -539,7 +539,7 @@ test_remove_old_lists_then_removes_only_the_backup() {
   [ ! -d "$DK/vol/${OLDP}_pgdata" ] && [ ! -d "$DK/vol/${OLDP}_owui" ] && [ ! -d "$DK/vol/${OLDP}_${OLDP}-owner" ]
   [ -d "$DK/vol/${NEWP}_pgdata" ] && [ -d "$DK/vol/bn-dev_pgdata" ] && [ -d "$DK/vol/${OLDP}-2_pgdata" ]
   [ ! -f "$NEW/.env.pre-devos-ade" ] && [ ! -L "$INST" ] && [ ! -e "$HOME/Library/LaunchAgents/dev.devos.ade.ollama.$OSUM.plist.pre-devos-ade" ]
-  ! grep -q "^$OLDP/" "$DK/images"; grep -q "^$NEWP/portal:local" "$DK/images"
+  ! grep -q "^$OLDP/" "$DK/images" || return 1; grep -q "^$NEWP/portal:local" "$DK/images"
   [ -f "$HOME/.local/state/devos-heavy/heavy.lock" ]
   assert_contains "$(migrate_status)" "moved to $NEWP"; assert_not_contains "$(migrate_status)" "remove-old"
   migrate_remove_old > "$TMP/out" 2>&1; assert_contains "$(cat "$TMP/out")" "removed before"
@@ -592,7 +592,7 @@ test_rollback_copies_the_data_written_since_the_move_back_and_keeps_the_new_volu
   assert_eq "$(cksum < "$DK/vol/${OLDP}_pgdata/base/1/1259")" "$want_pg"
   assert_eq "$(cksum < "$DK/vol/${NEWP}_owui/chat-since-the-move.db")" "$want_chat"     # the new volumes: untouched, kept
   [ -f "$DK/vol/${OLDP}_owui/webui.db" ]
-  ! grep -E "^volume rm " "$DK/log" | grep -v "${NEWP}_${NEWP}-owner" | grep -q .      # nothing deleted
+  ! grep -E "^volume rm " "$DK/log" | grep -v "${NEWP}_${NEWP}-owner" | grep -q . || return 1      # nothing deleted
   [ -f "$DK/vol/${OLDP}_terminal-home/.config/$OLDP/mcp.json" ] && [ ! -e "$DK/vol/${OLDP}_terminal-home/.config/$NEWP" ]
   assert_eq "$(_st)" rolled-back
 }
@@ -658,7 +658,7 @@ test_an_install_of_another_project_gets_a_partial_move_names_only() {
   grep -q "<string>io.$NEWP.helper.bn-dev</string>" "$la/io.$NEWP.helper.bn-dev.plist"
   [ -f "$la/io.$OLDP.helper.zzz.plist" ] && [ ! -f "$la/io.$NEWP.helper.zzz.plist" ]       # another install's agent: untouched
   [ -d "$DK/vol/bn-dev_terminal-home/.config/$NEWP" ] && [ ! -e "$DK/vol/bn-dev_terminal-home/.config/$OLDP" ]
-  ! grep -E "volume (create|rm)|^tag |^rmi |^run .*mg-copy" "$DK/log" | grep -v "devos-ade-owner" | grep -q .   # no volume copy, no image change
+  ! grep -E "volume (create|rm)|^tag |^rmi |^run .*mg-copy" "$DK/log" | grep -v "devos-ade-owner" | grep -q . || return 1   # no volume copy, no image change
   [ -d "$DK/vol/${OLDP}_pgdata" ] && [ ! -d "$DK/vol/${NEWP}_pgdata" ]
   migrate_update_finish 2>/dev/null; assert_eq "$(_st)" complete
   assert_contains "$(migrate_backup_line)" ".env.pre-devos-ade"
@@ -684,7 +684,7 @@ test_the_workspace_trash_the_open_profile_and_the_hint_file_are_renamed_inside_t
   mkdir -p "$ws/$MG_OLD_TRASH/a" "$ws/p1/$MG_OLD_TRASH/b" "$ws/p1/src" "$prof/$OLDP" "$cfg" "$ws/deep/er/$MG_OLD_TRASH"
   : > "$cfg/$MG_OLD_HINT"; echo keep > "$ws/p1/$MG_OLD_TRASH/b/f"; mkdir -p "$ws/deep"
   mg_allowed host "$ws/$MG_OLD_TRASH"; mg_allowed host "$ws/p1/$MG_NEW_TRASH"; mg_allowed host "$cfg/$MG_OLD_HINT"
-  ! mg_allowed host "$ws/deep/er/$MG_OLD_TRASH"; ! mg_allowed host "$HOME/.ssh"; ! mg_allowed host "$HOME/.local/state/devos-heavy"
+  ! mg_allowed host "$ws/deep/er/$MG_OLD_TRASH" || return 1; ! mg_allowed host "$HOME/.ssh" || return 1; ! mg_allowed host "$HOME/.local/state/devos-heavy" || return 1
   _mg_run 2>/dev/null
   [ -d "$ws/$MG_NEW_TRASH/a" ] && [ ! -e "$ws/$MG_OLD_TRASH" ]; assert_eq "$(cat "$ws/p1/$MG_NEW_TRASH/b/f")" keep
   [ -d "$prof/$NEWP" ] && [ ! -e "$prof/$OLDP" ]; [ -f "$cfg/$MG_NEW_HINT" ] && [ ! -e "$cfg/$MG_OLD_HINT" ]
@@ -724,7 +724,7 @@ test_the_old_copy_is_removed_after_every_check_passes_and_the_small_leftovers_wa
   out="$(migrate_update_finish 2>&1)"
   assert_contains "$out" "the old copy is removed"; assert_contains "$out" "freed"; assert_contains "$out" "2 user(s), 5 chat(s)"
   assert_eq "$(_st)" complete; assert_eq "$(_get old_copy)" removed
-  ! ls "$DK/vol" | grep -q "^${OLDP}_"; ! grep -q "^$OLDP/" "$DK/images"; grep -q "^$NEWP/portal:local" "$DK/images"
+  ! ls "$DK/vol" | grep -q "^${OLDP}_" || return 1; ! grep -q "^$OLDP/" "$DK/images" || return 1; grep -q "^$NEWP/portal:local" "$DK/images"
   [ -d "$DK/vol/${NEWP}_pgdata" ] && [ -d "$DK/vol/bn-dev_pgdata" ] && [ -d "$DK/vol/${OLDP}-2_pgdata" ]       # the new data and others' volumes stay
   [ -f "$NEW/.env.pre-devos-ade" ] && [ -L "$INST" ]                                                        # these wait
   assert_contains "$(migrate_backup_line)" ".env.pre-devos-ade and the old folder link go with the next update"
@@ -808,7 +808,7 @@ test_a_runtime_that_ran_out_of_time_before_the_move_never_excuses_a_failure_afte
   assert_contains "$(cat "$TMP/out")" "KEPT"
   assert_contains "$(cat "$TMP/out")" "did not answer in time before the update"
   assert_eq "$(_get old_copy)" kept
-  ! grep -E "^volume rm ${OLDP}_|^rmi " "$DK/log"
+  ! grep -E "^volume rm ${OLDP}_|^rmi " "$DK/log" || return 1
   # (one that answers after the move is fine, whatever it did before)
   printf '#!/bin/sh\nexit 0\n' > "$NEW/.state/runtimes/llamacpp/bin/llama-server"
   mg_init; MG_DIR="$NEW"; MG_VERIFY_WHY=''; mg_check_runtimes || { echo "a runtime that answers now: $MG_VERIFY_WHY" >&2; return 1; }
@@ -848,7 +848,7 @@ test_a_rollback_after_the_old_copy_was_removed_brings_the_data_back_from_the_new
   _mg_moved_and_verified; mg_init; migrate_update_hook 2>/dev/null          # the old copy AND the leftovers are gone now
   head -c 3000 /dev/urandom > "$DK/vol/${NEWP}_owui/after.db"; local want; want="$(cksum < "$DK/vol/${NEWP}_owui/after.db")"
   echo 'NEWKEY=1' >> "$ENV_FILE"
-  ! ls "$DK/vol" | grep -q "^${OLDP}_"
+  ! ls "$DK/vol" | grep -q "^${OLDP}_" || return 1
   migrate_rollback 2>/dev/null
   assert_eq "$(_st)" rolled-back
   assert_eq "$(cksum < "$DK/vol/${OLDP}_owui/after.db")" "$want"; assert_eq "$(cksum < "$DK/vol/${OLDP}_pgdata/base/1/1259")" "$SAMPLE_PG"
@@ -861,7 +861,7 @@ test_a_rollback_after_the_old_copy_was_removed_brings_the_data_back_from_the_new
 test_no_message_tells_the_person_to_delete_anything_or_that_disk_use_grows() {
   local f
   for f in "$STACK_DIR/docs/upgrade-to-0.45.md"; do
-    ! grep -qiE "disk use (grows|doubles)|you (must|need to|have to) (delete|remove)|delete (it|them) yourself|remove it when you are sure" "$f"
+    ! grep -qiE "disk use (grows|doubles)|you (must|need to|have to) (delete|remove)|delete (it|them) yourself|remove it when you are sure" "$f" || return 1
   done
   _mg_moved_and_verified; ! migrate_backup_line | grep -qiE "must|have to|delete it yourself|yourself"
   ! migrate_status | grep -qiE "must|yourself"
@@ -919,12 +919,12 @@ test_the_deletes_come_from_a_recorded_list_after_the_checks_are_on_disk_and_a_fa
   # a resume continues the deletes and never runs a check: break one the checks would catch
   echo d1 > "$DK/unhealthy"; rm -f "$DK/rmfail"; : > "$DK/log"
   ( cmd_migrate --verify ) > "$TMP/out" 2>&1
-  ! ls "$DK/vol" | grep -q "^${OLDP}_"; assert_eq "$(_get old_copy)" removed
+  ! ls "$DK/vol" | grep -q "^${OLDP}_" || return 1; assert_eq "$(_get old_copy)" removed
   ! grep -q "^ps " "$DK/log" || { echo "a check ran during the resume" >&2; return 1; }
 }
 test_a_volume_that_is_missing_is_never_made_by_a_helper_container() {
   _mg_env; MG_IMG=fake/image:1; MG_MOUNTS="-v ${OLDP}_nowhere:/from:ro"; MG_SCRIPT=true
-  ! mg_run_in "$MG_IMG" mg-sum /from /from 2>"$TMP/err"; assert_contains "$(cat "$TMP/err")" "${OLDP}_nowhere is not there"
+  ! mg_run_in "$MG_IMG" mg-sum /from /from 2>"$TMP/err" || return 1; assert_contains "$(cat "$TMP/err")" "${OLDP}_nowhere is not there"
   ! grep -q "^run " "$DK/log"; [ ! -d "$DK/vol/${OLDP}_nowhere" ]
 }
 test_only_this_installs_launchd_files_are_cleaned_and_rolled_back_beside_a_migrated_other_install() {
@@ -934,7 +934,7 @@ test_only_this_installs_launchd_files_are_cleaned_and_rolled_back_beside_a_migra
   printf '<plist>other helper</plist>\n' > "$la/io.$OLDP.helper.bn-dev.plist.pre-devos-ade"
   printf '<plist>other rt</plist>\n' > "$la/dev.devos.ade.lmstudio.4242424242.plist.pre-devos-ade"
   ( mg_init; mg_pre_files ) > "$TMP/mine"
-  ! grep -q "bn-dev\|4242424242" "$TMP/mine"; grep -q "helper\.$OLDP\.plist\.pre-devos-ade" "$TMP/mine"
+  ! grep -q "bn-dev\|4242424242" "$TMP/mine" || return 1; grep -q "helper\.$OLDP\.plist\.pre-devos-ade" "$TMP/mine"
   mg_init; ( mg_remove_list ) > "$TMP/list"; ! grep -q "bn-dev\|4242424242" "$TMP/list"
   migrate_update_hook 2>/dev/null                                                              # the leftovers of THIS install go
   [ -f "$la/io.$OLDP.helper.bn-dev.plist.pre-devos-ade" ] && [ -f "$la/dev.devos.ade.lmstudio.4242424242.plist.pre-devos-ade" ]
@@ -952,7 +952,7 @@ test_the_old_folder_link_stays_while_the_helper_is_pending_and_the_leftovers_fin
 test_the_previous_build_images_carry_over_under_the_new_name_and_come_back_on_rollback() {
   _mg_env; printf '%s/portal:previous\n' "$OLDP" >> "$DK/images"; _mg_pg_setup; _mg_run 2>/dev/null
   grep -qx "$NEWP/portal:previous" "$DK/images"; printf 'd1 %s postgres\n' "$NEWP" >> "$DK/containers"; migrate_update_finish 2>/dev/null
-  ! grep -q "^$OLDP/" "$DK/images"                                                               # the old tags went
+  ! grep -q "^$OLDP/" "$DK/images" || return 1                                                               # the old tags went
   migrate_rollback 2>/dev/null
   grep -qx "$OLDP/portal:previous" "$DK/images"; grep -qx "$NEWP/portal:previous" "$DK/images"   # the same image, named for the old code again
 }
@@ -1003,7 +1003,7 @@ test_an_mlx_venv_keeps_working_after_the_move_and_the_link_is_gone() {
   assert_eq "$(readlink "$NEW/.state/mlx/venv/bin/python")" "$NEW/.state/mlx/venv/bin/python-real"
   local nl; nl="$(mg_get "lc.$lbl")"; [ -n "$nl" ] || nl="$(grep "^lc\.$lbl=" "$NEW/.state/migrate/marker" | cut -d= -f2)"
   grep -q "$NEW/.state/mlx/venv/bin/mlx_lm.server" "$HOME/Library/LaunchAgents/$nl.plist"; grep -q "$NEW/.state/mlx/hf" "$HOME/Library/LaunchAgents/$nl.plist"
-  ! grep -q "$INST" "$HOME/Library/LaunchAgents/$nl.plist"
+  ! grep -q "$INST" "$HOME/Library/LaunchAgents/$nl.plist" || return 1
   # models are not read by the left-behind scan
   assert_eq "$(_get paths_left_behind)" 0
   # the check runs the venv's python with the import: it ran before the move, so one that fails now keeps the old copy
@@ -1065,7 +1065,7 @@ test_the_status_says_what_is_going_on_in_each_state() {
 }
 test_the_stack_no_longer_serves_or_forwards_the_old_hostname() {
   [ ! -e "$STACK_DIR/caddy/legacy-on.caddy" ] && [ ! -e "$STACK_DIR/caddy/legacy-off.caddy" ]
-  ! grep -q 'legacy' "$STACK_DIR/caddy/Caddyfile"
-  ! grep -q 'LEGACY_HOSTS' "$STACK_DIR/compose.yaml"
+  ! grep -q 'legacy' "$STACK_DIR/caddy/Caddyfile" || return 1
+  ! grep -q 'LEGACY_HOSTS' "$STACK_DIR/compose.yaml" || return 1
   ! grep -q 'legacy_hosts_mode' "$STACK_DIR/lib/common.sh"
 }

@@ -112,9 +112,9 @@ test_validators() {
   . "$STACK_DIR/lib/settings.sh"
   setting_validate WEBSEARCH_BACKEND off && setting_validate WEBSEARCH_AGENTCORE_GATEWAY "$GW" && setting_validate WEBSEARCH_TAVILY_API_KEY "$KEY"
   setting_validate WEBSEARCH_BACKEND builtin && setting_validate WEBSEARCH_SEARXNG_BUILTIN off && setting_validate WEBSEARCH_SEARXNG_BUILTIN on
-  ! setting_validate WEBSEARCH_SEARXNG_BUILTIN true
+  ! setting_validate WEBSEARCH_SEARXNG_BUILTIN true || return 1
   assert_contains "$SV_ERR" "must be on or off"
-  ! setting_validate WEBSEARCH_AGENTCORE_GATEWAY https://evil.example/mcp
+  ! setting_validate WEBSEARCH_AGENTCORE_GATEWAY https://evil.example/mcp || return 1
   assert_contains "$SV_ERR" "must be an AgentCore gateway's MCP URL"
   # every web search key applies through ./stack config's websearch step
   CFG_ORDER="WEBSEARCH_BACKEND WEBSEARCH_SEARXNG_URL WEBSEARCH_SEARXNG_BUILTIN"; assert_eq "$(_cfg_classes)" " websearch "
@@ -837,7 +837,7 @@ test_up_renders_again_when_the_search_backend_changed_by_hand() {
   set_env WEBSEARCH_SEARXNG_BUILTIN off
   websearch_config_stale
   render_config "" >/dev/null 2>&1
-  ! websearch_config_stale; assert_not_contains "$(cat "$TMP/litellm/config.yaml")" search_tools
+  ! websearch_config_stale || return 1; assert_not_contains "$(cat "$TMP/litellm/config.yaml")" search_tools
   set_env WEBSEARCH_TAVILY_API_KEY "$KEY"; websearch_config_stale
   render_config "" >/dev/null 2>&1; ! websearch_config_stale
   assert_contains "$(cat "$TMP/litellm/config.yaml")" 'search_provider: "tavily"'

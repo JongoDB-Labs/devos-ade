@@ -170,7 +170,7 @@ test_the_snapshot_never_reaches_a_programs_environment() {
   DC_OUT="$TMP/dc-new"; : > "$DC_OUT"
   set -a; dc exec -T portal true; set +a
   [ -s "$DC_OUT" ]
-  ! grep -q '_ENVV_' "$DC_OUT"
+  ! grep -q '_ENVV_' "$DC_OUT" || return 1
   assert_eq "$(set -a; _env_snap; env | grep -c '^_ENVV_' || true)" 0
   case $- in *a*) echo "set -a left on" >&2; return 1 ;; esac
 }
@@ -314,11 +314,11 @@ test_config_sums_give_the_same_sums_in_one_pass() {
   # in the path, a file not readable, one gone between the look and the cksum)
   printf 'c\n' > "$s/caddy/Caddyfile"; printf 'z\n' > "$s/caddy/-z.caddy"
   STACK_DIR="$s" _sums_same "a name that starts with -" || return 1
-  ! STACK_DIR="$s" _config_sums_one_pass off > /dev/null
+  ! STACK_DIR="$s" _config_sums_one_pass off -z.caddy > /dev/null || return 1   # (config_sums gives it Caddy's imports)
   rm -f "$s/caddy/-z.caddy"
   s="$TMP/b\\s"; mkdir -p "$s/caddy" "$s/terminal/managed"; printf 'c\n' > "$s/caddy/Caddyfile"; printf '{}\n' > "$s/terminal/managed/chat.json"
   STACK_DIR="$s" _sums_same "a backslash in the path" || return 1
-  ! STACK_DIR="$s" _config_sums_one_pass off > /dev/null
+  ! STACK_DIR="$s" _config_sums_one_pass off > /dev/null || return 1
   s="$TMP/st ack"; printf 'c\n' > "$s/caddy/Caddyfile"; printf 's\n' > "$s/searxng/settings.yml"; printf '{}\n' > "$s/terminal/managed/chat.json"
   if [ "$(id -u)" != 0 ]; then
     chmod 000 "$s/searxng/settings.yml"

@@ -105,8 +105,9 @@ else fail "1 after install: state $(rt_state vllm), containers '$(_RT_PROFILE=vl
 
 say "downloading $REPO and serving it (its first start can take minutes)"
 T0="$(date +%s)"
-( LOCAL_POLL_S=2 local_pull "$REPO" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/pull.log" 2>&1 \
-  || { fail "2 the download or its start failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"
+# (under errexit, as ./stack (set -euo pipefail) runs it: JON-1852, JON-1854)
+( set -e; LOCAL_POLL_S=2 local_pull "$REPO" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/pull.log" 2>&1; PRC=$?
+[ "$PRC" = 0 ] || { fail "2 the download or its start failed: $(tail -n 3 "$WORK/pull.log" | tr '\n' ' ')"
        if [ -s "$D/failed.log" ]; then say "the log of that start:"; tail -n 60 "$D/failed.log" >&2; cp "$D/failed.log" "$WORK/failed.log"; fi
        [ ! -s "$D/up.log" ] || cp "$D/up.log" "$WORK/up.log"; exit 1; }
 if [ "$(rt_vllm_serving)" = "$REPO" ] && [ "$(rt_state vllm)" = running ] && [ -n "$(_rt_version vllm)" ]; then
@@ -119,7 +120,7 @@ C="$(_RT_PROFILE=vllm dc ps -q vllm)"
 # ships .py files and safetensors weights.
 CC=hf-internal-testing/test_dynamic_model
 MODELS0="$(get_env LOCAL_MODELS)"
-( local_pull "$CC" safetensors ) > "$WORK/custom.log" 2>&1; CRC=$?
+( set -e; local_pull "$CC" safetensors ) > "$WORK/custom.log" 2>&1; CRC=$?
 CMSG="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("message", ""))' "$(local_job_file)" 2>/dev/null || true)"
 CDIR="$D/hub/models--${CC//\//--}"
 if [ "$CRC" != 0 ] && printf '%s' "$CMSG" | grep -F "Not downloaded: it asks to run code of its own (custom_code)" >/dev/null \
@@ -225,7 +226,7 @@ job_msg() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).
 lists() { local a; a="$(vllm_ask /v1/models "$K")"; [ "$(printf '%s\n' "$a" | head -n 1)" = 200 ] && printf '%s' "$a" | grep -F "\"$1\"" >/dev/null; }
 say "downloading $REPO2: vLLM switches to it"
 T0="$(date +%s)"
-( LOCAL_POLL_S=2 local_pull "$REPO2" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/pull2.log" 2>&1; R=$?
+( set -e; LOCAL_POLL_S=2 local_pull "$REPO2" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/pull2.log" 2>&1; R=$?
 C2="$(_RT_PROFILE=vllm dc ps -q vllm)"; M="$(job_msg)"
 if [ "$R" = 0 ] && [ "$(rt_vllm_serving)" = "$REPO2" ] && [ -n "$C2" ] && [ "$C2" != "$C" ] && lists "$REPO2" \
    && [ -n "$SHA1" ] && [ -f "$SNAP1/snapshots/$SHA1/config.json" ] && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO2" ] \
@@ -235,14 +236,14 @@ else fail "7b after downloading $REPO2: exit $R, serving '$(rt_vllm_serving)', c
 B1="$(find "$SNAP1/blobs" -type f -printf '%i %s %T@ %f\n' 2>/dev/null | sort)"
 say "Serve $REPO: back to it, its files not fetched again"
 T0="$(date +%s)"
-( LOCAL_POLL_S=2 local_pull "$REPO" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/serve.log" 2>&1; R=$?
+( set -e; LOCAL_POLL_S=2 local_pull "$REPO" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/serve.log" 2>&1; R=$?
 B2="$(find "$SNAP1/blobs" -type f -printf '%i %s %T@ %f\n' 2>/dev/null | sort)"
 if [ "$R" = 0 ] && [ "$(rt_vllm_serving)" = "$REPO" ] && lists "$REPO" && [ -n "$B1" ] && [ "$B1" = "$B2" ] \
    && [ -f "$SNAP2/snapshots/$(ls "$SNAP2/snapshots" 2>/dev/null | head -n 1)/config.json" ] && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO" ]; then
   ok "7c Serve switched back to $REPO in $(($(date +%s) - T0)) s without fetching it again (its $(printf '%s\n' "$B1" | wc -l) files untouched); $REPO2 stays downloaded"
 else fail "7c after Serve on $REPO: exit $R, serving '$(rt_vllm_serving)', its files $([ "$B1" = "$B2" ] && echo untouched || echo 'written again'), $REPO2's files $([ -d "$SNAP2" ] && echo kept || echo gone), LOCAL_MODELS '$(get_env LOCAL_MODELS)' $(tail -n 2 "$WORK/serve.log" | tr '\n' ' ')"; fi
 say "downloading $REPO3, which vLLM cannot load"
-( LOCAL_POLL_S=2 local_pull "$REPO3" safetensors --tools no --license apache-2.0 ) > "$WORK/pull3.log" 2>&1; R=$?
+( set -e; LOCAL_POLL_S=2 local_pull "$REPO3" safetensors --tools no --license apache-2.0 ) > "$WORK/pull3.log" 2>&1; R=$?
 M="$(job_msg)"
 for _ in $(seq 1 360); do lists "$REPO" && break; sleep 5; done   # (the one before loads again in the background: up to
 # 30 min, as a first start may take: RT_VLLM_WAIT)
