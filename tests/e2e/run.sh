@@ -1140,6 +1140,31 @@ print(*((r[0].get(k) for k in ("state", "managed", "version")) if r else ["none"
     # now, not at 11434: what other runs on the test host start there must not decide this, nor what the file says)
     ST_KEEP=LOCAL_OLLAMA_URL LOCAL_OLLAMA_URL="$fo_url" cli ollama-yours-gone 0 '^Ollama +not installed' runtimes status
   fi
+  # Bedrock's inference profiles, guessed, confirmed or dropped (0.40.0, JON-859): the stack's own
+  # lib/model_browser_bedrock.py, in LiteLLM's image as Browse models runs it, against a stand-in Bedrock
+  # (fake-bedrock.py) on the container's loopback, once for each thing the key may do: list the profiles; not list them,
+  # but get one by its id (a guessed id confirmed, or dropped when AWS has none); neither (the guess shown as one, and
+  # the asking stopped at the first refusal). The container has no network and a made-up key, never the stack's, and
+  # botocore sends Bedrock's calls to the stand-in (AWS_ENDPOINT_URL_BEDROCK). The unit tests fake boto3; this one
+  # is real boto3 and botocore over HTTP: the calls' names, parameters and errors as AWS would get and send them.
+  if [ "$(uname -s)" != Linux ]; then record cli bedrock-profiles SKIP 0 "Linux only (the Mac runs the owner's Docker)"
+  else
+    t0="$(now)"; fb="$OUT/fake-bedrock"; rm -rf "$fb"; mkdir -p "$fb"
+    img="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=litellm | head -n 1)"
+    img="$([ -z "$img" ] || docker inspect -f '{{.Image}}' "$img" 2>/dev/null)"
+    if [ -z "$img" ]; then record cli bedrock-profiles FAIL 0 "no LiteLLM container of $PROJECT to take its image from"
+    else
+      timeout 400 docker run --rm --network none --entrypoint python \
+        -v "$HERE/fake-bedrock.py:/e2e/fake-bedrock.py:ro" -v "$STACK/lib/model_browser_bedrock.py:/e2e/model_browser_bedrock.py:ro" \
+        "$img" -I /e2e/fake-bedrock.py run /e2e/model_browser_bedrock.py us-east-1 > "$fb/runs.jsonl" 2> "$fb/stderr.log"
+      python3 -I "$HERE/fake-bedrock.py" check "$fb/runs.jsonl" > "$fb/verdicts.tsv" 2>> "$fb/stderr.log"
+      for m in listed unlisted sealed; do
+        v="$(awk -F '\t' -v m="$m" '$2 == m { print $1 "\t" $3 }' "$fb/verdicts.tsv")"
+        case "$v" in PASS$'\t'*) record cli "bedrock-profiles-$m" PASS "$(( $(now) - t0 ))" "${v#PASS$'\t'}" ;;
+          *) record cli "bedrock-profiles-$m" FAIL "$(( $(now) - t0 ))" "${v#FAIL$'\t'}${v:+ }(runs $fb/runs.jsonl, log $fb/stderr.log)" ;; esac
+      done
+    fi
+  fi
 fi
 
 # --- 2c. the suite's own git server (--git-server): on the sandbox's terminal-out network as gitsrv ---

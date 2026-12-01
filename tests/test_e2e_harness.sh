@@ -1699,3 +1699,61 @@ DELETE /api/delete
 HEAD /api/version
 OPTIONS /api/version"
 }
+
+# tests/e2e/fake-bedrock.py, the stand-in Bedrock of run.sh's bedrock-profiles checks (JON-859 item 7): it answers the
+# three calls of Browse models for the region a request was signed for, refuses what the key may not do with Bedrock's
+# own errors, and logs every request. With boto3 here, the whole run too: lib/model_browser_bedrock.py against it in
+# each mode passes the check, and a copy that keeps asking after a refusal fails it
+test_e2e_fake_bedrock_answers_as_bedrock_and_its_check_catches_a_guess_asked_twice() {
+  command -v python3 >/dev/null 2>&1 || { echo "no python3" >&2; return 77; }
+  local pid n=0 rc
+  python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" serve unlisted "$TMP/fb-port" "$TMP/fb-requests.log" > "$TMP/fb.log" 2>&1 &
+  pid=$!
+  while [ ! -s "$TMP/fb-port" ] && [ "$n" -lt 40 ]; do sleep 0.25; n=$((n + 1)); done
+  cat > "$TMP/fb.py" <<'PY'
+import json, sys, urllib.error, urllib.request
+base = "http://127.0.0.1:" + sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(path, region="us-east-1", method="GET"):
+    auth = "AWS4-HMAC-SHA256 Credential=e2e/20261201/" + region + "/bedrock/aws4_request, SignedHeaders=host, Signature=0"
+    req = urllib.request.Request(base + path, method=method, headers={"Authorization": auth} if region else {})
+    try:
+        with opener.open(req, timeout=5) as r:
+            return r.status, r.headers.get("x-amzn-ErrorType"), json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("x-amzn-ErrorType"), None
+
+def check(cond, what):
+    if not cond:
+        sys.exit("FAIL: " + what)
+
+code, err, body = call("/foundation-models")
+check(code == 200 and [m["modelId"] for m in body["modelSummaries"]] == ["e2e.ondemand-v1", "e2e.confirm-v1", "e2e.global-v1", "e2e.gone-v1"], f"us-east-1 models: {code} {body}")
+code, err, body = call("/foundation-models?byOutputModality=TEXT", "us-west-2")
+check(code == 200 and [m["modelId"] for m in body["modelSummaries"]] == ["e2e.west-v1", "e2e.westprof-v1"], f"us-west-2 models: {code} {body}")
+code, err, body = call("/foundation-models", "ap-south-1")
+check(code == 200 and body == {"modelSummaries": []}, f"another region: {code} {body}")
+check(call("/foundation-models", "eu-west-1")[:2] == (403, "UnrecognizedClientException"), "eu-west-1 is not off")
+check(call("/foundation-models", "")[:2] == (403, "UnrecognizedClientException"), "an unsigned request is answered")
+check(call("/inference-profiles?type=SYSTEM_DEFINED")[:2] == (403, "AccessDeniedException"), "unlisted lists the profiles")
+code, err, body = call("/inference-profiles/us.e2e.confirm-v1")
+check(code == 200 and body["inferenceProfileId"] == "us.e2e.confirm-v1" and body["status"] == "ACTIVE", f"get: {code} {body}")
+check(call("/inference-profiles/us.e2e.gone-v1")[:2] == (404, "ResourceNotFoundException"), "a profile AWS has not is found")
+check(call("/inference-profiles/us.e2e.confirm-v1", "us-west-2")[:2] == (404, "ResourceNotFoundException"), "another region has it")
+check(call("/nothing")[0] == 404, "another path is not 404")
+check(call("/foundation-models", method="POST")[0] == 405, "a POST is not 405")
+check(call("/foundation-models", method="HEAD")[0] == 405, "a HEAD is not 405")
+PY
+  rc=0; python3 -I "$TMP/fb.py" "$(cat "$TMP/fb-port" 2>/dev/null)" || rc=$?
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true   # (143: the stand-in ended by kill)
+  [ "$rc" = 0 ] || return 1
+  assert_eq "$(cut -d' ' -f1-2 "$TMP/fb-requests.log" | tr '\n' ' ')" "us-east-1 GET us-west-2 GET ap-south-1 GET eu-west-1 GET - GET us-east-1 GET us-east-1 GET us-east-1 GET us-west-2 GET us-east-1 GET - POST - HEAD "
+  # the whole run, with real boto3 and botocore (1.31 or later: AWS_ENDPOINT_URL_BEDROCK), when this Python has them
+  python3 -I -c 'import sys, botocore, boto3; sys.exit(0 if tuple(int(x) for x in botocore.__version__.split(".")[:2]) >= (1, 31) else 1)' 2>/dev/null || return 0
+  python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" run "$STACK_DIR/lib/model_browser_bedrock.py" us-east-1 > "$TMP/fb-runs.jsonl" 2> "$TMP/fb-run.log"
+  assert_eq "$(python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" check "$TMP/fb-runs.jsonl" | cut -f1-2 | tr '\t\n' ': ')" "PASS:listed PASS:unlisted PASS:sealed "
+  sed 's/            self.denied = True$//' "$STACK_DIR/lib/model_browser_bedrock.py" > "$TMP/fb-asks-again.py"
+  python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" run "$TMP/fb-asks-again.py" us-east-1 > "$TMP/fb-runs2.jsonl" 2> "$TMP/fb-run2.log"
+  assert_eq "$(python3 -I "$STACK_DIR/tests/e2e/fake-bedrock.py" check "$TMP/fb-runs2.jsonl" | cut -f1-2 | tr '\t\n' ': ')" "PASS:listed PASS:unlisted FAIL:sealed "
+}
