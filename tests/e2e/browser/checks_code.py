@@ -3285,6 +3285,114 @@ def projects_config_above(ctx):
             "needs trust; a session there started with your own settings only; no model calls")
 
 
+# JON-859 item 5 (0.39.0): a project's name keeps its words before its folder, and a name too long for its row gives way
+# inside it. Two projects, no model calls: one whose name fits beside a longer folder name, and one with the longest name
+# a project can have (80 characters), in a git repository so that its row has the git mark too.
+LONG_FIT, LONG_FIT_DIR = "Export quarterly report", "e2e-export-quarterly-report"
+LONG_MAX, LONG_MAX_DIR = "Quarterly figures for each region, with all the notes the finance team asked for", "e2e-long-project-name"
+# a project's row: what overflows it, its parts outside it, whether its name and its folder are cut (the folder:
+# "hidden" when it takes no room), the row's tooltip and its ⋯
+_ROW_FIT_JS = """(pid) => {
+  const row = document.querySelector(`[data-testid=project][data-project="${pid}"]`);
+  if (!row || !row.offsetParent) return null;
+  const head = row.querySelector('.proj-head'), title = row.querySelector('.proj-title'), path = row.querySelector('.proj-path');
+  const show = row.querySelector('[data-testid=project-show]'), more = row.querySelector('[data-testid=project-menu]');
+  const hr = head.getBoundingClientRect(), tr = title.getBoundingClientRect();
+  const inside = (r) => r.left >= hr.left - 0.5 && r.right <= hr.right + 0.5;
+  const outside = [...head.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && !inside(r)
+    && !e.closest('.proj-title, .proj-path'); }).map((e) => (e.getAttribute('data-testid') || e.className || e.tagName).toString().slice(0, 40));
+  const pr = path && path.getBoundingClientRect();
+  return {
+    over: head.scrollWidth - head.clientWidth, outside, head_w: Math.round(hr.width),
+    title_cut: title.scrollWidth > title.clientWidth + 0.5, ellipsis: getComputedStyle(title).textOverflow === 'ellipsis',
+    title_w: Math.round(tr.width), title_in: inside(tr),
+    path: !path ? 'none' : (getComputedStyle(path).display === 'none' || pr.width < 1) ? 'hidden' : path.scrollWidth > path.clientWidth + 0.5 ? 'cut' : 'whole',
+    tip: show ? show.title : '', more: !!more && inside(more.getBoundingClientRect()),
+  };
+}"""
+
+
+def _long_rows(page, fit, big, where):
+    """The two rows measured where they are shown (the Projects tab, or a phone's sheet); what was found, said."""
+    a, b = page.evaluate(_ROW_FIT_JS, fit), page.evaluate(_ROW_FIT_JS, big)
+    expect(a is not None and b is not None, f"{where}: a row is not shown ({a}, {b})")
+    for what, r in ((repr(LONG_FIT), a), ("the 80-character name", b)):
+        expect(r["over"] <= 0 and not r["outside"] and r["title_in"], f"{where}: {what}'s row overflows: {r}")
+    expect(not a["title_cut"], f"{where}: {LONG_FIT!r} is cut beside its folder (the folder {a['path']}): {a}")
+    expect(LONG_FIT_DIR in a["tip"], f"{where}: the row's tooltip does not say where {LONG_FIT!r} is: {a['tip']!r}")
+    expect(b["title_cut"] and b["ellipsis"], f"{where}: the 80-character name is not cut with an ellipsis: {b}")
+    expect(b["path"] == "hidden", f"{where}: beside the 80-character name its folder still takes room ({b['path']}): {b}")
+    expect(b["title_w"] >= 80, f"{where}: the 80-character name is left {b['title_w']} px of its {b['head_w']} px row: {b}")
+    expect(b["more"], f"{where}: the ⋯ of the 80-character name's row is not inside the row: {b}")
+    over = page.evaluate("document.documentElement.scrollWidth - innerWidth")
+    expect(over <= 0, f"{where}: the page is {over} px wider than the window")
+    return (f"{where}: {LONG_FIT!r} whole (its folder {a['path']}, named in the tooltip), the 80-character name cut at "
+            f"{b['title_w']} of {b['head_w']} px (its folder {b['path']}), the marks and ⋯ inside the rows")
+
+
+@check("browser", "code-ui-projects-long-name")
+@saved
+def projects_long_name(ctx):
+    """Long project names in the Code page's Projects list (0.39.0, JON-859), at 1280 px (the list at its usual width,
+    the long-named project shown, so its ⋯ is too and the chip has its name) and on a phone (390 px, the Projects
+    sheet); no model calls. A name that fits stays whole while its folder gives way (cut, or left to the row's tooltip,
+    which names it); the longest name a project can have (80 characters) is cut with "…" inside its row, its folder
+    giving way first, the git mark and ⋯ still inside the row; nothing is wider than the window."""
+    need_on()
+    expect(len(LONG_MAX) == 80, f"the long name has {len(LONG_MAX)} characters, not 80")
+    page, rec = ui_page(ctx, "code-ui-projects-long-name", fresh_ws=True)
+    page.set_viewport_size({"width": 1280, "height": 800})
+    c = Code.on(page, rec, goto=False)
+    roots = (LONG_FIT_DIR, LONG_MAX_DIR)
+    there = {e["name"] for e in (c.api("GET", "/api/fs?path=.")["json"] or {}).get("entries", [])}
+    _drop_projects(c, roots)
+    for d in roots:
+        if d in there:
+            c.api("DELETE", f"/api/fs?path={d}")
+    seen = []
+    try:
+        ids = {}
+        for name, d, git in ((LONG_FIT, LONG_FIT_DIR, False), (LONG_MAX, LONG_MAX_DIR, True)):
+            r = c.api("POST", "/api/projects", {"kind": "new", "folder": d, "name": name, "git": git})
+            expect(r["status"] == 200, f"the project {d}: {r['status']} {r['text'][:200]}")
+            expect(r["json"]["project"]["name"] == name, f"{d} is named {r['json']['project']['name']!r}, not {name!r}")
+            ids[d] = r["json"]["project"]["id"]
+        fit, big = ids[LONG_FIT_DIR], ids[LONG_MAX_DIR]
+        page.reload()
+        see(page.get_by_test_id("conn")).to_have_text("Connected", timeout=30000)
+        c = Code.on(page, rec, goto=False)   # (a reload takes the page's client along: injected again)
+        page.get_by_test_id("side-sessions").click()
+        row = page.locator(f"[data-testid=project][data-project='{big}']")
+        see(row).to_be_visible(timeout=30000)
+        row.get_by_test_id("project-show").click()
+        see(page.get_by_test_id("project-chip-name")).to_have_text(LONG_MAX, timeout=30000)
+        see(page.locator(f"[data-testid=project][data-project='{fit}']")).to_be_visible()
+        page.wait_for_timeout(300)
+        seen.append(_long_rows(page, fit, big, "1280 px"))
+        shot(page, "p9-code-projects-long-name-1280")
+        ph, prec = ui_page(ctx, "code-ui-projects-long-name-phone", device="phone")
+        ph.get_by_test_id("phone-sessions").tap()
+        sheet = ph.get_by_test_id("sheet-sessions")
+        see(sheet.locator(f"[data-testid=project][data-project='{big}']")).to_be_visible(timeout=30000)
+        see(sheet.locator(f"[data-testid=project][data-project='{fit}']")).to_be_visible()
+        ph.wait_for_timeout(300)
+        seen.append(_long_rows(ph, fit, big, "a phone (390 px)"))
+        shot(ph, "p9-code-projects-long-name-phone")
+        sheet.get_by_role("button", name="Close", exact=True).tap()
+        csp_clean(ph, prec)
+        csp_clean(page, rec)
+    finally:
+        try:
+            _drop_projects(c, roots)
+            for d in roots:
+                c.api("DELETE", f"/api/fs?path={d}")
+            page.goto(CODE + "/?project=ws&new=1")   # (the page reports the Workspace again: Home's "New session in …")
+            see(page.get_by_test_id("conn")).to_have_text("Connected", timeout=30000)
+        except Exception:  # noqa: BLE001 — cleanup never hides the failure
+            pass
+    return "; ".join(seen) + "; no model calls, no CSP violations"
+
+
 @check("browser", "code-ui-phone")
 @saved
 def ui_phone(ctx):
