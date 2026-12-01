@@ -244,7 +244,8 @@ else fail "7c after Serve on $REPO: exit $R, serving '$(rt_vllm_serving)', its f
 say "downloading $REPO3, which vLLM cannot load"
 ( LOCAL_POLL_S=2 local_pull "$REPO3" safetensors --tools no --license apache-2.0 ) > "$WORK/pull3.log" 2>&1; R=$?
 M="$(job_msg)"
-for _ in $(seq 1 120); do lists "$REPO" && break; sleep 5; done   # (the one before loads again in the background)
+for _ in $(seq 1 360); do lists "$REPO" && break; sleep 5; done   # (the one before loads again in the background: up to
+# 30 min, as a first start may take: RT_VLLM_WAIT)
 if [ "$R" != 0 ] && printf '%s' "$M" | grep -F "Downloaded, but vLLM could not serve it (" >/dev/null \
    && printf '%s' "$M" | grep -F "It stays downloaded (Remove deletes it); vLLM serves $REPO again." >/dev/null \
    && [ -d "$SNAP3" ] && [ "$(rt_vllm_serving)" = "$REPO" ] && lists "$REPO" && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO" ]; then

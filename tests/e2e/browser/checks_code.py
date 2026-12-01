@@ -3298,14 +3298,16 @@ _ROW_FIT_JS = """(pid) => {
   const head = row.querySelector('.proj-head'), title = row.querySelector('.proj-title'), path = row.querySelector('.proj-path');
   const show = row.querySelector('[data-testid=project-show]'), more = row.querySelector('[data-testid=project-menu]');
   const hr = head.getBoundingClientRect(), tr = title.getBoundingClientRect();
+  const rg = document.createRange(); rg.selectNodeContents(title);   // (the name's own width, to the subpixel: scrollWidth rounds)
+  const need = rg.getBoundingClientRect().width;
   const inside = (r) => r.left >= hr.left - 0.5 && r.right <= hr.right + 0.5;
   const outside = [...head.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && !inside(r)
     && !e.closest('.proj-title, .proj-path'); }).map((e) => (e.getAttribute('data-testid') || e.className || e.tagName).toString().slice(0, 40));
   const pr = path && path.getBoundingClientRect();
   return {
     over: head.scrollWidth - head.clientWidth, outside, head_w: Math.round(hr.width),
-    title_cut: title.scrollWidth > title.clientWidth + 0.5, ellipsis: getComputedStyle(title).textOverflow === 'ellipsis',
-    title_w: Math.round(tr.width), title_in: inside(tr),
+    title_cut: need > tr.width + 1, ellipsis: getComputedStyle(title).textOverflow === 'ellipsis',
+    title_w: Math.round(tr.width), title_need: Math.round(need), title_in: inside(tr),
     path: !path ? 'none' : (getComputedStyle(path).display === 'none' || pr.width < 1) ? 'hidden' : path.scrollWidth > path.clientWidth + 0.5 ? 'cut' : 'whole',
     tip: show ? show.title : '', more: !!more && inside(more.getBoundingClientRect()),
   };
