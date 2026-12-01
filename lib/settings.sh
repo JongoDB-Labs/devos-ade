@@ -814,9 +814,13 @@ config_apply() {
   _cfg_pre || _cfg_rollback "changing the sign-ins" "$CFG_ERR"
   _cfg_step _cfg_t "Save · .env written" _cfg_write || _cfg_rollback "saving .env" "$CFG_ERR"
   _cfg_phase 3 restarting "what the change needs"
+  rm -f "$(_cfg_live_mark)" 2>/dev/null || true
   _cfg_step _cfg_post || _cfg_rollback "restarting" "$CFG_ERR"
   _cfg_phase 4 verifying
   _cfg_step _cfg_verify || _cfg_rollback "checking the result" "$CFG_ERR"
+  # applied live (not only saved for ./stack up or setup): the next Update now runs none of setup's steps again for these
+  # keys while they keep the values applied here (lib/steps.sh upd_env_applied, JON-1884)
+  if [ -e "$(_cfg_live_mark)" ]; then upd_env_applied $CFG_ORDER; rm -f "$(_cfg_live_mark)" 2>/dev/null || true; fi
   _cfg_phase_end
   _cfg_done
 }
@@ -891,6 +895,8 @@ _cfg_account_check() {
   _cfg_refuse "the new key belongs to another AWS account ($(account_masked "$1"); the current one: $(account_masked "$old")): $how"
 }
 
+# (_cfg_post's mark that it applies the change live: in a file, as _cfg_post runs in a subshell of its own)
+_cfg_live_mark() { printf '%s/applied-live\n' "$(settings_dir)"; }
 # (LiteLLM's container by Compose's labels — docker ps, no Compose call: asked several times in a change)
 _cfg_stack_running() { [ -n "$(get_env LITELLM_MASTER_KEY)" ] && [ -n "$(_compose_cid litellm)" ]; }
 
@@ -1079,6 +1085,7 @@ _cfg_post() {
   if _cfg_on pins && [ -s "$STACK_DIR/litellm/enabled-models.txt" ]; then _cfg_t "Restart · the models chosen" choose_defaults; fi
   if [ -z "$(get_env LITELLM_MASTER_KEY)" ] || [ ! -f "$cfg" ]; then ! _cfg_on code || _cfg_code; log "saved — ./stack setup applies it"; return 0; fi
   if ! _cfg_stack_running; then ! _cfg_on code || _cfg_code; log "saved — the stack is stopped; ./stack up applies it"; return 0; fi
+  [ "${CFG_ROLLBACK:-0}" = 1 ] || : > "$(_cfg_live_mark)" 2>/dev/null || true   # (applied live from here on: config_apply)
   if _cfg_on stt; then
     _cfg_t "Restart · speech-to-text" _stt_apply   # re-renders, recreates LiteLLM, the stt container, Chat and the portal; restores the previous choice if stt fails
     before="$(cat "$cfg")"; old_sum="$(litellm_config_sum_now)"   # (LiteLLM was recreated with all of .env)

@@ -396,7 +396,8 @@ _um_bringup() { # _um_bringup [update] -> the calls setup_bringup_and_probe made
   up_front() { echo "UP $*" >> "$TMP/calls"; }; up_services() { echo "UPSVC $*" >> "$TMP/calls"; }; _up_data_services() { echo DATA >> "$TMP/calls"; }
   websearch_builtin_on() { return 1; }; localgit_on() { return 1; }
   _GATES="$_GATES setupkey"; _um_run > /dev/null   # (a setup that ran every step: the digests the update compares with; the stubs are part of them)
-  [ -z "${2:-}" ] || printf '%s\n' "$2" >> "$ENV_FILE"
+  # (UM_APPLY: the key as Settings saves it, ./stack config apply having applied it live: JON-1884)
+  [ -z "${2:-}" ] || { printf '%s\n' "$2" >> "$ENV_FILE"; [ -z "${UM_APPLY:-}" ] || upd_env_applied "${2%%=*}"; }
   : > "$TMP/calls"; : > "$TMP/ran"
   upd_begin; UPD_MODE=0; [ "${1:-}" != update ] || { UPD_MODE=1; UPD_SETTINGS_SKIPPED=1; }
   # (UM_PROBE_AGE: the real probe_reusable, over a mark written that many seconds ago with today's fingerprint)
@@ -675,4 +676,91 @@ test_a_setup_that_records_nothing_reads_no_container() {
   upd_containers_now; assert_eq "$(upd_saw litellm)" ""
   if upd_moved litellm "/p-litellm-1 L1"; then echo "moved without a record" >&2; return 1; fi
   assert_eq "$(cat "$TMP/reads")" ""
+}
+
+# JON-1884: a setting saved in Settings is applied at once by ./stack config apply, which never runs setup, so it never
+# updated the digests. The next Update now found .env changed and ran every step that reads it again (12 steps, about 20 s
+# of 60 in the v0.88.11 release tests), and started the services in phases. config apply now notes each key it applied live
+# (upd_env_applied): an update counts such a key, while its value is still the one applied, as it was at the last setup.
+# Anything else that changed in .env runs the steps, as before.
+_UM_ENV_STEPS="settings litellm_config voice stt_service keys searxng websearch gitserver codedefault gitafter signin syncs smoke"
+test_a_setting_written_into_env_otherwise_runs_the_steps_that_read_env() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; assert_eq "$(_um_run update)" "$_UM_ENV_STEPS" || return 1
+  assert_eq "$(_um_run update)" ""
+}
+test_a_setting_config_apply_applied_runs_no_step_again() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  assert_eq "$(_um_run update)" "" || return 1
+  # (the update noted .env as it is: the one after it finds the same, the key no longer counted as applied)
+  assert_eq "$(_um_run update)" "" || return 1
+  [ ! -e "$STATE_DIR/update/env-applied.tsv" ] || { echo "the applied keys outlived the setup that took them in" >&2; return 1; }
+  # a value changed by hand after that update runs the steps, as any other
+  set_env MODELS_HIDDEN other; assert_eq "$(_um_run update)" "$_UM_ENV_STEPS"
+}
+test_a_setting_changed_by_hand_after_its_apply_runs_the_steps() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  set_env MODELS_HIDDEN other   # (.env changed again, not applied)
+  assert_eq "$(_um_run update)" "$_UM_ENV_STEPS" || return 1
+  assert_eq "$(_um_run update)" ""
+}
+test_one_key_applied_and_another_changed_by_hand_runs_the_steps() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  set_env E2E_NEUTRAL 1   # (a key no step reads by name: only .env's digest)
+  assert_eq "$(_um_run update)" "$_UM_ENV_STEPS"
+}
+test_a_key_a_step_reads_by_name_runs_it_even_when_applied() {
+  _um_setup; _um_run > /dev/null
+  # (the Prices step reads the region itself, outside .env's digest: prices are the region's)
+  set_env AWS_REGION_NAME eu-west-1; upd_env_applied AWS_REGION_NAME
+  assert_eq "$(_um_run update)" "prices"
+}
+test_a_key_an_apply_added_emptied_or_removed_runs_no_step_again() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN; assert_eq "$(_um_run update)" "" || return 1
+  set_env MODELS_HIDDEN ''; upd_env_applied MODELS_HIDDEN; assert_eq "$(_um_run update)" "" || return 1
+  sed -i.bak '/^MODELS_HIDDEN=/d' "$ENV_FILE"; upd_env_applied MODELS_HIDDEN; assert_eq "$(_um_run update)" "" || return 1
+  # (and one removed by hand: the steps)
+  set_env MODELS_HIDDEN big; _um_run update > /dev/null
+  sed -i.bak '/^MODELS_HIDDEN=/d' "$ENV_FILE"; assert_eq "$(_um_run update)" "$_UM_ENV_STEPS"
+}
+test_two_applies_of_one_key_count_the_last() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  set_env MODELS_HIDDEN other; upd_env_applied MODELS_HIDDEN
+  assert_eq "$(_um_run update)" ""
+}
+test_a_followup_still_to_do_runs_the_steps() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  # (what the change left after Done — Chat's banner, its names and prices — is not done yet: the syncs and the rest do it)
+  mkdir -p "$(settings_dir)"; printf 'banner\n' > "$(cfg_followup_todo)"
+  assert_eq "$(_um_run update)" "$_UM_ENV_STEPS"
+}
+test_a_failed_or_plain_setup_forgets_the_applied_keys() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big; upd_env_applied MODELS_HIDDEN
+  upd_forget
+  [ ! -e "$STATE_DIR/update/env-applied.tsv" ] && [ ! -e "$STATE_DIR/update/env-sums.tsv" ] || { echo "kept after upd_forget" >&2; return 1; }
+  assert_eq "$(_um_run update)" "settings prices litellm_config voice stt_service keys searxng websearch gitserver codedefault gitafter signin syncs smoke"
+}
+test_the_env_records_keep_no_value() {
+  _um_setup; _um_run > /dev/null
+  set_env MODELS_HIDDEN big-secret-ish; upd_env_applied MODELS_HIDDEN PORTAL_PASSWORD LITELLM_KEY_SETUP
+  local all f
+  all="$(cat "$STATE_DIR"/update/env-sums.tsv "$STATE_DIR"/update/env-applied.tsv)"
+  assert_contains "$all" "MODELS_HIDDEN=" || return 1
+  assert_contains "$all" "PORTAL_PASSWORD=" || return 1
+  for f in big-secret-ish "=pw" sk-a sk-b sk-c sk-d us-east-1; do assert_not_contains "$all" "$f" || return 1; done
+  for f in env-sums.tsv env-applied.tsv; do
+    [ "$(stat -c %a "$STATE_DIR/update/$f" 2>/dev/null || stat -f %Lp "$STATE_DIR/update/$f")" = 600 ] || { echo "$f not private" >&2; return 1; }
+  done
+}
+test_an_update_after_a_setting_saved_in_settings_starts_the_services_with_one_compose_up() {
+  out="$(UM_APPLY=1 _um_bringup update BUDGET_SETUP=9)"
+  assert_contains "$out" "UP postgres rustfs litellm open-webui shared-mcp portal caddy;" || return 1
+  assert_eq "$(printf '%s' "$out" | grep -o 'UP ' | wc -l | tr -d ' ')" "1"
 }

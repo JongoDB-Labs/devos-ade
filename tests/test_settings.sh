@@ -535,6 +535,34 @@ test_apply_rolls_back_when_a_restart_fails() {
   [ ! -e "$(settings_dir)/pending.env" ]
 }
 
+# JON-1884: a change applied live is noted for the next Update now (lib/steps.sh upd_env_applied), so it runs none of
+# setup's steps again for it; one only saved (the stack stopped: ./stack up applies it) or one that failed is not
+test_apply_live_notes_its_keys_for_the_next_update() {
+  _env; _in_checkout; _stub_stack
+  _lines BUDGET_SETUP=6.5 MODELS_HIDDEN= | _apply 2> "$TMP/err"
+  local f="$STATE_DIR/update/env-applied.tsv"
+  [ -s "$f" ] || { echo "nothing noted" >&2; return 1; }
+  assert_contains "$(cat "$f")" "BUDGET_SETUP=" || return 1
+  assert_contains "$(cat "$f")" "MODELS_HIDDEN=" || return 1
+  assert_not_contains "$(cat "$f")" "BUDGET_SETUP=6.5" || return 1   # (a checksum, never the value)
+  [ ! -e "$(settings_dir)/applied-live" ] || { echo "the mark of the apply stayed" >&2; return 1; }
+}
+test_apply_while_the_stack_is_stopped_notes_nothing() {
+  _env; _in_checkout; _stub_stack
+  _cfg_stack_running() { return 1; }
+  _lines BUDGET_SETUP=6.5 | _apply 2> "$TMP/err"
+  assert_contains "$(cat "$TMP/err")" "the stack is stopped" || return 1
+  [ ! -e "$STATE_DIR/update/env-applied.tsv" ] || { echo "noted a change only saved" >&2; return 1; }
+}
+test_apply_that_fails_notes_nothing() {
+  _env; _in_checkout; _stub_stack
+  DC_FAIL="up -d --no-deps --wait portal"
+  if (_lines PRICE_UPDATES=false | _apply) > /dev/null 2>&1; then return 1; fi
+  DC_FAIL=''; litellm_key_status() { echo 401; }
+  if (_lines LITELLM_STORE_PROMPTS=true | _apply) > /dev/null 2>&1; then return 1; fi
+  [ ! -e "$STATE_DIR/update/env-applied.tsv" ] || { echo "noted a change that failed" >&2; return 1; }
+}
+
 test_apply_rolls_back_when_verification_fails() {
   _env; _in_checkout; _stub_stack
   litellm_key_status() { echo 401; }

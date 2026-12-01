@@ -258,13 +258,14 @@ upd_begin() {
   local f; f="$(upd_file)"
   UPD_PREV=''; UPD_NOW=''; UPD_CTR=''; UPD_CTR_SET=0; UPD_IDS=''; UPD_IDS_SET=0; UPD_STARTED_ALL=0
   UPD_RECORD=1   # (only a command that begins one — ./stack setup — notes digests: models --recheck runs the steps without)
+  upd_env_overlay_check
   if [ -f "$f" ] && [ ! -L "$f" ]; then UPD_PREV="$(cat "$f" 2>/dev/null || true)"; fi
   rm -f "$f" 2>/dev/null || true
   if upd_trace_on; then rm -rf "${f%/*}/trace.prev"; mv "${f%/*}/trace" "${f%/*}/trace.prev" 2>/dev/null || true; fi
   upd_prof_begin
   upd_shprof_begin
 }
-upd_forget() { rm -f "$(upd_file)" 2>/dev/null || true; }
+upd_forget() { rm -f "$(upd_file)" "$(upd_env_sums_file)" "$(upd_env_applied_file)" 2>/dev/null || true; }
 # upd_commit — the setup succeeded: its digests become the state the next update compares with. A mark of the commit is
 # not needed: the file exists only after a success.
 upd_commit() {
@@ -272,6 +273,10 @@ upd_commit() {
   upd_shprof_end
   mkdir -p "${f%/*}" 2>/dev/null && chmod 700 "${f%/*}" 2>/dev/null || return 0
   printf '%s\n' "$UPD_NOW" > "$f.tmp" 2>/dev/null && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null || rm -f "$f.tmp" 2>/dev/null
+  # .env as these digests saw it (JON-1884); the keys config apply applied are in it now, so no longer counted apart
+  f="$(upd_env_sums_file)"
+  { UPD_ENV_OVL=0 _upd_env_lines | LC_ALL=C sort; } > "$f.tmp" 2>/dev/null && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null || rm -f "$f.tmp" 2>/dev/null
+  rm -f "$(upd_env_applied_file)" 2>/dev/null || true
   return 0
 }
 # _upd_sum -> the SHA-256 of its input, in hex: the last word openssl prints ("SHA2-256(stdin)= …", "(stdin)= …" or the hex
@@ -342,7 +347,78 @@ UPD_ENV_DERIVED='^(LITELLM_KEY_[A-Z_]*|OPENWEBUI_API_KEY|LITELLM_UI_USER|LITELLM
 # when it is new): an input of no step, whatever else a step leaves out. As one, they ran every step that reads .env again on
 # the next update (tests/test_update_mode.sh).
 UPD_ENV_LATE='^(LOCALGIT_READ_TOKEN)='
-_upd_env() { grep -vE "${1:-$UPD_ENV_DERIVED}" "$ENV_FILE" 2>/dev/null | grep -vE "$UPD_ENV_LATE" | LC_ALL=C sort; }   # (hashed with the rest, never printed)
+_upd_env() { _upd_env_lines | grep -vE "${1:-$UPD_ENV_DERIVED}" | grep -vE "$UPD_ENV_LATE" | LC_ALL=C sort; }   # (hashed with the rest, never printed)
+
+# JON-1884: a setting saved in Settings is applied at once by ./stack config apply, which runs no setup and so notes no
+# digest: the next Update now found .env changed and ran every step that reads it again (12 steps, about 20 s of 60 in the
+# v0.88.11 release tests; more on a busy Mac), and started the services in phases. So the digests see .env as KEY=checksum
+# lines, one per key (the values of a key written more than once joined, in order; comments and blank lines left out: no
+# step reads them). A successful setup keeps those lines (env-sums.tsv, upd_commit); config apply, when it applied a change
+# live, notes each key it changed with its checksum then (env-applied.tsv, upd_env_applied). An update compares (upd_same)
+# with such a key, while its checksum is still the one applied, as the setup kept it; what it notes is .env as it is (the
+# next update compares with that), and its end forgets the applied keys. A key changed otherwise — by hand, saved while the
+# stack was stopped (./stack up applies it), in a change that failed — or a follow-up of a change still to do
+# (followup.todo: Chat's banner, names, prices) runs the steps, as before. Both files keep checksums, never a value.
+upd_env_sums_file() { printf '%s/update/env-sums.tsv\n' "$STATE_DIR"; }
+upd_env_applied_file() { printf '%s/update/env-applied.tsv\n' "$STATE_DIR"; }
+# _upd_env_lines -> .env as KEY=checksum lines, in .env's order ("?=checksum" for a line that is no KEY=VALUE); with
+# UPD_ENV_OVL=1, each key config apply applied whose checksum is still the one applied as env-sums.tsv has it (left out when
+# it had none; a key the apply removed and that is still gone, back as it was). One awk, its own checksum of each value:
+# two sums of 31 bits each.
+_upd_env_lines() {
+  local s='' a=''
+  [ -f "$ENV_FILE" ] && [ -r "$ENV_FILE" ] || return 0
+  if [ "${UPD_ENV_OVL:-0}" = 1 ]; then s="$(upd_env_sums_file)"; a="$(upd_env_applied_file)"; fi
+  LC_ALL=C awk -v S="$s" -v A="$a" '
+    function kv(f, arr,   l, e) { while ((getline l < f) > 0) { e = index(l, "="); if (e > 1) arr[substr(l, 1, e - 1)] = substr(l, e + 1) }; close(f) }
+    function sum(x,   h, g, i, c) {
+      h = 7; g = 11
+      for (i = 1; i <= length(x); i++) { c = ord[substr(x, i, 1)]; h = (h * 31 + c) % 2147483647; g = (g * 131 + c) % 2147483629 }
+      return sprintf("%d.%d", h, g)
+    }
+    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; if (S != "") kv(S, s); if (A != "") kv(A, a) }
+    /^[ \t]*(#|$)/ { next }
+    /^[A-Za-z_][A-Za-z0-9_]*=/ {
+      e = index($0, "="); k = substr($0, 1, e - 1)
+      if (k in v) v[k] = v[k] "\n" substr($0, e + 1); else { n++; ks[n] = k; v[k] = substr($0, e + 1) }
+      next
+    }
+    { o++; other[o] = $0 }
+    END {
+      for (j = 1; j <= n; j++) {
+        k = ks[j]; h = sum(v[k])
+        if ((k in a) && a[k] == h) { if (k in s) print k "=" s[k] } else print k "=" h
+      }
+      for (k in a) if (a[k] == "-" && !(k in v) && (k in s)) print k "=" s[k]
+      for (j = 1; j <= o; j++) print "?=" sum(other[j])
+    }' "$ENV_FILE"
+}
+# upd_env_applied KEY... — ./stack config apply applied these keys live (lib/settings.sh config_apply): each with its
+# checksum now ("-" when it is not in .env), for the next update's comparisons (an earlier apply of a key: this one counts)
+upd_env_applied() {
+  local f d k t
+  f="$(upd_env_applied_file)"; d="${f%/*}"
+  [ "$#" -gt 0 ] || return 0
+  mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null || return 0
+  t="$(mktemp "$f.XXXXXX")" || return 0
+  {
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+      K=" $* " awk -F= '{ if (index(ENVIRON["K"], " " $1 " ") == 0) print }' "$f" 2>/dev/null || true
+    fi
+    UPD_ENV_OVL=0 _upd_env_lines | K=" $* " awk -F= '{ if (index(ENVIRON["K"], " " $1 " ") > 0) { print; seen[$1] = 1 } }
+      END { n = split(ENVIRON["K"], k, " "); for (i = 1; i <= n; i++) if (!(k[i] in seen)) print k[i] "=-" }'
+  } > "$t" 2>/dev/null && chmod 600 "$t" && mv -f "$t" "$f" 2>/dev/null || rm -f "$t" 2>/dev/null
+  return 0
+}
+# upd_env_overlay_check — UPD_ENV_OVERLAY=1 when this setup's comparisons count the keys config apply applied: there are
+# such keys and the sums of the setup before, and no follow-up of a change is still to do
+UPD_ENV_OVERLAY=0
+upd_env_overlay_check() {
+  UPD_ENV_OVERLAY=0
+  [ -s "$(upd_env_applied_file)" ] && [ -s "$(upd_env_sums_file)" ] || return 0
+  if type cfg_followup_todo > /dev/null 2>&1 && [ -s "$(cfg_followup_todo)" ]; then return 0; fi
+  UPD_ENV_OVERLAY=1
+}
 # The keys the Code page default (code_default_on, and the terminal's and the Code page's hooks after it) writes into .env on a
 # new install: the Code page's and the terminal's switches, their secrets, the sandbox's user and the previews' site (JON-1419).
 # Written after the steps before that one noted their digests, so as an input of theirs the first Update now ran each of them
@@ -716,7 +792,7 @@ upd_same() {
   [ "$UPD_MODE" = 1 ] || return 1
   prev="$(printf '%s\n' "$UPD_PREV" | awk -F'\t' -v n="$1" '!f && $1 == n { print $2; f = 1 }')"
   [ -n "$prev" ] || return 1
-  UPD_H="$(UPD_TRACE_ROLE=same upd_hash "$1")"
+  UPD_H="$(UPD_TRACE_ROLE=same UPD_ENV_OVL="$UPD_ENV_OVERLAY" upd_hash "$1")"
   [ -n "$UPD_H" ] && [ "$UPD_H" = "$prev" ]
 }
 UPD_H=''
@@ -742,7 +818,9 @@ upd_gate() {
   UPD_SKIPPED=0
   if upd_same "$name"; then
     log "$label: not run — $why"; plan_step_end "$label" skipped "$why"; log "$label ready (skipped)"
-    upd_note "$name" "$UPD_H"; UPD_SKIPPED=1; return 0
+    # (when the comparison counted keys config apply applied, the digest noted is .env's own: the next update's)
+    if [ "$UPD_ENV_OVERLAY" = 1 ]; then upd_note "$name"; else upd_note "$name" "$UPD_H"; fi
+    UPD_SKIPPED=1; return 0
   fi
   if [ "$self" = 1 ]; then "$@"; rc=$?; else timed_step "$label" "$@"; rc=$?; fi
   [ "$rc" != 0 ] || upd_note "$name"

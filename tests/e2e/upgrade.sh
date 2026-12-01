@@ -518,11 +518,25 @@ rm -f "$OUT/pw"
 check signed-in "$([ "$(cat "$OUT/login.code")" = 303 ] && echo 0 || echo 1)" "the portal's sign-in: $(cat "$OUT/login.code")"
 CHAT_ID="$(owui "print(api('POST', '/api/v1/chats/new', {'chat': {'title': 'e2e-upgrade', 'messages': []}}, TOKEN)['id'])" 2> "$LOGS/owui-seed.log")"
 check chat-made "$([ -n "$CHAT_ID" ] && echo 0 || echo 1)" "Open WebUI chat ${CHAT_ID:-not made (log $LOGS/owui-seed.log)}"
-# JON-848: one model marked hidden the way a release before the rename wrote it (meta.bedrock_now_hidden + hidden, is_active
-# false), in Open WebUI's database; MODELS_HIDDEN lists it (set before the snapshot) so the sync after the update still wants it hidden
+# One Bedrock model hidden from Chat's picker before the update (set before the snapshot), so the update keeps it hidden:
+#  - a release that marks it the current way (meta.devos_ade_hidden, v0.85.0 and later): as Settings hides it, through
+#    ./stack config apply, applied live. JON-1884: no step of the update runs again for it (setting-saved-ran-no-step,
+#    when the release updated from notes what config apply applied), so the update timed below is the update's own; it
+#    was MODELS_HIDDEN written into .env, which ran 12 steps again on every release's test (about 20 s);
+#  - an older one (meta.bedrock_now_hidden, up to v0.84.0; JON-848): marked the way it wrote it (hidden, is_active false) in
+#    Open WebUI's database, and MODELS_HIDDEN written into .env, so the sync after the update moves the mark to the new name.
+HIDE_HOW=none; FROM_NOTES_APPLIED=0
+grep -q '^upd_env_applied()' "$STACK/lib/steps.sh" 2>/dev/null && FROM_NOTES_APPLIED=1
 OLD_HIDE_ID="$(psql_sql openwebui "SELECT id FROM model WHERE meta::text LIKE '%AWS Bedrock%' AND meta::text NOT LIKE '%alias of%' AND meta::text NOT LIKE '%\"hidden\": true%' AND meta::text NOT LIKE '%\"hidden\":true%' ORDER BY id LIMIT 1")"
 case "$OLD_HIDE_ID" in '' | *[!A-Za-z0-9._:/-]*) OLD_HIDE_ID='' ;; esac
-if [ -n "$OLD_HIDE_ID" ]; then
+if [ -n "$OLD_HIDE_ID" ] && grep -q devos_ade_hidden "$STACK/lib/owui.sh" 2>/dev/null; then
+  HIDE_HOW=settings
+  printf 'set MODELS_HIDDEN %s\n' "$(printf '%s' "$OLD_HIDE_ID" | openssl base64 -A)" > "$LOGS/hide.in"
+  ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/hide.in" ) > "$LOGS/hide.log" 2>&1; rc=$?
+  redact "$LOGS/hide.log"
+  check old-hidden-model-seeded "$([ "$rc" = 0 ] && [ "$(get_env MODELS_HIDDEN)" = "$OLD_HIDE_ID" ] && [ "$(psql_sql openwebui "SELECT count(*) FROM model WHERE id = '$OLD_HIDE_ID' AND meta::text LIKE '%devos_ade_hidden%'")" = 1 ] && echo 0 || echo 1)" "model $OLD_HIDE_ID hidden as Settings hides it (./stack config apply: exit $rc, log $LOGS/hide.log)"
+elif [ -n "$OLD_HIDE_ID" ]; then
+  HIDE_HOW=old
   meta_type="$(psql_sql openwebui "SELECT data_type FROM information_schema.columns WHERE table_name = 'model' AND column_name = 'meta'")"
   case "$meta_type" in json) cast='::json' ;; jsonb) cast='' ;; *) cast='::text' ;; esac
   psql_sql openwebui "UPDATE model SET is_active = false, meta = ((meta::text)::jsonb || '{\"hidden\": true, \"bedrock_now_hidden\": true}'::jsonb)$cast WHERE id = '$OLD_HIDE_ID'" > /dev/null
@@ -908,6 +922,14 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ] && [ -d "$STACK/.state/update/tra
       say "update ran $name: what changed: $(grep '^[<>]' "$OUT/update-why-$name.diff" | head -n 8 | tr '\n' ' ' | cut -c1-600)"
     else rm -f "$OUT/update-why-$name.diff"; fi
   done
+  # JON-1884: the model hidden through ./stack config apply before the update ran no step again (the release updated from
+  # notes what config apply applied: before it, every step that reads .env ran again)
+  if [ "$HIDE_HOW" = settings ] && [ "$FROM_NOTES_APPLIED" = 1 ]; then
+    ran="$(grep -l '^[<>] MODELS_HIDDEN=' "$OUT"/update-why-*.diff 2>/dev/null | sed 's|.*/update-why-||; s|\.diff$||' | tr '\n' ' ' | sed 's/ $//')"
+    check setting-saved-ran-no-step "$([ -z "$ran" ] && echo 0 || echo 1)" "steps the update ran again for the model hidden in Settings: ${ran:-none}"
+  elif [ "$HIDE_HOW" = settings ]; then
+    say "setting-saved-ran-no-step: not checked — $FROM's config apply notes nothing for the next update (JON-1884 is in a later release)"
+  fi
 fi
 if [ "$MIGRATE" = 0 ]; then
   check same-folder "$([ "$(real_dir "$STACK")" = "$(cd "$WORK" && pwd -P)" ] && [ -f "$STACK/.env" ] && echo 0 || echo 1)" "still in $STACK"
@@ -968,7 +990,10 @@ fi
 rm -f "$OUT/admin-login.json"; unset sk
 left="$(psql_sql litellm "SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from public.%I where %I = %L', c.table_name, c.column_name, 'bedrock-now-admin'), false, true, '')))[1]::text::int), 0) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.column_name IN ('user_id', 'created_by', 'updated_by') AND c.data_type IN ('text', 'character varying') AND c.table_name NOT IN ('LiteLLM_SpendLogs', 'LiteLLM_AuditLog', 'LiteLLM_EndUserTable')")"
 check admin-ids-moved "$([ "$left" = 0 ] && echo 0 || echo 1)" "rows of text columns user_id/created_by/updated_by still equal to the old admin id (spend logs, audit log and end users left out): ${left:-unreadable}"
-if [ -n "$OLD_HIDE_ID" ]; then
+if [ "$HIDE_HOW" = settings ]; then
+  got="$(psql_sql openwebui "SELECT (meta::text LIKE '%\"hidden\": true%' OR meta::text LIKE '%\"hidden\":true%')::text || '/' || (meta::text LIKE '%devos_ade_hidden%')::text || '/' || (meta::text LIKE '%bedrock_now_hidden%')::text FROM model WHERE id = '$OLD_HIDE_ID'")"
+  check hidden-kept "$([ "$got" = true/true/false ] && echo 0 || echo 1)" "model $OLD_HIDE_ID, hidden/devos_ade_hidden/bedrock_now_hidden: ${got:-gone}"
+elif [ -n "$OLD_HIDE_ID" ]; then
   got="$(psql_sql openwebui "SELECT is_active::text || '/' || (meta::text LIKE '%devos_ade_hidden%')::text || '/' || (meta::text LIKE '%bedrock_now_hidden%')::text FROM model WHERE id = '$OLD_HIDE_ID'")"
   check hidden-kept "$([ "$got" = false/true/false ] && echo 0 || echo 1)" "model $OLD_HIDE_ID, is_active/devos_ade_hidden/bedrock_now_hidden: ${got:-gone}"
 else
