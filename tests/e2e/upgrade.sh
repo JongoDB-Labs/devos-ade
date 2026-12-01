@@ -529,8 +529,19 @@ HIDE_HOW=none; FROM_NOTES_APPLIED=0
 grep -q '^upd_env_applied()' "$STACK/lib/steps.sh" 2>/dev/null && FROM_NOTES_APPLIED=1
 OLD_HIDE_ID="$(psql_sql openwebui "SELECT id FROM model WHERE meta::text LIKE '%AWS Bedrock%' AND meta::text NOT LIKE '%alias of%' AND meta::text NOT LIKE '%\"hidden\": true%' AND meta::text NOT LIKE '%\"hidden\":true%' ORDER BY id LIMIT 1")"
 case "$OLD_HIDE_ID" in '' | *[!A-Za-z0-9._:/-]*) OLD_HIDE_ID='' ;; esac
+# (Settings takes only a chat model the stack serves: the first such of Open WebUI's Bedrock models, when there is one)
+CHAT_HIDE_ID=''
 if [ -n "$OLD_HIDE_ID" ] && grep -q devos_ade_hidden "$STACK/lib/owui.sh" 2>/dev/null; then
-  HIDE_HOW=settings
+  psql_sql openwebui "SELECT id FROM model WHERE meta::text LIKE '%AWS Bedrock%' AND meta::text NOT LIKE '%alias of%' AND meta::text NOT LIKE '%\"hidden\": true%' AND meta::text NOT LIKE '%\"hidden\":true%' ORDER BY id" > "$OUT/owui-bedrock-ids" 2>/dev/null || true
+  CHAT_HIDE_ID="$(awk -F'\t' -v W="$OUT/owui-bedrock-ids" -v EN="$STACK/litellm/enabled-models.txt" '
+      BEGIN { while ((getline l < EN) > 0) { e[l] = 1; n++ }; while ((getline l < W) > 0) want[++w] = l }
+      $2 == "chat" && (n == 0 || ($1 in e)) { chat[$1] = 1 }
+      END { for (i = 1; i <= w; i++) if (want[i] in chat) { print want[i]; exit } }' "$STACK/catalog/models.tsv" 2>/dev/null)"
+  case "$CHAT_HIDE_ID" in *[!A-Za-z0-9._:/-]*) CHAT_HIDE_ID='' ;; esac
+  [ -n "$CHAT_HIDE_ID" ] || say "no Open WebUI Bedrock model is a chat model Settings takes: hidden the old way instead"
+fi
+if [ -n "$CHAT_HIDE_ID" ]; then
+  HIDE_HOW=settings; OLD_HIDE_ID="$CHAT_HIDE_ID"
   printf 'set MODELS_HIDDEN %s\n' "$(printf '%s' "$OLD_HIDE_ID" | openssl base64 -A)" > "$LOGS/hide.in"
   ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/hide.in" ) > "$LOGS/hide.log" 2>&1; rc=$?
   redact "$LOGS/hide.log"

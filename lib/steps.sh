@@ -275,7 +275,8 @@ upd_commit() {
   printf '%s\n' "$UPD_NOW" > "$f.tmp" 2>/dev/null && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null || rm -f "$f.tmp" 2>/dev/null
   # .env as these digests saw it (JON-1884); the keys config apply applied are in it now, so no longer counted apart
   f="$(upd_env_sums_file)"
-  { UPD_ENV_OVL=0 _upd_env_lines | LC_ALL=C sort; } > "$f.tmp" 2>/dev/null && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null || rm -f "$f.tmp" 2>/dev/null
+  { UPD_ENV_OVL=0 _upd_env_lines | LC_ALL=C sort; } > "$f.tmp" 2>/dev/null && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null ||
+    rm -f "$f.tmp" "$f" 2>/dev/null   # (none rather than the setup before's: no key then counts as applied)
   rm -f "$(upd_env_applied_file)" 2>/dev/null || true
   return 0
 }
@@ -364,16 +365,20 @@ upd_env_applied_file() { printf '%s/update/env-applied.tsv\n' "$STATE_DIR"; }
 # _upd_env_lines -> .env as KEY=checksum lines, in .env's order ("?=checksum" for a line that is no KEY=VALUE); with
 # UPD_ENV_OVL=1, each key config apply applied whose checksum is still the one applied as env-sums.tsv has it (left out when
 # it had none; a key the apply removed and that is still gone, back as it was). One awk, its own checksum of each value:
-# two sums of 31 bits each.
+# two sums of 31 bits each, over its bytes (the awks of macOS and Linux read bytes under LC_ALL=C; one that reads a
+# character its byte table lacks makes that value's checksum one of its own, never equal to another: its steps run).
 _upd_env_lines() {
   local s='' a=''
   [ -f "$ENV_FILE" ] && [ -r "$ENV_FILE" ] || return 0
   if [ "${UPD_ENV_OVL:-0}" = 1 ]; then s="$(upd_env_sums_file)"; a="$(upd_env_applied_file)"; fi
-  LC_ALL=C awk -v S="$s" -v A="$a" '
+  LC_ALL=C awk -v S="$s" -v A="$a" -v R="$RANDOM$RANDOM$$" '
     function kv(f, arr,   l, e) { while ((getline l < f) > 0) { e = index(l, "="); if (e > 1) arr[substr(l, 1, e - 1)] = substr(l, e + 1) }; close(f) }
-    function sum(x,   h, g, i, c) {
+    function sum(x,   h, g, i, c, ch) {
       h = 7; g = 11
-      for (i = 1; i <= length(x); i++) { c = ord[substr(x, i, 1)]; h = (h * 31 + c) % 2147483647; g = (g * 131 + c) % 2147483629 }
+      for (i = 1; i <= length(x); i++) {
+        ch = substr(x, i, 1); if (!(ch in ord)) return "x" R
+        c = ord[ch]; h = (h * 31 + c) % 2147483647; g = (g * 131 + c) % 2147483629
+      }
       return sprintf("%d.%d", h, g)
     }
     BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; if (S != "") kv(S, s); if (A != "") kv(A, a) }
