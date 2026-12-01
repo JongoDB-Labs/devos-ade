@@ -527,9 +527,13 @@ check chat-made "$([ -n "$CHAT_ID" ] && echo 0 || echo 1)" "Open WebUI chat ${CH
 #    release that still removes .env.example's empty STT_API_KEY= line under Bedrock is said, not counted);
 #  - an older one (meta.bedrock_now_hidden, up to v0.84.0; JON-848): marked the way it wrote it (hidden, is_active false) in
 #    Open WebUI's database, and MODELS_HIDDEN written into .env, so the sync after the update moves the mark to the new name.
-HIDE_HOW=none; FROM_NOTES_APPLIED=0; FROM_KEEPS_EMPTY_STT=0; SAVED_KEYS=''
+HIDE_HOW=none; FROM_NOTES_APPLIED=0; FROM_KEEPS_EMPTY_STT=0; SAVED_KEYS=''; SAVED_READ=0
 grep -q '^upd_env_applied()' "$STACK/lib/steps.sh" 2>/dev/null && FROM_NOTES_APPLIED=1
-grep -qF '|| [ -z "$(get_env STT_API_KEY)" ] || args+=(-STT_API_KEY' "$STACK/lib/settings.sh" 2>/dev/null && FROM_KEEPS_EMPTY_STT=1
+# (a release tag: v0.88.13 and later keep the empty STT_API_KEY= line, JON-1907; anything else: the line that keeps it)
+case "$FROM" in
+  v[0-9]*.[0-9]*.[0-9]*) [ "$(printf '%s\n' v0.88.13 "${FROM%%-*}" | sort -V | head -n 1)" != v0.88.13 ] || FROM_KEEPS_EMPTY_STT=1 ;;
+  *) grep -qF '|| [ -z "$(get_env STT_API_KEY)" ] || args+=(-STT_API_KEY' "$STACK/lib/settings.sh" 2>/dev/null && FROM_KEEPS_EMPTY_STT=1 ;;
+esac
 # env_key_sums FILE -> "KEY<TAB>checksum" for each KEY=VALUE line, sorted: what changed, never a value
 env_key_sums() {
   local l k
@@ -555,12 +559,19 @@ fi
 if [ -n "$CHAT_HIDE_ID" ]; then
   HIDE_HOW=settings; OLD_HIDE_ID="$CHAT_HIDE_ID"
   printf 'set MODELS_HIDDEN %s\n' "$(printf '%s' "$OLD_HIDE_ID" | openssl base64 -A)" > "$LOGS/hide.in"
-  env_key_sums "$STACK/.env" > "$LOGS/env-keys-before-save"
+  sums_before="$(env_key_sums "$STACK/.env")"
   ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/hide.in" ) > "$LOGS/hide.log" 2>&1; rc=$?
   redact "$LOGS/hide.log"
-  env_key_sums "$STACK/.env" > "$LOGS/env-keys-after-save"
-  SAVED_KEYS="$(LC_ALL=C comm -3 "$LOGS/env-keys-before-save" "$LOGS/env-keys-after-save" | sed 's/^\t//' | cut -f1 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
-  say "the .env keys the save changed: ${SAVED_KEYS:-none}"
+  sums_after="$(env_key_sums "$STACK/.env")"
+  # (kept in memory only: no file of checksums is left in the logs)
+  if [ -n "$sums_before" ] && [ -n "$sums_after" ]; then
+    SAVED_READ=1
+    SAVED_KEYS="$(LC_ALL=C comm -3 <(printf '%s\n' "$sums_before") <(printf '%s\n' "$sums_after") | awk -F'\t' '{ print ($1 == "" ? $2 : $1) }' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+    say "the .env keys the save changed: ${SAVED_KEYS:-none}"
+  else
+    say "the .env keys around the save could not be read"
+  fi
+  unset sums_before sums_after
   check old-hidden-model-seeded "$([ "$rc" = 0 ] && [ "$(get_env MODELS_HIDDEN)" = "$OLD_HIDE_ID" ] && [ "$(psql_sql openwebui "SELECT count(*) FROM model WHERE id = '$OLD_HIDE_ID' AND meta::text LIKE '%devos_ade_hidden%'")" = 1 ] && echo 0 || echo 1)" "model $OLD_HIDE_ID hidden as Settings hides it (./stack config apply: exit $rc, log $LOGS/hide.log)"
 elif [ -n "$OLD_HIDE_ID" ]; then
   HIDE_HOW=old
@@ -951,7 +962,9 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ] && [ -d "$STACK/.state/update/tra
   done
   # JON-1884: the model hidden through ./stack config apply before the update ran no step again (the release updated from
   # notes what config apply applied: before it, every step that reads .env ran again)
-  if [ "$HIDE_HOW" = settings ] && [ "$FROM_NOTES_APPLIED" = 1 ]; then
+  if [ "$HIDE_HOW" = settings ] && [ "$FROM_NOTES_APPLIED" = 1 ] && [ "$SAVED_READ" = 0 ]; then
+    check setting-saved-ran-no-step 1 "the .env keys around the Settings save could not be read: nothing to compare the update with"
+  elif [ "$HIDE_HOW" = settings ] && [ "$FROM_NOTES_APPLIED" = 1 ]; then
     keys="$(printf '%s\n' MODELS_HIDDEN $SAVED_KEYS | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/^ //; s/ $//')"
     if [ "$FROM_KEEPS_EMPTY_STT" = 0 ] && case " $keys " in *" STT_API_KEY "*) true ;; *) false ;; esac; then
       keys="$(printf '%s\n' $keys | grep -vx STT_API_KEY | tr '\n' ' ' | sed 's/ $//')"
