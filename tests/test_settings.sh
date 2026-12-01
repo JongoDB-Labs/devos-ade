@@ -1248,11 +1248,11 @@ test_helper_diagnostics_need_the_password() {
   _act backup 0 11111111111111111111111111111111 $'correct horse battery\njunk'; ! settings_poll_once 2>/dev/null
   assert_contains "$(cat "$(helper_status_file)")" "wrong web app password"   # openssl reads one line: never enough
   printf '{"action":"backup","requested_at":%s,"nonce":"%s"}' "$(date +%s)" 22222222222222222222222222222222 > "$(request_dir)/act-22222222222222222222222222222222.json"
-  ! settings_poll_once 2>/dev/null
+  ! settings_poll_once 2>/dev/null || return 1
   assert_contains "$(cat "$(helper_status_file)")" "not a valid request"
   printf '{"action":"test","requested_at":%s,"nonce":"%s","auth":"%s"}\n{"action":"backup"}' "$(date +%s)" 33333333333333333333333333333333 \
     "$(printf 'correct horse battery' | openssl base64 -A)" > "$(request_dir)/act-33333333333333333333333333333333.json"
-  ! settings_poll_once 2>/dev/null                                      # one line, matched as a whole
+  ! settings_poll_once 2>/dev/null || return 1                                      # one line, matched as a whole
   [ ! -e "$CALLS" ]
   _act backup 0 44444444444444444444444444444444; settings_poll_once 2>/dev/null
   assert_eq "$(cat "$CALLS")" "backup --portal"
@@ -1393,7 +1393,7 @@ test_helper_rechecks_models_at_most_hourly() {
 test_helper_tick_writes_capability_and_snapshot() {
   _checkout
   rm -f "$(helper_password_file)"
-  ! settings_helper_tick   # (1: no backup ran)
+  ! settings_helper_tick || return 1   # (1: no backup ran)
   assert_contains "$(cat "$(settings_capability_file)")" '"settings": 1, "diagnostics": ["check-aws",'
   [ -f "$(settings_snapshot_file)" ]
   helper_password_ok 'correct horse battery'
@@ -2018,11 +2018,11 @@ test_nightly_backup_runs_once_per_window() {
   _backup_clock() { echo "${CLOCK:-1000000} 3 $((3 * 3600 + ${CLOCK:-1000000} - 1000000))"; }   # 03:00 local at 1000000
   helper_run_diag() { echo "diag $1" >> "$TMP/diag"; }
   CLOCK=1000000 backup_nightly_tick                                   # 0: it ran
-  ! CLOCK=1000600 backup_nightly_tick                                 # same window: nothing
+  ! CLOCK=1000600 backup_nightly_tick || return 1                                 # same window: nothing
   assert_eq "$(cat "$TMP/diag")" "diag backup-nightly"
   assert_eq "$(cat "$(backup_last_file)")" "$((1000000 - 3600))"     # the window started at 02:00
   set_env BACKUP_NIGHTLY off; rm -f "$(backup_last_file)"
-  ! backup_nightly_tick
+  ! backup_nightly_tick || return 1
   assert_eq "$(wc -l < "$TMP/diag" | tr -d ' ')" 1
 }
 
@@ -2034,7 +2034,7 @@ test_nightly_backup_found_busy_is_tried_again_in_its_window() {
   backup_nightly_tick
   helper_run_diag() { echo "diag $1" >> "$TMP/diag"; JOB_RESULT=done; }
   backup_nightly_tick                                                         # the next loop: it runs
-  ! backup_nightly_tick                                                       # and once only
+  ! backup_nightly_tick || return 1                                                       # and once only
   assert_eq "$(tr '\n' ';' < "$TMP/diag")" "diag backup-nightly;diag backup-nightly;"
 }
 
@@ -2052,8 +2052,8 @@ test_nightly_backup_with_automatic_updates_is_one_a_night() {
   set_env_batch BACKUP_NIGHTLY on BACKUP_HOUR 22 AUTO_UPDATE on AUTO_UPDATE_HOUR 3
   _backup_clock() { echo "1000000 3 $((3 * 3600))"; }   # 03:00: the update window, not BACKUP_HOUR's
   helper_run_diag() { echo "diag $1" >> "$TMP/diag"; }
-  ! AUTO_STATE=run AUTO_TARGET=v9.9.9 backup_nightly_tick         # an update is due: its own backup counts
-  ! AUTO_STATE=wait AUTO_TARGET=v9.9.9 backup_nightly_tick
+  ! AUTO_STATE=run AUTO_TARGET=v9.9.9 backup_nightly_tick || return 1         # an update is due: its own backup counts
+  ! AUTO_STATE=wait AUTO_TARGET=v9.9.9 backup_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
   AUTO_STATE=none AUTO_TARGET='' backup_nightly_tick               # nothing to install tonight: the nightly one
   assert_eq "$(cat "$TMP/diag")" "diag backup-nightly"
@@ -2307,30 +2307,30 @@ test_recheck_decision() {
 test_an_old_model_check_is_redone_once_in_the_automatic_update_window() {
   _rc_setup; _rc_mark $((9 * 86400))
   recheck_nightly_tick
-  ! CLOCK=1000600 recheck_nightly_tick
+  ! CLOCK=1000600 recheck_nightly_tick || return 1
   assert_eq "$(cat "$TMP/diag")" "diag models-recheck"
 }
 test_a_young_model_check_is_not_redone() {
   _rc_setup; _rc_mark 3600
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
 }
 test_no_model_check_mark_means_no_recheck() {
   _rc_setup; rm -f "$STATE_DIR/models/probe.mark"
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
 }
 test_an_old_model_check_is_left_alone_with_automatic_updates_off() {
   _rc_setup off; _rc_mark $((9 * 86400))
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
 }
 test_the_model_recheck_waits_for_the_nights_update_and_for_a_busy_helper() {
   _rc_setup; _rc_mark $((9 * 86400))
-  ! AUTO_STATE=run AUTO_TARGET=v9.9.9 recheck_nightly_tick
-  ! AUTO_STATE=wait AUTO_TARGET=v9.9.9 recheck_nightly_tick
+  ! AUTO_STATE=run AUTO_TARGET=v9.9.9 recheck_nightly_tick || return 1
+  ! AUTO_STATE=wait AUTO_TARGET=v9.9.9 recheck_nightly_tick || return 1
   _status_in_progress() { return 0; }
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
   _status_in_progress() { return 1; }
   recheck_nightly_tick                                          # the update is not coming, nothing runs: it goes ahead
@@ -2342,7 +2342,7 @@ test_a_model_recheck_refused_for_the_lock_is_tried_again_in_its_window() {
   recheck_nightly_tick
   helper_run_diag() { echo "diag $1" >> "$TMP/diag"; JOB_RESULT=failed; }
   recheck_nightly_tick                                          # a failed check keeps the old one and is not retried tonight
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   assert_eq "$(wc -l < "$TMP/diag" | tr -d ' ')" 2
 }
 test_the_helper_tick_runs_the_model_recheck() {
@@ -2352,10 +2352,10 @@ test_the_helper_tick_runs_the_model_recheck() {
 }
 test_the_model_recheck_waits_for_an_unfinished_update_and_a_release_being_prepared() {
   _rc_setup; _rc_mark $((9 * 86400))
-  ! AUTO_STATE=unfinished recheck_nightly_tick
+  ! AUTO_STATE=unfinished recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
   mkdir -p "$(prepare_dir)"; printf 'version=v9.9.9\nstate=preparing\nat=1\n' > "$(prepare_state_file)"
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/diag" ]
   printf 'version=v9.9.9\nstate=ready\nat=1\n' > "$(prepare_state_file)"
   recheck_nightly_tick
@@ -2381,8 +2381,8 @@ test_a_failed_model_recheck_is_not_tried_again_for_three_days() {
   recheck_nightly_tick
   assert_eq "$(cat "$(recheck_failed_file)")" 1000000
   rm -f "$(recheck_last_file)"                                    # a later night's window
-  ! CLOCK=1000600 recheck_nightly_tick
-  ! CLOCK=$((1000000 + 2 * 86400)) recheck_nightly_tick
+  ! CLOCK=1000600 recheck_nightly_tick || return 1
+  ! CLOCK=$((1000000 + 2 * 86400)) recheck_nightly_tick || return 1
   [ "$(wc -l < "$TMP/diag" | tr -d ' ')" = 1 ]
   rm -f "$(recheck_last_file)"
   CLOCK=$((1000000 + 3 * 86400 + 60)) recheck_nightly_tick
@@ -2393,6 +2393,6 @@ test_the_model_recheck_tick_outside_its_window_reads_nothing() {
   _backup_clock() { echo "1000000 12 $((12 * 3600))"; }
   probe_mark_age_s() { echo "should not be read" >> "$TMP/read"; }
   stack_lock_holder() { echo "should not be read" >> "$TMP/read"; }
-  ! recheck_nightly_tick
+  ! recheck_nightly_tick || return 1
   [ ! -e "$TMP/read" ] && [ ! -e "$TMP/diag" ]
 }

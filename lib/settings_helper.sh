@@ -842,10 +842,11 @@ backup_decision() {
   echo run
 }
 
-# backup_nightly_tick — runs ./stack backup --nightly when due (status on Home and in Settings like a diagnostic)
+# backup_nightly_tick — runs ./stack backup --nightly when due (status on Home and in Settings like a diagnostic). 0 when
+# it ran (settings_helper_tick: the loop's automatic-update state is then read again); 1 otherwise, nightly backups off too
 backup_nightly_tick() {
   local clock now since nowh hour start last auto_at='' busy='' d
-  [ "$(get_env BACKUP_NIGHTLY)" = on ] || return 0
+  [ "$(get_env BACKUP_NIGHTLY)" = on ] || return 1
   clock="$(_backup_clock)"; now="${clock%% *}"; since="${clock##* }"; nowh="${clock#* }"; nowh="${nowh%% *}"
   hour="$(backup_hour)"
   # With automatic updates on, one backup a night in their window: the update's own when a release installs (it
