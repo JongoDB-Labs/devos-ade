@@ -12,7 +12,8 @@
 #      bne2e-vllm_vllm alone, which is internal
 #   4  its API wants its key: 401 without it and with a wrong one, the model listed with it (asked from inside)
 #   5  a chat completion through LiteLLM (the gateway's entry: http://vllm:8000/v1, with the key)
-#   6  the log Settings shows never has the key (and whether vLLM's own log printed it)
+#   6  the log Settings shows, the portal's copy and a failed start's hint never have the key, a line with it written to
+#      its log too (and whether vLLM's own log printed it)
 #   7  it reaches nothing outside its network (huggingface.co, from inside its container)
 #   8  Remove stops it and deletes the model's files: it waits for a model again
 #   9  Uninstall deletes its folder and its image
@@ -154,9 +155,32 @@ if ANS="$(ask_litellm)" && [ -n "$ANS" ]; then ok "5 a chat completion through L
 else fail "5 no answer through LiteLLM: $ANS $(docker logs --tail 5 "$LL" 2>&1 | rt_key_redact | tr '\n' ' ' | cut -c1-300)"; fi
 
 # --- its log ---
+# Lines with its key go into its own log too, as a runtime that prints its key would (vLLM itself may not, JON-859):
+# the log Settings shows, the portal's copy of it, and the hint a failed start puts in Activity must have the key's mark
+# where its log has the key (rt_key_redact). The key goes in on stdin, never as an argument. Three lines: the hint is the
+# first 200 characters of the last three, so it shows the mark when those three are these (vLLM wrote nothing between).
 RAW="$(docker logs "$C" 2>&1 | grep -cF "$K" || true)"
-if rt_logs_text vllm 2000 | grep -F "$K" >/dev/null; then fail "6 the log Settings shows has its key"
-else ok "6 the log Settings shows has no key (vLLM's own log printed it $RAW time(s))"; fi
+printf '%s' "$K" | docker exec -i "$C" python3 -I -c '
+import sys
+k = sys.stdin.read().strip()
+with open("/proc/1/fd/1", "w") as f:
+    f.write(("e2e: a runtime that prints its key: " + k + "\n") * 3)' > "$WORK/key-line.log" 2>&1
+for _ in $(seq 1 10); do [ "$(docker logs "$C" 2>&1 | grep -cF "$K" || true)" -gt "$RAW" ] && break; sleep 1; done
+SEEN="$(docker logs "$C" 2>&1 | grep -cF "$K" || true)"
+TAIL3="$(docker logs --tail 3 "$C" 2>&1 | grep -cF "$K" || true)"
+MARK='e2e: a runtime that prints its key: [its API key]'
+LOG6="$(rt_logs_text vllm 2000)"; rt_logs_write vllm; COPY6="$(cat "$(status_dir)/runtime-logs/vllm.txt" 2>/dev/null || true)"
+HINT6="$(_rt_log_hint vllm)"
+BAD6=''
+for w in "the log Settings shows:$LOG6" "the portal's copy:$COPY6" "a failed start's hint:$HINT6"; do
+  if printf '%s' "${w#*:}" | grep -F "$K" >/dev/null; then BAD6="$BAD6; ${w%%:*} has its key"
+  elif ! printf '%s' "${w#*:}" | grep -F "$MARK" >/dev/null && { [ "${w%%:*}" != "a failed start's hint" ] || [ "$TAIL3" -eq 3 ]; }; then
+    BAD6="$BAD6; ${w%%:*} lacks the mark"
+  fi
+done
+if [ "$SEEN" -le "$RAW" ]; then fail "6 the line with its key did not reach vLLM's own log: $(head -c 200 "$WORK/key-line.log" | tr '\n' ' ')"
+elif [ -n "$BAD6" ]; then fail "6 ${BAD6#; }"
+else ok "6 its key, printed in its log, is '[its API key]' in the log Settings shows, the portal's copy$([ "$TAIL3" -eq 3 ] && echo " and a failed start's hint" || echo "; the hint has no key (vLLM wrote after the lines)") (vLLM itself printed it $RAW time(s))"; fi
 
 # --- nothing outside ---
 OUTSIDE="$(docker exec "$C" python3 -I -c '
