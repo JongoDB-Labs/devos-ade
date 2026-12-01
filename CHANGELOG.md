@@ -6,6 +6,33 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.9] - 2026-12-01
+
+### Fixed
+
+- **An Ollama download no longer ends on its own before it starts arriving.** Ollama first fetches the model's
+  manifest, then the size of each part, and only then reports progress. If DevOS ADE looked at the download in those
+  first moments, its own download process ended. Ollama went on downloading, but nothing added the model to Chat and the
+  Code page when it finished, and the download kept saying "Downloading". This happened when the download was started
+  from Settings › Local models or with `./stack local-models pull`. (JON-1852)
+- **Cancelling an Ollama download now deletes what had arrived.** For DevOS ADE's own Ollama, Cancel only stopped the
+  download. Ollama kept the unfinished part on its disk, even after a restart, so a large model cancelled part way used
+  that space, unseen, until Ollama was uninstalled. Cancel now deletes the unfinished part, as it already did for MLX,
+  llama.cpp, LM Studio and vLLM, and says so. This works after a Pause and Resume too. Models you have whole are never
+  touched. An Ollama of your own that DevOS ADE does not run is never touched either, and Cancel then says "Ollama keeps
+  anything that had arrived." Pause is unchanged: it keeps what arrived, and Resume continues from it, even after Ollama
+  restarts. (JON-1848)
+
+### Tests
+
+- `tests/e2e/ollama-linux.sh` now runs its downloads, Pause, Resume and Cancel the way `./stack` runs them (stopping at
+  the first error), and checks that a cancelled download leaves no unfinished part behind while every whole model file
+  stays. (JON-1848, JON-1852)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.8] - 2026-12-01
 
 ### Fixed
