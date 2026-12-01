@@ -6,6 +6,22 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.3] - 2026-12-01
+
+### Tests
+
+- **Every request that changes something is now checked live for its guards.** A new check, `http/api-write-doors`,
+  sends requests to each of the portal's 26 routes that change, start, stop or hand something on. One request has no
+  sign-in, and one lacks the header only the portal's own page sends. For 22 of the routes, others come from another
+  site or from one of the apps. The other four (Chat's rename, archive and delete, and saving the Code page's layout)
+  need that header, which a page on another site cannot send. Each request must be refused before anything is read. Until now only unit tests covered most of these routes, and
+  nothing covered the Pause and Cancel buttons for model downloads. A unit test makes sure a route added later joins
+  the check. (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.2] - 2026-12-01
 
 ### Tests
