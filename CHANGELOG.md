@@ -6,6 +6,25 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.13] - 2026-12-01
+
+### Fixed
+
+- **The first setting saved after a new install no longer makes the next Update now redo setup.** A new install's .env
+  has an empty STT_API_KEY line. While speech-to-text uses Bedrock, every Settings save removed that line, a change the
+  save did not record for the next update (v0.88.12). So the next Update now still ran every setup step that reads the
+  settings again, once: on the test host 51 seconds instead of 19. Settings now keeps the empty line, as setup does. A
+  key left from OpenAI or Groq is still removed. (JON-1907)
+
+### Tests
+
+- The upgrade test checks that the update runs no step again for any setting the Settings save changed, not only the
+  hidden model. It compares a checksum of each setting before and after the save, never its value. (JON-1907)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.12] - 2026-12-01
 
 ### Fixed
