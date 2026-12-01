@@ -1124,7 +1124,7 @@ print(*((r[0].get(k) for k in ("state", "managed", "version")) if r else ["none"
       done
       t0="$(now)"; bad=''
       curl -fsS -m 3 "$fo_url/api/version" 2>/dev/null | grep -F '"0.0.0-e2e"' >/dev/null || bad="$bad; the stand-in stopped answering"
-      other="$(grep -v '^GET ' "$fo/requests.log" 2>/dev/null | sort -u | head -n 5 | tr '\n' ' ')"
+      other="$(grep -vxE 'GET /api/(version|ps|tags)' "$fo/requests.log" 2>/dev/null | sort -u | head -n 5 | tr '\n' ' ')"
       [ -z "$other" ] || bad="$bad; it was sent: $other"
       [ ! -e "$STACK/.state/runtimes/ollama" ] || bad="$bad; .state/runtimes/ollama exists"
       for svc in ollama ollama-gate; do
@@ -1132,12 +1132,13 @@ print(*((r[0].get(k) for k in ("state", "managed", "version")) if r else ["none"
       done
       [ "$(cat "$STACK/.state/runtimes/job.json" 2>/dev/null || true)" = "$job0" ] || bad="$bad; a runtime job was started"
       ! awk -F'\t' '$2 == "ollama"' "$STACK/.state/runtimes/events.tsv" 2>/dev/null | grep . >/dev/null || bad="$bad; an Ollama event was recorded"
-      if [ -z "$bad" ]; then record cli ollama-yours-untouched PASS "$(( $(now) - t0 ))" "the stand-in was only read ($(grep -c . "$fo/requests.log") GETs); nothing of DevOS ADE's Ollama was made"
+      if [ -z "$bad" ]; then record cli ollama-yours-untouched PASS "$(( $(now) - t0 ))" "the stand-in was only read ($(grep -c . "$fo/requests.log") GETs of its version, models and loaded models); nothing of DevOS ADE's Ollama was made"
       else record cli ollama-yours-untouched FAIL "$(( $(now) - t0 ))" "${bad#; }"; fi
     fi
     kill "$FAKE_OLLAMA_PID" 2>/dev/null; wait "$FAKE_OLLAMA_PID" 2>/dev/null; FAKE_OLLAMA_PID=''
-    # (with the stand-in gone, Settings' status file is as it was before: the rest of the run sees no Ollama)
-    cli ollama-yours-gone 0 '^Ollama +not installed' runtimes status
+    # (with the stand-in gone, Settings' status file says not installed again. Asked at the stand-in's address, closed
+    # now, not at 11434: what other runs on the test host start there must not decide this, nor what the file says)
+    ST_KEEP=LOCAL_OLLAMA_URL LOCAL_OLLAMA_URL="$fo_url" cli ollama-yours-gone 0 '^Ollama +not installed' runtimes status
   fi
 fi
 

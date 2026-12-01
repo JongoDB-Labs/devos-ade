@@ -1684,6 +1684,8 @@ check(code == 200 and [m["name"] for m in body["models"]] == ["e2e-standin:lates
 check(call("GET", "/api/nothing")[0] == 404, "another GET is not 404")
 check(call("POST", "/api/pull")[0] == 405, "a POST is not 405")
 check(call("DELETE", "/api/delete")[0] == 405, "a DELETE is not 405")
+check(call("HEAD", "/api/version")[0] == 405, "a HEAD is not 405")
+check(call("OPTIONS", "/api/version")[0] == 405, "an OPTIONS is not 405")
 PY
   rc=0; python3 -I "$TMP/fo.py" "$(cat "$TMP/fo-port" 2>/dev/null)" || rc=$?
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true   # (143: the stand-in ended by kill)
@@ -1693,5 +1695,7 @@ GET /api/ps
 GET /api/tags
 GET /api/nothing
 POST /api/pull
-DELETE /api/delete"
+DELETE /api/delete
+HEAD /api/version
+OPTIONS /api/version"
 }

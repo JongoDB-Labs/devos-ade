@@ -1,8 +1,8 @@
 """A stand-in for an Ollama of the user's own, for tests/e2e/run.sh (standard library only, JON-859).
 
 It answers on 127.0.0.1, on a port the kernel picks, as Ollama does: GET /api/version, /api/ps (one model loaded) and
-/api/tags. Anything else is refused (404 for another GET, 405 for any other method). Every request it gets is logged
-as "METHOD PATH", one per line, so the check can tell that DevOS ADE only looked at it and changed nothing.
+/api/tags. Anything else is refused (404 for another GET, 405 for any other method, HEAD and OPTIONS too). Every
+request it gets is logged as "METHOD PATH", one per line, so the check can tell that DevOS ADE only read those three.
 
 Usage: python3 -I fake-ollama.py PORT_FILE LOG_FILE
 The port is written to PORT_FILE once the server listens (written to a temporary name, then renamed)."""
@@ -32,7 +32,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        if self.command != "HEAD":
+            self.wfile.write(raw)
 
     def do_GET(self):
         self._log()
@@ -43,7 +44,7 @@ class H(BaseHTTPRequestHandler):
         self._log()
         self._send(405, {"error": "the stand-in changes nothing"})
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = _refuse
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _refuse
 
     def log_message(self, *args):
         pass
