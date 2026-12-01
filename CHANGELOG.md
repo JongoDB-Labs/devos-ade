@@ -6,6 +6,21 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.4] - 2026-12-01
+
+### Tests
+
+- **An Ollama of your own is now checked live on Linux.** A new set of checks, `cli/ollama-yours-*`, starts a stand-in
+  that answers as Ollama does. `./stack runtimes` must call it yours, with its version and the model it has loaded, and
+  Settings must see it as yours too. Installing, starting, stopping and removing Ollama must each be refused, and the
+  stand-in must only be read, never sent a change. The stand-in has a port of its own, so other runs on the same test
+  computer never see it. Those four commands cannot reach Docker during the check, so if a refusal ever went missing,
+  the check would fail without installing anything. Until now only unit tests covered this. (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.3] - 2026-12-01
 
 ### Tests
