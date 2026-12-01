@@ -397,6 +397,13 @@ runtime_overlays() {
 # _rt_volumes ID -> its compose volumes (Linux: deleted with it)
 _rt_volumes() { case "$1" in ollama) echo ollama-models ;; esac; }
 _rt_container_state() { dc ps -a --format '{{.State}}' "$1" 2>/dev/null | head -n 1 | LC_ALL=C tr -cd 'a-z' | cut -c1-20; }
+# _rt_container_restarts ID -> how often its container ended and Docker started it again (nothing: no container). Asked
+# of Docker by the project's labels, not through compose: the portal's file is written at every step of a job
+_rt_container_restarts() {
+  local c
+  c="$(docker ps -aq --filter "label=com.docker.compose.project=$(project_name)" --filter "label=com.docker.compose.service=$1" 2>/dev/null | head -n 1)" || c=''
+  [ -z "$c" ] || docker inspect -f '{{.RestartCount}}' "$c" 2>/dev/null | LC_ALL=C tr -cd '0-9' || true
+}
 
 # --- the state ---
 # rt_state ID -> installing | running | starting | stopped | waiting (vLLM installed, no model to serve yet) | not-installed |
@@ -1369,6 +1376,10 @@ _rt_status_one() {
   if rt_installed "$id" && [ "$(rt_kind "$id")" = agent ] && _rt_agent_loaded "$id"; then
     restarts="$(_rt_agent_field "$id" runs | tr -cd '0-9')"; [ -z "$restarts" ] || restarts=$((restarts - 1))
     code="$(_rt_agent_field "$id" "last exit code" | tr -cd '0-9')"
+  elif rt_installed "$id" && [ "$(rt_kind "$id")" = container ]; then
+    # (Docker's count since the container was made. Docker keeps no exit code of the run before once it runs again: none
+    # is given)
+    case "$st" in running | starting) restarts="$(_rt_container_restarts "$id")" ;; esac
   fi
   printf '{"id":"%s","name":%s,"state":"%s","managed":%s,"kind":"%s","version":%s,"pinned":%s,"address":"%s","loaded":[%s],"memory_bytes":%s,"gpu_bytes":%s,"restarts":%s,"last_exit":%s,"size":%s,"why_not":%s}' \
     "$id" "$(_local_q "$(rt_name "$id")")" "$st" "$(rt_installed "$id" && echo true || echo false)" "$(rt_kind "$id")" \

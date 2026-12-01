@@ -391,6 +391,32 @@ test_on_linux_it_is_a_profile_container_with_its_gpu_and_the_gateway_reaches_it_
   assert_not_contains "$(cat "$TMP/docker")" "--profile ollama"
 }
 
+test_on_linux_the_row_counts_how_often_docker_started_its_container_again() {
+  _rt_env
+  FAKE_OS=Linux
+  mkdir -p "$(rt_dir ollama)"; echo 0.40.11 > "$(rt_dir ollama)/installed"; echo 0.40.11 > "$TMP/up"
+  # Docker: this project's Ollama container, running; TMP/restarts is how often Docker started it again (a crash, say)
+  docker() {
+    case "$*" in
+      compose\ *" ps -a --format {{.State}} ollama") echo running ;;
+      "ps -aq --filter label=com.docker.compose.project=$(project_name) --filter label=com.docker.compose.service=ollama") echo 0123456789ab ;;
+      "inspect -f {{.RestartCount}} 0123456789ab") cat "$TMP/restarts" ;;
+    esac
+  }
+  _row() { python3 -I -c 'import json, sys
+r = [x for x in json.load(open(sys.argv[1]))["runtimes"] if x["id"] == "ollama"][0]
+print(r["state"], r["kind"], r["restarts"], r["last_exit"])' "$(rt_status_file)"; }
+  echo 0 > "$TMP/restarts"; rt_status_write
+  assert_eq "$(_row)" "running container 0 None"
+  # (Home's row and Settings' then say it was started again; Docker keeps no exit code of the run before: none is made up)
+  echo 2 > "$TMP/restarts"; rt_status_write
+  assert_eq "$(_row)" "running container 2 None"
+  # (no container running: nothing to count, never a made-up 0)
+  docker() { case "$*" in compose\ *" ps -a --format {{.State}} ollama") echo exited ;; esac; }
+  rt_status_write
+  assert_eq "$(_row)" "stopped container None None"
+}
+
 # --- where downloads go ---
 
 test_local_runtime_sends_downloads_to_the_one_named() {
