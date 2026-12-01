@@ -980,7 +980,10 @@ _cfg_write() {
   if cfg_has AWS_ACCESS_KEY_ID; then args+=(-AWS_AUTH ''); fi
   case "$(cfg_effective STT_PROVIDER)" in
     '') if cfg_has STT_PROVIDER; then args+=(-STT_API_KEY '' -STT_MODEL ''); fi ;;
-    bedrock) cfg_has STT_API_KEY || args+=(-STT_API_KEY '') ;;
+    # (Bedrock needs no key: one left from openai/groq goes; .env.example's empty STT_API_KEY= line stays, as setup keeps
+    # it, lib/stt.sh _stt_store_bedrock: removing it changed .env beyond the keys this change notes for the next Update
+    # now, which then ran every step that reads .env again, JON-1907)
+    bedrock) cfg_has STT_API_KEY || [ -z "$(get_env STT_API_KEY)" ] || args+=(-STT_API_KEY '') ;;
   esac
   [ ${#args[@]} -eq 0 ] || set_env_batch "${args[@]}"   # (none: a change of CODE_ENABLED alone, written by _cfg_code)
   if cfg_has STT_PROVIDER; then v="$(cfg_new STT_PROVIDER)"; stt_set_choice "${v:-browser}"; fi

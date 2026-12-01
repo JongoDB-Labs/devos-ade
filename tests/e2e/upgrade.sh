@@ -522,11 +522,23 @@ check chat-made "$([ -n "$CHAT_ID" ] && echo 0 || echo 1)" "Open WebUI chat ${CH
 #  - a release that marks it the current way (meta.devos_ade_hidden, v0.85.0 and later): as Settings hides it, through
 #    ./stack config apply, applied live. JON-1884: no step of the update runs again for it (setting-saved-ran-no-step,
 #    when the release updated from notes what config apply applied), so the update timed below is the update's own; it
-#    was MODELS_HIDDEN written into .env, which ran 12 steps again on every release's test (about 20 s);
+#    was MODELS_HIDDEN written into .env, which ran 12 steps again on every release's test (about 20 s). JON-1907: nor for
+#    any other .env key the save itself changed (the checksum of each key's lines before and after it, never a value; a
+#    release that still removes .env.example's empty STT_API_KEY= line under Bedrock is said, not counted);
 #  - an older one (meta.bedrock_now_hidden, up to v0.84.0; JON-848): marked the way it wrote it (hidden, is_active false) in
 #    Open WebUI's database, and MODELS_HIDDEN written into .env, so the sync after the update moves the mark to the new name.
-HIDE_HOW=none; FROM_NOTES_APPLIED=0
+HIDE_HOW=none; FROM_NOTES_APPLIED=0; FROM_KEEPS_EMPTY_STT=0; SAVED_KEYS=''
 grep -q '^upd_env_applied()' "$STACK/lib/steps.sh" 2>/dev/null && FROM_NOTES_APPLIED=1
+grep -qF '|| [ -z "$(get_env STT_API_KEY)" ] || args+=(-STT_API_KEY' "$STACK/lib/settings.sh" 2>/dev/null && FROM_KEEPS_EMPTY_STT=1
+# env_key_sums FILE -> "KEY<TAB>checksum" for each KEY=VALUE line, sorted: what changed, never a value
+env_key_sums() {
+  local l k
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in [A-Za-z_]*=*) ;; *) continue ;; esac
+    k="${l%%=*}"; case "$k" in *[!A-Za-z0-9_]*) continue ;; esac
+    printf '%s\t%s\n' "$k" "$(printf '%s' "$l" | cksum | cut -d' ' -f1)"
+  done < "$1" | LC_ALL=C sort
+}
 OLD_HIDE_ID="$(psql_sql openwebui "SELECT id FROM model WHERE meta::text LIKE '%AWS Bedrock%' AND meta::text NOT LIKE '%alias of%' AND meta::text NOT LIKE '%\"hidden\": true%' AND meta::text NOT LIKE '%\"hidden\":true%' ORDER BY id LIMIT 1")"
 case "$OLD_HIDE_ID" in '' | *[!A-Za-z0-9._:/-]*) OLD_HIDE_ID='' ;; esac
 # (Settings takes only a chat model the stack serves: the first such of Open WebUI's Bedrock models, when there is one)
@@ -543,8 +555,12 @@ fi
 if [ -n "$CHAT_HIDE_ID" ]; then
   HIDE_HOW=settings; OLD_HIDE_ID="$CHAT_HIDE_ID"
   printf 'set MODELS_HIDDEN %s\n' "$(printf '%s' "$OLD_HIDE_ID" | openssl base64 -A)" > "$LOGS/hide.in"
+  env_key_sums "$STACK/.env" > "$LOGS/env-keys-before-save"
   ( clean_env; cd "$STACK" && "$NOTTY" "$STACK/stack" config apply --stdin < "$LOGS/hide.in" ) > "$LOGS/hide.log" 2>&1; rc=$?
   redact "$LOGS/hide.log"
+  env_key_sums "$STACK/.env" > "$LOGS/env-keys-after-save"
+  SAVED_KEYS="$(LC_ALL=C comm -3 "$LOGS/env-keys-before-save" "$LOGS/env-keys-after-save" | sed 's/^\t//' | cut -f1 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+  say "the .env keys the save changed: ${SAVED_KEYS:-none}"
   check old-hidden-model-seeded "$([ "$rc" = 0 ] && [ "$(get_env MODELS_HIDDEN)" = "$OLD_HIDE_ID" ] && [ "$(psql_sql openwebui "SELECT count(*) FROM model WHERE id = '$OLD_HIDE_ID' AND meta::text LIKE '%devos_ade_hidden%'")" = 1 ] && echo 0 || echo 1)" "model $OLD_HIDE_ID hidden as Settings hides it (./stack config apply: exit $rc, log $LOGS/hide.log)"
 elif [ -n "$OLD_HIDE_ID" ]; then
   HIDE_HOW=old
@@ -936,8 +952,13 @@ if [ "$MIGRATE" = 0 ] && [ "$FAST_CHECK" = 1 ] && [ -d "$STACK/.state/update/tra
   # JON-1884: the model hidden through ./stack config apply before the update ran no step again (the release updated from
   # notes what config apply applied: before it, every step that reads .env ran again)
   if [ "$HIDE_HOW" = settings ] && [ "$FROM_NOTES_APPLIED" = 1 ]; then
-    ran="$(grep -l '^[<>] MODELS_HIDDEN=' "$OUT"/update-why-*.diff 2>/dev/null | sed 's|.*/update-why-||; s|\.diff$||' | tr '\n' ' ' | sed 's/ $//')"
-    check setting-saved-ran-no-step "$([ -z "$ran" ] && echo 0 || echo 1)" "steps the update ran again for the model hidden in Settings: ${ran:-none}"
+    keys="$(printf '%s\n' MODELS_HIDDEN $SAVED_KEYS | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/^ //; s/ $//')"
+    if [ "$FROM_KEEPS_EMPTY_STT" = 0 ] && case " $keys " in *" STT_API_KEY "*) true ;; *) false ;; esac; then
+      keys="$(printf '%s\n' $keys | grep -vx STT_API_KEY | tr '\n' ' ' | sed 's/ $//')"
+      say "setting-saved-ran-no-step: STT_API_KEY not counted — $FROM's config apply also removed the empty STT_API_KEY= line (JON-1907 is in a later release)"
+    fi
+    ran="$(for k in $keys; do grep -l "^[<>] $k=" "$OUT"/update-why-*.diff 2>/dev/null; done | sed 's|.*/update-why-||; s|\.diff$||' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+    check setting-saved-ran-no-step "$([ -z "$ran" ] && echo 0 || echo 1)" "steps the update ran again for the setting saved in Settings (.env keys $keys): ${ran:-none}"
   elif [ "$HIDE_HOW" = settings ]; then
     say "setting-saved-ran-no-step: not checked — $FROM's config apply notes nothing for the next update (JON-1884 is in a later release)"
   fi

@@ -562,6 +562,19 @@ test_apply_that_fails_notes_nothing() {
   if (_lines LITELLM_STORE_PROMPTS=true | _apply) > /dev/null 2>&1; then return 1; fi
   [ ! -e "$STATE_DIR/update/env-applied.tsv" ] || { echo "noted a change that failed" >&2; return 1; }
 }
+# JON-1907: under Bedrock's speech-to-text, a change of another setting keeps .env.example's empty STT_API_KEY= line, as
+# setup does (lib/stt.sh _stt_store_bedrock, JON-1480): removing it changed .env beyond what the change noted, so the next
+# Update now ran every step that reads .env again. A key left from another provider still goes.
+test_apply_keeps_the_empty_stt_key_line_under_bedrock() {
+  _env; _in_checkout; _stub_stack
+  set_env STT_PROVIDER bedrock; set_env STT_API_KEY ''
+  grep -qx 'STT_API_KEY=' "$ENV_FILE" || { echo "no empty STT_API_KEY= line to start from" >&2; return 1; }
+  _lines BUDGET_SETUP=6.5 | _apply 2> "$TMP/err" || { cat "$TMP/err" >&2; return 1; }
+  grep -qx 'STT_API_KEY=' "$ENV_FILE" || { echo "the empty STT_API_KEY= line was removed" >&2; return 1; }
+  set_env STT_API_KEY "left-from-another-provider-$(printf '%s' 0123456789)"
+  _lines BUDGET_SETUP=7 | _apply 2> "$TMP/err" || { cat "$TMP/err" >&2; return 1; }
+  if grep -q '^STT_API_KEY=' "$ENV_FILE"; then echo "a key left from another provider stayed" >&2; return 1; fi
+}
 
 test_apply_rolls_back_when_verification_fails() {
   _env; _in_checkout; _stub_stack
