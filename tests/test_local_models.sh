@@ -196,6 +196,28 @@ test_ollama_pulls_over_its_api_with_progress_and_is_registered_with_its_own_prov
   assert_eq "$(cat "$TMP/ollama.models")" ""
 }
 
+# Ollama streams "pulling manifest" first, then each layer's total, and only then progress; ./stack runs under
+# set -euo pipefail, as these tests do: a look that finds no progress yet must not end the download
+test_an_ollama_download_lives_through_the_seconds_before_ollama_reports_progress() {
+  _lm_env; _fake_dmr off; _fake_apply
+  : > "$TMP/ollama.models"
+  D="$(printf '%064d' 0 | tr 0 a)"
+  curl() {
+    case "$*" in
+      *api/version*) return 0 ;;
+      *api/pull*) sleep 0.4; printf '{"status":"pulling manifest"}\n'; sleep 0.5
+                  printf '{"status":"pulling aaaa","digest":"sha256:%s","total":105000000}\n' "$D"; sleep 0.5
+                  printf '{"status":"pulling aaaa","digest":"sha256:%s","total":105000000,"completed":105000000}\n{"status":"success"}\n' "$D"
+                  printf 'hf.co/bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M\n' >> "$TMP/ollama.models"; return 0 ;;
+      *api/tags*) printf '{"models":['; awk 'NR > 1 { printf "," } { printf "{\"name\":\"%s\"}", $0 }' "$TMP/ollama.models"; printf ']}\n'; return 0 ;;
+    esac
+    return 7
+  }
+  LOCAL_POLL_S=0.1 local_pull bartowski/SmolLM2-135M-Instruct-GGUF Q4_K_M --bytes 105000000 2>/dev/null
+  assert_eq "$(get_env LOCAL_MODELS)" "ollama:hf.co/bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M"
+  assert_contains "$(cat "$(local_job_file)")" '"state":"done"'
+}
+
 test_a_removal_unregisters_then_deletes_and_a_failed_delete_is_said() {
   _lm_env; _fake_dmr running; _fake_apply
   local_pull a/b-GGUF Q4_K_M --bytes 1000 2>/dev/null

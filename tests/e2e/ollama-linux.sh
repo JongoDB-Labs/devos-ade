@@ -31,6 +31,7 @@
 #   --repo ORG/NAME   another small GGUF repo (default bartowski/SmolLM2-360M-Instruct-GGUF)
 #   --quant Q         its quantization (default Q8_0)
 #   --out DIR         results (default tests/e2e/out, gitignored): ollama-linux.json
+# Downloads, Pause, Resume and Cancel run under errexit, as ./stack (set -euo pipefail) runs them.
 # Docker runs it: on a machine that shares a heavy-job lock, run the whole script inside that lock.
 set -uo pipefail
 umask 077
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:?--repo ORG/NAME}"; shift 2 ;;
     --quant) QUANT="${2:?--quant Q}"; shift 2 ;;
     --out) OUT="${2:?--out DIR}"; shift 2 ;;
-    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (tests/e2e/ollama-linux.sh --help)" >&2; exit 2 ;;
   esac
 done
@@ -167,7 +168,7 @@ else fail "4 Home's row: '$(printf '%s' "$R" | tr '\t' ' ')', Activity installed
 
 # --- 5. A download paused part-way, then resumed ---
 say "downloading $REF, pausing it part-way"
-( LOCAL_POLL_S=0.2 local_pull "$REPO" "$QUANT" --tools no --params-m 362 --context 8192 --license apache-2.0 ) > "$WORK/pull.log" 2>&1 &
+( set -e; LOCAL_POLL_S=0.2 local_pull "$REPO" "$QUANT" --tools no --params-m 362 --context 8192 --license apache-2.0 ) > "$WORK/pull.log" 2>&1 &
 PULL=$!
 PAT=0
 for _ in $(seq 1 1500); do
@@ -176,7 +177,7 @@ for _ in $(seq 1 1500); do
   [ "$(job state)" = pulling ] && [ "$d" -ge $((8 * MB)) ] && { PAT="$d"; break; }
   sleep 0.1
 done
-if [ "$PAT" -gt 0 ]; then ( local_stop pause ) >> "$WORK/pull.log" 2>&1; fi
+if [ "$PAT" -gt 0 ]; then ( set -e; local_stop pause ) >> "$WORK/pull.log" 2>&1; fi
 wait "$PULL" 2>/dev/null || true
 PST="$(job state)"; PDONE="$(job done_bytes)"; PTOT="$(job total_bytes)"
 # (Ollama's unfinished blob: NAME-partial, sized whole at its start, and NAME-partial-N, what each part has)
@@ -186,7 +187,7 @@ if [ "$PAT" -gt 0 ] && [ "$PST" = paused ] && [ "${PART:-0}" -gt 0 ] && [ "${PDO
 else fail "5a pause: asked at $((PAT / MB)) MB, state '$PST' at $((${PDONE:-0} / MB)) of $((${PTOT:-0} / MB)) MB, unfinished part files: ${PART:-none} ($(tail -n 2 "$WORK/pull.log" | tr '\n' ' '))"; fi
 say "resuming it"
 T0="$(date +%s)"
-( LOCAL_POLL_S=0.2 local_resume ) > "$WORK/resume.log" 2>&1; RRC=$?
+( set -e; LOCAL_POLL_S=0.2 local_resume ) > "$WORK/resume.log" 2>&1; RRC=$?
 # (the resumed pull's first figure for its biggest layer: what Ollama found on its disk)
 FIRST="$(tr '\r' '\n' < "$(local_dir)/pull.log" | grep -o '"total":[0-9]*,"completed":[0-9]*' | awk -F'[:,]' -v t="${PTOT:-0}" '$2 + 0 == t + 0 { print $4; exit }')"
 ID="$(printf '%s' "$REF" | tr 'A-Z' 'a-z')"
@@ -251,7 +252,7 @@ M0="$(get_env LOCAL_MODELS)"
 # blobs -> Ollama's blob files, one a line; WHOLE0: the whole ones before (a cancel deletes unfinished parts only)
 blobs() { docker exec "$(oc)" sh -c 'ls /root/.ollama/models/blobs' 2>/dev/null; }
 WHOLE0="$(blobs | grep -v -- '-partial' | sort)"
-( LOCAL_POLL_S=0.2 local_pull "$REPO" Q4_K_M --tools no ) > "$WORK/cancel.log" 2>&1 &
+( set -e; LOCAL_POLL_S=0.2 local_pull "$REPO" Q4_K_M --tools no ) > "$WORK/cancel.log" 2>&1 &
 PULL=$!; CAT=0
 for _ in $(seq 1 1500); do
   kill -0 "$PULL" 2>/dev/null || break
@@ -259,7 +260,7 @@ for _ in $(seq 1 1500); do
   [ "$(job state)" = pulling ] && [ "$d" -ge $((4 * MB)) ] && { CAT="$d"; break; }
   sleep 0.1
 done
-if [ "$CAT" -gt 0 ]; then ( local_stop cancel ) >> "$WORK/cancel.log" 2>&1; fi
+if [ "$CAT" -gt 0 ]; then ( set -e; local_stop cancel ) >> "$WORK/cancel.log" 2>&1; fi
 wait "$PULL" 2>/dev/null || true
 CID="$(printf 'hf.co/%s:Q4_K_M' "$REPO" | tr 'A-Z' 'a-z')"
 sleep 5   # (an Ollama still stopping its download would write its part records again by now)

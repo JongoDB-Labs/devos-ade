@@ -1645,8 +1645,9 @@ local_pull() {
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$rt" = dmr ]; then done_b="$(_local_progress_bytes "$logf")"
     else
-      # (a pull streams one line per layer: the biggest layer is the model)
-      cur="$(tail -n 3000 "$logf" | grep -o '"total":[0-9]*,"completed":[0-9]*' | awk -F'[:,]' '{ if ($2 + 0 > mt) { mt = $2 + 0; mc = $4 + 0 } else if ($2 + 0 == mt) mc = $4 + 0 } END { print mt + 0, mc + 0 }')"
+      # (a pull streams one line per layer: the biggest layer is the model. Before Ollama reports progress (its manifest
+      # first, then each layer's total) there is none: 0 0, not grep's no-match ending the download under errexit)
+      cur="$(tail -n 3000 "$logf" | grep -o '"total":[0-9]*,"completed":[0-9]*' | awk -F'[:,]' '{ if ($2 + 0 > mt) { mt = $2 + 0; mc = $4 + 0 } else if ($2 + 0 == mt) mc = $4 + 0 } END { print mt + 0, mc + 0 }')" || cur='0 0'
       done_b="${cur#* }"; val="${cur%% *}"; [ "${val:-0}" -le "$bytes" ] 2>/dev/null || bytes="$val"
     fi
     case "$done_b" in '' | *[!0-9]*) done_b=0 ;; esac
