@@ -8,6 +8,8 @@
 # config. Checks:
 #   1  install pulls the image and waits for a model, with no container
 #   2  the download is served: vLLM loads it and answers its health check
+#   2b a model that asks to run code of its own (Hugging Face's custom_code tag) is refused before any file of it is
+#      downloaded, and the model served and its container stay as they are
 #   3  its container: no published port, a read-only root, every capability dropped, no-new-privileges, run as you, on
 #      bne2e-vllm_vllm alone, which is internal
 #   4  its API wants its key: 401 without it and with a wrong one, the model listed with it (asked from inside)
@@ -34,7 +36,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:?--repo ORG/NAME}"; shift 2 ;;
     --keep-image) KEEP_IMAGE=1; shift ;;
     --out) OUT="${2:?--out DIR}"; shift 2 ;;
-    -h | --help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (tests/e2e/vllm-linux.sh --help)" >&2; exit 2 ;;
   esac
 done
@@ -107,6 +109,20 @@ if [ "$(rt_vllm_serving)" = "$REPO" ] && [ "$(rt_state vllm)" = running ] && [ -
 else fail "2 serving '$(rt_vllm_serving)', state $(rt_state vllm)"; fi
 C="$(_RT_PROFILE=vllm dc ps -q vllm)"
 
+# --- a model that asks to run code of its own (0.44.0, JON-859): refused before any file of it is downloaded, while the
+# model served and its container stay as they are. Hugging Face's own test repo for custom code: tagged custom_code, it
+# ships .py files and safetensors weights.
+CC=hf-internal-testing/test_dynamic_model
+MODELS0="$(get_env LOCAL_MODELS)"
+( local_pull "$CC" safetensors ) > "$WORK/custom.log" 2>&1; CRC=$?
+CMSG="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("message", ""))' "$(local_job_file)" 2>/dev/null || true)"
+CDIR="$D/hub/models--${CC//\//--}"
+if [ "$CRC" != 0 ] && printf '%s' "$CMSG" | grep -F "Not downloaded: it asks to run code of its own (custom_code)" >/dev/null \
+   && [ ! -e "$CDIR" ] && [ "$(get_env LOCAL_MODELS)" = "$MODELS0" ] && [ "$(rt_vllm_serving)" = "$REPO" ] \
+   && [ "$(_RT_PROFILE=vllm dc ps -q vllm)" = "$C" ] && [ "$(rt_state vllm)" = running ]; then
+  ok "2b $CC refused before any download ($CMSG); $REPO still served, by the same container"
+else fail "2b $CC: exit $CRC, '$CMSG', its folder $([ -e "$CDIR" ] && echo exists || echo absent), LOCAL_MODELS '$(get_env LOCAL_MODELS)', serving '$(rt_vllm_serving)', state $(rt_state vllm)"; fi
+
 # --- the container ---
 INS="$(docker inspect "$C" | python3 -I -c '
 import json, sys
@@ -158,7 +174,8 @@ else fail "5 no answer through LiteLLM: $ANS $(docker logs --tail 5 "$LL" 2>&1 |
 # Lines with its key go into its own log too, as a runtime that prints its key would (vLLM itself may not, JON-859):
 # the log Settings shows, the portal's copy of it, and the hint a failed start puts in Activity must have the key's mark
 # where its log has the key (rt_key_redact). The key goes in on stdin, never as an argument. Three lines: the hint is the
-# first 200 characters of the last three, so it shows the mark when those three are these (vLLM wrote nothing between).
+# last three lines, at most their last 200 characters, so it shows the mark when those three are these (vLLM wrote
+# nothing after them).
 RAW="$(docker logs "$C" 2>&1 | grep -cF "$K" || true)"
 printf '%s' "$K" | docker exec -i "$C" python3 -I -c '
 import sys
