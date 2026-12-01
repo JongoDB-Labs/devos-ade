@@ -6,6 +6,25 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.11] - 2026-12-01
+
+### Fixed
+
+- **Start git shows that it is working while it waits.** Since v0.88.10, a git init waits up to 30 seconds when another
+  git change is under way. During that wait, "Start a git repository here" in the Git panel and "Start git here" in
+  the Projects tab now show a spinner and "Starting git…", and cannot be clicked again. The Git panel also says
+  "Starting git in <project>…", even when it shows a repository around the project's folder. Asking again meanwhile,
+  from the project's menu or the command palette, no longer sends a second git init. (JON-1865)
+
+### Tests
+
+- The Code page's browser checks start git while its git init waits: in the Git panel, with and without a repository
+  around the project, and in the Projects tab. (JON-1865)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.10] - 2026-12-01
 
 ### Fixed
