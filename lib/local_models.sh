@@ -480,7 +480,7 @@ _local_manifest_bytes() {
 # the system's python3 -I, standard library only) into its hub/, add it to the runtime (llama.cpp: models.tsv,
 # presets.ini, started again; LM Studio: lms import, its key; vLLM: started again serving it), register
 _local_pull_hub() {
-  local rt="$1" repo="$2" quant="$3" bytes="$4" tools="$5" ctx="$6" pm="$7" lic="$8" hub rd man v why='' sha='' first id logf pid done_b=0 rc=0 stop prev
+  local rt="$1" repo="$2" quant="$3" bytes="$4" tools="$5" ctx="$6" pm="$7" lic="$8" hub rd man v why='' sha='' first id logf pid done_b=0 rc=0 stop prev hint after
   hub="$(rt_dir "$rt")/hub"; rd="$hub/models--${repo//\//--}"; id="$repo:$quant"
   if [ "$rt" = vllm ]; then
     id="$repo"   # (one model per repo: its weights, whole)
@@ -530,7 +530,11 @@ _local_pull_hub() {
     prev="$(rt_vllm_serving 2>/dev/null || true)"
     _local_job registering "$repo" "$quant" "$bytes" "$bytes" "Starting vLLM with it: loading the model (minutes on a CPU)"
     if ! rt_vllm_serve "$id" "$repo" "$sha" "$ctx" _local_vllm_loading; then
-      _local_job failed "$repo" "$quant" "$bytes" "$bytes" "Downloaded, but vLLM could not serve it (${_RT_VLLM_HINT:-./stack runtimes logs vllm}). It stays downloaded (Remove deletes it)$([ -n "$prev" ] && [ "$prev" != "$id" ] && echo "; vLLM serves $prev again")."
+      # (the message has 300 characters: the reason gives way at its start, so its last words and which model vLLM serves
+      # again both stay)
+      after=". It stays downloaded (Remove deletes it)$([ -n "$prev" ] && [ "$prev" != "$id" ] && echo "; vLLM serves $prev again")."
+      hint="$(printf '%s\n' "${_RT_VLLM_HINT:-./stack runtimes logs vllm}" | _rt_hint_end $((300 - 42 - ${#after})))"
+      _local_job failed "$repo" "$quant" "$bytes" "$bytes" "Downloaded, but vLLM could not serve it ($hint)$after"
       die "vLLM could not serve it: ${_RT_VLLM_HINT:-./stack runtimes logs vllm}"
     fi
     # (no tool-call parser for it: vLLM answers a request with tools with an error)

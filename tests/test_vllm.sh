@@ -305,6 +305,26 @@ assert d["org/A"]["present"] and not d["org/A"]["registered"] and d["org/B"]["re
   assert_eq "$(tail -n 1 "$TMP/apply")" "local cli |LOCAL_MODELS|vllm:org/A"
 }
 
+# a long reason (JON-859 item 6, live: microsoft/resnet-18's start ended in long tokenizer lines): the download's message
+# (at most 300 characters) still ends with the model vLLM serves again, the reason giving way at its start
+test_a_long_reason_still_says_which_model_vllm_serves_again() {
+  _vl_env
+  rt_install vllm > /dev/null 2>&1
+  _vl_repo org/A "$SHA_A"; _vl_hub
+  ( local_pull org/A safetensors ) > "$TMP/out" 2>&1 || { kill "$HUB_PID"; cat "$TMP/out" >&2; return 1; }
+  printf 'LOCAL_MODELS=vllm:org/A\n' >> "$ENV_FILE"
+  { printf 'INFO %s\n' "$(printf 'a%.0s' $(seq 1 180))"; printf 'INFO %s\n' "$(printf 'b%.0s' $(seq 1 180))"
+    echo "ValueError: ResNetForImageClassification is not supported"; } > "$TMP/vl-log"
+  _vl_repo org/B "$SHA_B"; : > "$TMP/vl-fail"
+  ( local_pull org/B safetensors ) > "$TMP/out" 2>&1 && { kill "$HUB_PID"; return 1; }
+  kill "$HUB_PID"
+  local m; m="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["message"])' "$(local_job_file)")"
+  assert_contains "$m" "Downloaded, but vLLM could not serve it (..."
+  assert_contains "$m" "ValueError: ResNetForImageClassification is not supported). It stays downloaded (Remove deletes it); vLLM serves org/A again."
+  [ "${#m}" -le 300 ] || { echo "the message has ${#m} characters" >&2; return 1; }
+  assert_eq "$(rt_vllm_serving)" org/A
+}
+
 test_a_model_vllm_cannot_load_leaves_the_one_before_served_and_stays_downloaded() {
   _vl_env
   rt_install vllm > /dev/null 2>&1

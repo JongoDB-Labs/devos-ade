@@ -1201,9 +1201,9 @@ _rt_start_now() {
   return 1
 }
 _rt_log_hint() { rt_logs_text "$1" 3 | tr '\n' ' ' | sed 's/ *$//' | _rt_hint_end; }
-# _rt_hint_end -> its one line, or "..." and its last 197 characters when it is longer than 200: a runtime's last line
-# says what went wrong, and long lines before it must not push that out (JON-1803)
-_rt_hint_end() { awk '{ print (length($0) > 200 ? "..." substr($0, length($0) - 196) : $0) }'; }
+# _rt_hint_end [N] -> its one line, or "..." and its last N-3 characters when it is longer than N (200): a runtime's last
+# line says what went wrong, and long lines before it must not push that out (JON-1803)
+_rt_hint_end() { awk -v n="${1:-200}" 'BEGIN { if (n < 20) n = 20 } { print (length($0) > n ? "..." substr($0, length($0) - n + 4) : $0) }'; }
 # _rt_vllm_starting SECONDS — the job's message while vLLM loads its model (rt_install, rt_start)
 _rt_vllm_starting() {
   local j; j="$(cat "$(rt_job_file)" 2>/dev/null || true)"
