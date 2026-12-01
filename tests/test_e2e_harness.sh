@@ -1649,3 +1649,49 @@ check(not gone, "API_WRITES lists what the portal no longer has: " + ", ".join(f
 PY
   python3 -I "$TMP/doors.py" "$STACK_DIR"
 }
+
+# tests/e2e/fake-ollama.py, the stand-in for an Ollama of yours in run.sh's ollama-yours checks (JON-859): it answers as
+# Ollama does on a port the kernel picks, refuses anything else, and logs every request, so the check can tell that
+# ./stack only looked at it
+test_e2e_fake_ollama_answers_as_ollama_and_logs_what_it_is_sent() {
+  command -v python3 >/dev/null 2>&1 || { echo "no python3" >&2; return 77; }
+  local pid n=0 rc
+  python3 -I "$STACK_DIR/tests/e2e/fake-ollama.py" "$TMP/fo-port" "$TMP/fo-requests.log" > "$TMP/fo.log" 2>&1 &
+  pid=$!
+  while [ ! -s "$TMP/fo-port" ] && [ "$n" -lt 40 ]; do sleep 0.25; n=$((n + 1)); done
+  cat > "$TMP/fo.py" <<'PY'
+import json, sys, urllib.error, urllib.request
+base = "http://127.0.0.1:" + sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(method, path):
+    try:
+        with opener.open(urllib.request.Request(base + path, method=method, data=b"{}" if method != "GET" else None), timeout=5) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+def check(cond, what):
+    if not cond:
+        sys.exit("FAIL: " + what)
+
+code, body = call("GET", "/api/version")
+check(code == 200 and body == {"version": "0.0.0-e2e"}, f"version: {code} {body}")
+code, body = call("GET", "/api/ps")
+check(code == 200 and [m["name"] for m in body["models"]] == ["e2e-standin:latest"], f"ps: {code} {body}")
+code, body = call("GET", "/api/tags")
+check(code == 200 and [m["name"] for m in body["models"]] == ["e2e-standin:latest"], f"tags: {code} {body}")
+check(call("GET", "/api/nothing")[0] == 404, "another GET is not 404")
+check(call("POST", "/api/pull")[0] == 405, "a POST is not 405")
+check(call("DELETE", "/api/delete")[0] == 405, "a DELETE is not 405")
+PY
+  rc=0; python3 -I "$TMP/fo.py" "$(cat "$TMP/fo-port" 2>/dev/null)" || rc=$?
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true   # (143: the stand-in ended by kill)
+  [ "$rc" = 0 ] || return 1
+  assert_eq "$(cat "$TMP/fo-requests.log")" "GET /api/version
+GET /api/ps
+GET /api/tags
+GET /api/nothing
+POST /api/pull
+DELETE /api/delete"
+}

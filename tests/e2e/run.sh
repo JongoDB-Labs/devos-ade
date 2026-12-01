@@ -293,7 +293,7 @@ IMAGE_VARS="E2E_REAL_DOCKER E2E_IMAGE_TREE E2E_IMAGE_LOG"
 st() {
   # Never let a command default to the devos-ade project (the default Compose project): the throwaway .env must name ours.
   [ "$(get_env COMPOSE_PROJECT_NAME)" = "$PROJECT" ] || { echo "xx  throwaway .env does not name project $PROJECT" >&2; return 99; }
-  local cwd="${ST_CWD:-$STACK}" timeout=() images=''   # read before clean_env, which unexports them with everything else
+  local cwd="${ST_CWD:-$STACK}" timeout=() images='' keep="${ST_KEEP:-}"   # read before clean_env, which unexports them with everything else
   [ -z "${ST_TIMEOUT:-}" ] || timeout=(--timeout "$ST_TIMEOUT")
   [ "${ST_IMAGES:-0}" = 0 ] || [ -z "$E2E_IMAGE_TREE" ] || images="$IMAGE_VARS"
   if [ "${1:-}" = --aws ]; then
@@ -302,10 +302,11 @@ st() {
       # shellcheck disable=SC2086,SC2163  # (names, a word each)
       [ -z "$images" ] || export PATH="$HERE/docker-reuse:$PATH" $images
       # shellcheck disable=SC2086
-      clean_env AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION_NAME COMPOSE_PROJECT_NAME $images
+      clean_env AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION_NAME COMPOSE_PROJECT_NAME $images $keep
       cd "$cwd" && exec "$NOTTY" ${timeout[@]+"${timeout[@]}"} "$STACK/stack" "$@" </dev/null )
   else
-    ( clean_env; cd "$cwd" && exec "$NOTTY" ${timeout[@]+"${timeout[@]}"} "$STACK/stack" "$@" </dev/null )
+    # shellcheck disable=SC2086  # (ST_KEEP: names, a word each)
+    ( clean_env $keep; cd "$cwd" && exec "$NOTTY" ${timeout[@]+"${timeout[@]}"} "$STACK/stack" "$@" </dev/null )
   fi
 }
 
@@ -391,6 +392,7 @@ finish() {
   local rc=$?
   trap - EXIT INT TERM HUP
   [ -z "$HELPER_PID" ] || { warn "stopping the update helper"; e2e_helper_stop; }
+  [ -z "${FAKE_OLLAMA_PID:-}" ] || kill "$FAKE_OLLAMA_PID" 2>/dev/null   # (the ollama-yours checks' stand-in, if a stop cut them short)
   redact_outputs
   if [ "$KEEP" = 0 ]; then teardown; fi
   exit "$rc"
@@ -1082,6 +1084,61 @@ if ! part_on cli; then record cli read-only SKIP 0 "--only $ONLY"; else
   else record cli help-every-command FAIL "$(( $(now) - t0 ))" "no usage from --help:$bad"; fi
   cli uninstall-abort 1 'aborted — nothing was removed' uninstall --yes
   record cli open SKIP 0 "opens a GUI browser window (no headless mode)"
+  # An Ollama of yours (0.41.0, JON-859): a stand-in that answers as Ollama does (fake-ollama.py) is reported as yours, and
+  # ./stack runtimes refuses to install, start, stop or remove Ollama over it, only looking at it. The stand-in listens on
+  # a loopback port of its own, given to ./stack as LOCAL_OLLAMA_URL: 11434 is the whole test host's, and other runs
+  # there would see it. The four commands get a docker that refuses everything, first on PATH, so a refusal that went
+  # missing fails here and installs nothing on the shared host. Linux only: there a missing refusal reaches Docker alone;
+  # on a Mac it would download Ollama (tests/e2e/runtimes-mac.sh covers the Mac).
+  if [ "$(uname -s)" != Linux ]; then record cli ollama-yours SKIP 0 "Linux only (the Mac: tests/e2e/runtimes-mac.sh)"
+  else
+    fo="$OUT/fake-ollama"; rm -rf "$fo"; mkdir -p "$fo/bin"
+    printf '#!/bin/sh\necho "docker: kept out of this check (tests/e2e/run.sh, ollama-yours)" >&2\nexit 125\n' > "$fo/bin/docker"
+    chmod 755 "$fo/bin/docker"
+    python3 -I "$HERE/fake-ollama.py" "$fo/port" "$fo/requests.log" > "$fo/server.log" 2>&1 &
+    FAKE_OLLAMA_PID=$!
+    for _ in $(seq 1 40); do [ ! -s "$fo/port" ] || break; sleep 0.25; done
+    fo_url="http://127.0.0.1:$(cat "$fo/port" 2>/dev/null)"
+    if ! curl -fsS -m 3 "$fo_url/api/version" 2>/dev/null | grep -F '"0.0.0-e2e"' >/dev/null; then
+      record cli ollama-yours FAIL 0 "the stand-in did not answer (log $fo/server.log)"
+    else
+      ST_KEEP=LOCAL_OLLAMA_URL LOCAL_OLLAMA_URL="$fo_url" \
+        cli ollama-yours-status 0 "^Ollama +yours: Ollama 0\.0\.0-e2e that is not DevOS ADE's answers on " runtimes status
+      t0="$(now)"; bad=''
+      grep -E '^ +loaded: e2e-standin:latest' "$LOGS/cli-ollama-yours-status.log" >/dev/null || bad="$bad; no 'loaded: e2e-standin:latest' line"
+      got="$(python3 -I -c 'import json, sys
+r = [x for x in json.load(open(sys.argv[1])).get("runtimes", []) if x.get("id") == "ollama"]
+print(*((r[0].get(k) for k in ("state", "managed", "version")) if r else ["none"]))' "$STACK/.state/status/runtimes.json" 2>&1)"
+      [ "$got" = "external False 0.0.0-e2e" ] || bad="$bad; Settings' status file has Ollama as '$got', not 'external False 0.0.0-e2e'"
+      if [ -z "$bad" ]; then record cli ollama-yours-shown PASS "$(( $(now) - t0 ))" "its loaded model listed; Settings' status file: external, not managed, its version"
+      else record cli ollama-yours-shown FAIL "$(( $(now) - t0 ))" "${bad#; }"; fi
+      job0="$(cat "$STACK/.state/runtimes/job.json" 2>/dev/null || true)"
+      for op in install start stop uninstall; do
+        case "$op" in
+          install) pat="An Ollama that is not DevOS ADE's already answers on " ;;
+          start) pat='Ollama is not installed by DevOS ADE' ;;
+          stop) pat='one of yours is never stopped from here' ;;
+          uninstall) pat='one of yours is never removed from here' ;;
+        esac
+        PATH="$fo/bin:$PATH" ST_KEEP=LOCAL_OLLAMA_URL LOCAL_OLLAMA_URL="$fo_url" cli "ollama-yours-$op-refused" 1 "$pat" runtimes "$op" ollama
+      done
+      t0="$(now)"; bad=''
+      curl -fsS -m 3 "$fo_url/api/version" 2>/dev/null | grep -F '"0.0.0-e2e"' >/dev/null || bad="$bad; the stand-in stopped answering"
+      other="$(grep -v '^GET ' "$fo/requests.log" 2>/dev/null | sort -u | head -n 5 | tr '\n' ' ')"
+      [ -z "$other" ] || bad="$bad; it was sent: $other"
+      [ ! -e "$STACK/.state/runtimes/ollama" ] || bad="$bad; .state/runtimes/ollama exists"
+      for svc in ollama ollama-gate; do
+        [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$svc")" ] || bad="$bad; a $svc container exists"
+      done
+      [ "$(cat "$STACK/.state/runtimes/job.json" 2>/dev/null || true)" = "$job0" ] || bad="$bad; a runtime job was started"
+      ! awk -F'\t' '$2 == "ollama"' "$STACK/.state/runtimes/events.tsv" 2>/dev/null | grep . >/dev/null || bad="$bad; an Ollama event was recorded"
+      if [ -z "$bad" ]; then record cli ollama-yours-untouched PASS "$(( $(now) - t0 ))" "the stand-in was only read ($(grep -c . "$fo/requests.log") GETs); nothing of DevOS ADE's Ollama was made"
+      else record cli ollama-yours-untouched FAIL "$(( $(now) - t0 ))" "${bad#; }"; fi
+    fi
+    kill "$FAKE_OLLAMA_PID" 2>/dev/null; wait "$FAKE_OLLAMA_PID" 2>/dev/null; FAKE_OLLAMA_PID=''
+    # (with the stand-in gone, Settings' status file is as it was before: the rest of the run sees no Ollama)
+    cli ollama-yours-gone 0 '^Ollama +not installed' runtimes status
+  fi
 fi
 
 # --- 2c. the suite's own git server (--git-server): on the sandbox's terminal-out network as gitsrv ---
