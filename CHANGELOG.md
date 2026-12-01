@@ -6,6 +6,29 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.5] - 2026-12-01
+
+### Fixed
+
+- **A model runtime that fails to start now says what went wrong.** Activity and Settings give the reason from the last
+  lines of the runtime's log, cut to 200 characters. The cut kept the start of those lines, so long lines
+  pushed out the last one, which is where Ollama, llama.cpp, LM Studio or vLLM says what failed. Now the end is kept,
+  after "...". The same goes for the reason Docker gives when it cannot start vLLM. (JON-1803)
+
+### Tests
+
+- **A runtime that prints its key is now tried for real.** The vLLM run on Linux (`tests/e2e/vllm-linux.sh`, run by
+  hand) writes lines with vLLM's key into its own log. The log in Settings, the copy the portal reads and the reason a
+  failed start shows must each have "[its API key]" there instead. Before, this was proven only when vLLM printed the
+  key by itself, and vLLM 0.32 does not. (JON-859)
+- **A model that runs code of its own is now refused for real.** The same run asks vLLM to download Hugging Face's own
+  test model for custom code. It must be refused before any of its files arrive, while the model vLLM is serving stays
+  as it was. (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.4] - 2026-12-01
 
 ### Tests
