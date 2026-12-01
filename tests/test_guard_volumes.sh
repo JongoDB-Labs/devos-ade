@@ -41,7 +41,7 @@ test_an_install_is_known_by_its_stack_file() {
   # a checkout (its stack file says DevOS ADE) and this one — whose stack file must keep saying it
   _mk_install "$TMP/old"; mkdir -p "$TMP/new"; : > "$TMP/new/compose.yaml"; printf '# DevOS ADE CLI\n' > "$TMP/new/stack"
   mkdir -p "$TMP/other"; : > "$TMP/other/compose.yaml"; printf '# another project\n' > "$TMP/other/stack"
-  _is_devos_ade_dir "$TMP/old" && _is_devos_ade_dir "$TMP/new" && _is_devos_ade_dir "$GV_ROOT"
+  _is_devos_ade_dir "$TMP/old" || return 1; _is_devos_ade_dir "$TMP/new" || return 1; _is_devos_ade_dir "$GV_ROOT" || return 1
   if _is_devos_ade_dir "$TMP/other"; then echo "took another project for an install" >&2; return 1; fi
   grep -q 'DevOS ADE' "$GV_ROOT/stack"
   assert_eq "$(_guard_where "$TMP/new")" "the DevOS ADE install in $TMP/new"

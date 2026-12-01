@@ -1098,7 +1098,7 @@ test_helper_refuses_a_settings_request_with_the_old_name_header() {   # JON-865:
   _checkout
   _cfg_req 0 local 'correct horse battery' "$NONCE" "$(_lines BUDGET_SETUP=6)"
   local old="bedrock""-now-settings 1"   # (built here: the old name is spelled out nowhere in the tree)
-  sed -i.bak "1s/^devos-ade-settings 1\$/$old/" "$(request_dir)/cfg-$NONCE.req" && rm -f "$(request_dir)/cfg-$NONCE.req.bak"
+  sed -i.bak "1s/^devos-ade-settings 1\$/$old/" "$(request_dir)/cfg-$NONCE.req" || return 1; rm -f "$(request_dir)/cfg-$NONCE.req.bak" || return 1
   assert_eq "$(head -1 "$(request_dir)/cfg-$NONCE.req")" "$old"
   settings_poll_once 2>/dev/null || true
   [ ! -s "$CALLS" ]
@@ -2137,7 +2137,7 @@ test_helper_ends_a_job_that_runs_past_its_deadline() {
   local t0 p c
   DIAG_MIN_INTERVAL_S=0
   # the stub ./stack hangs for its test run
-  sed -i.bak 's/^  test) printf/  test) exec "$0" hang ;;\n  testx) printf/' "$STACK_DIR/stack" && rm -f "$STACK_DIR/stack.bak"
+  sed -i.bak 's/^  test) printf/  test) exec "$0" hang ;;\n  testx) printf/' "$STACK_DIR/stack" || return 1; rm -f "$STACK_DIR/stack.bak" || return 1
   # (3 s: the stub has started by then even on a busy machine — it writes down its PIDs as it starts)
   export HELPER_TEST_MAX_S=3
   _act test 0 77777777777777777777777777777777

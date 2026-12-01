@@ -194,7 +194,7 @@ test_install_pulls_its_image_and_waits_for_a_model_without_a_container() {
   assert_not_contains "$(cat "$TMP/docker")" " up -d"
   assert_eq "$(cat "$d/installed")" "$(rt_pin VLLM_VERSION)"
   assert_eq "$(cat "$d/user")" "$(id -u):$(id -g)"
-  [[ $(rt_api_key vllm) =~ ^[0-9a-f]{64}$ ]] && [ -d "$d/hub" ] && [ -d "$d/cache" ] && [ ! -e "$d/gpu" ]
+  [[ $(rt_api_key vllm) =~ ^[0-9a-f]{64}$ ]] || return 1; [ -d "$d/hub" ] || return 1; [ -d "$d/cache" ] || return 1; [ ! -e "$d/gpu" ] || return 1
   assert_eq "$(stat -f %Lp "$d/etc/api-key" 2>/dev/null || stat -c %a "$d/etc/api-key")" 600
   assert_eq "$(rt_state vllm)" waiting
   assert_contains "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["message"])' "$(rt_job_file)")" "It serves one model at a time: download one to it"

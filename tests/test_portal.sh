@@ -786,7 +786,7 @@ test_compose_renders_the_portals_docs_context_only_with_the_overlay() {
   local b
   b="$(DEVOS_ADE_COMPOSE_CONTEXTS=1 _build)"
   assert_contains "$b" "\"additional_contexts\": {\"repo\": \"$STACK_DIR\"}"
-  assert_contains "$b" "\"context\": \"$STACK_DIR/portal\"" && assert_contains "$b" '"target": "runtime"'
+  assert_contains "$b" "\"context\": \"$STACK_DIR/portal\"" || return 1; assert_contains "$b" '"target": "runtime"' || return 1
   b="$(DEVOS_ADE_COMPOSE_CONTEXTS=0 _build)"
   assert_not_contains "$b" "additional_contexts"
   assert_contains "$b" '"target": "runtime"'

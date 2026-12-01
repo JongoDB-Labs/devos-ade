@@ -77,8 +77,8 @@ test_a_file_s_size_is_a_number_even_when_it_cannot_be_read() {
 }
 
 test_the_pins_are_a_version_and_a_sha256_and_linux_pins_the_same_version_by_digest() {
-  [[ $(rt_pin OLLAMA_VERSION) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-  [[ $(rt_pin OLLAMA_SHA256_DARWIN) =~ ^[0-9a-f]{64}$ ]]
+  [[ $(rt_pin OLLAMA_VERSION) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  [[ $(rt_pin OLLAMA_SHA256_DARWIN) =~ ^[0-9a-f]{64}$ ]] || return 1
   grep -Eq '^    image: ollama/ollama:[0-9.]+@sha256:[0-9a-f]{64}$' "$STACK_DIR/compose.yaml"
   uname() { case "${1:-}" in -s) echo Linux ;; *) command uname "$@" ;; esac; }
   assert_eq "$(rt_pinned_version ollama)" "$(rt_pin OLLAMA_VERSION)"
@@ -450,7 +450,7 @@ test_local_runtime_sends_downloads_to_the_one_named() {
   printf 'LOCAL_RUNTIME=ollama\n' > "$ENV_FILE"
   assert_eq "$(local_runtime)" none
   assert_contains "$(local_how_text)" "Downloads go to Ollama (Settings › Local models › Runtimes), which is not running: install it"
-  _sv_local_runtime "" && _sv_local_runtime auto && _sv_local_runtime ollama
+  _sv_local_runtime "" || return 1; _sv_local_runtime auto || return 1; _sv_local_runtime ollama || return 1
   ! _sv_local_runtime localai 2>/dev/null && ! _sv_local_runtime 'ollama;x' 2>/dev/null
 }
 

@@ -103,15 +103,15 @@ WEBSEARCH_SEARXNG_URL=https://search.example.org
 test_validators() {
   for v in '' auto off agentcore tavily brave perplexity searxng builtin; do valid_websearch_backend "$v" || { echo "refused: $v" >&2; return 1; }; done
   for v in google AUTO 'tavily,brave' ' off' Builtin; do ! valid_websearch_backend "$v" || { echo "taken: $v" >&2; return 1; }; done
-  valid_websearch_gateway "" && valid_websearch_gateway "$GW"
+  valid_websearch_gateway "" || return 1; valid_websearch_gateway "$GW" || return 1
   for v in "${GW/https/http}" "$GW/x" 'https://evil.example/mcp' "${GW%/mcp}.evil.example/mcp" 'https://a.gateway.bedrock-agentcore.us-east-1.amazonaws.com.evil.example/mcp'; do
     ! valid_websearch_gateway "$v" || { echo "taken: $v" >&2; return 1; }
   done
-  valid_websearch_key "" && valid_websearch_key "$KEY"
+  valid_websearch_key "" || return 1; valid_websearch_key "$KEY" || return 1
   for v in short 'a b c d e f g h i j' "$KEY\"" "$(printf 'x%.0s' $(seq 1 257))"; do ! valid_websearch_key "$v" || { echo "taken: $v" >&2; return 1; }; done
   . "$STACK_DIR/lib/settings.sh"
-  setting_validate WEBSEARCH_BACKEND off && setting_validate WEBSEARCH_AGENTCORE_GATEWAY "$GW" && setting_validate WEBSEARCH_TAVILY_API_KEY "$KEY"
-  setting_validate WEBSEARCH_BACKEND builtin && setting_validate WEBSEARCH_SEARXNG_BUILTIN off && setting_validate WEBSEARCH_SEARXNG_BUILTIN on
+  setting_validate WEBSEARCH_BACKEND off || return 1; setting_validate WEBSEARCH_AGENTCORE_GATEWAY "$GW" || return 1; setting_validate WEBSEARCH_TAVILY_API_KEY "$KEY" || return 1
+  setting_validate WEBSEARCH_BACKEND builtin || return 1; setting_validate WEBSEARCH_SEARXNG_BUILTIN off || return 1; setting_validate WEBSEARCH_SEARXNG_BUILTIN on || return 1
   ! setting_validate WEBSEARCH_SEARXNG_BUILTIN true || return 1
   assert_contains "$SV_ERR" "must be on or off"
   ! setting_validate WEBSEARCH_AGENTCORE_GATEWAY https://evil.example/mcp || return 1

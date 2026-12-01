@@ -140,7 +140,7 @@ test_the_pins_are_a_version_a_sha512_and_a_size_bumped_by_hand() {
   v="$(sed -n 's/^ARG LMSTUDIO_VERSION=//p' "$STACK_DIR/catalog/runtimes.pins")"
   s="$(sed -n 's/^ARG LMSTUDIO_SHA512_MACOS_ARM64=//p' "$STACK_DIR/catalog/runtimes.pins")"
   b="$(sed -n 's/^ARG LMSTUDIO_BYTES_MACOS_ARM64=//p' "$STACK_DIR/catalog/runtimes.pins")"
-  [[ $v =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?$ ]] && [[ $s =~ ^[0-9a-f]{128}$ ]] && [[ $b =~ ^[0-9]+$ ]] && [ "$b" -gt 100000000 ]
+  [[ $v =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?$ ]] || return 1; [[ $s =~ ^[0-9a-f]{128}$ ]] || return 1; [[ $b =~ ^[0-9]+$ ]] || return 1; [ "$b" -gt 100000000 ] || return 1
   assert_eq "$(rt_pinned_version lmstudio)" "$v"
   assert_contains "$(cat "$STACK_DIR/bin/bump-core-services")" "LM Studio (LMSTUDIO_*)"
 }
@@ -331,7 +331,7 @@ test_the_agent_runs_llmster_its_server_on_a_port_of_its_own_and_the_gate_in_fron
   _wait_for '[ -s "$TMP/lms.args" ] && [ -s "$TMP/llmster.ran" ]' || { kill "$ap"; return 1; }
   # LM Studio's server: 127.0.0.1, a port of its own (never the gate's), lms pointed at this llmster alone
   bp="$(sed -n 's/^server start --port \([0-9]*\) --bind 127\.0\.0\.1|.*/\1/p' "$TMP/lms.args")"
-  [[ $bp =~ ^[0-9]+$ ]] && [ "$bp" != "$port" ]
+  [[ $bp =~ ^[0-9]+$ ]] || return 1; [ "$bp" != "$port" ] || return 1
   assert_eq "$(cut -d'|' -f2 "$TMP/lms.args")" "$h/.lmstudio/.internal/http-server.json"
   lp="$(cut -d'|' -f1 "$TMP/llmster.ran")"
   assert_eq "$(cut -d'|' -f2- "$TMP/llmster.ran")" ".|$v"
@@ -339,7 +339,7 @@ test_the_agent_runs_llmster_its_server_on_a_port_of_its_own_and_the_gate_in_fron
   _wait_for '[ "$("$BN_REAL_CURL" -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$port/v1/models")" = 401 ]' || { kill "$ap"; return 1; }
   assert_eq "$("$BN_REAL_CURL" -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$k")" "http://127.0.0.1:$port/v1/models")" 502
   assert_contains "$(cat "$TMP/agent.out")" "lmstudio-agent: LM Studio's server on 127.0.0.1:$bp, its gate on 127.0.0.1:$port"
-  kill -0 "$ap" && kill -0 "$lp"
+  kill -0 "$ap" || return 1; kill -0 "$lp" || return 1
   # launchd's stop: the agent ends, and llmster and the gate with it
   kill -TERM "$ap"; wait "$ap" || { kill "$lp" 2>/dev/null; return 1; }
   _wait_for '! kill -0 "$lp" 2>/dev/null'

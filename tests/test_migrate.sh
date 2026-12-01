@@ -908,7 +908,7 @@ test_a_move_that_was_killed_says_the_step_and_volume_it_stopped_at() {
 test_the_deletes_come_from_a_recorded_list_after_the_checks_are_on_disk_and_a_failed_one_stays_on_it() {
   _mg_env; _mg_pg_setup; _mg_run 2>/dev/null; mg_init
   [ "$(mg_get del.n)" -ge 4 ] || { echo "no delete list at copy time" >&2; return 1; }              # volumes and image tags
-  grep -q "^del\.[0-9]*=volume|[0-9]*|${OLDP}_pgdata$" "$(mg_marker)" && grep -q "^del\.[0-9]*=image|0|$OLDP/portal:local$" "$(mg_marker)"
+  grep -q "^del\.[0-9]*=volume|[0-9]*|${OLDP}_pgdata$" "$(mg_marker)" || return 1; grep -q "^del\.[0-9]*=image|0|$OLDP/portal:local$" "$(mg_marker)" || return 1
   printf 'd1 %s postgres\n' "$NEWP" >> "$DK/containers"
   printf '%s_owui\n' "$OLDP" > "$DK/rmfail"                                                   # one volume cannot be removed
   migrate_update_finish > "$TMP/out" 2>&1
@@ -981,7 +981,7 @@ test_files_the_rewrite_cannot_read_that_still_name_the_old_folder_are_listed_and
   python3 -I -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("create table s(id integer, cwd text)"); c.execute("insert into s values (1, ?)", (sys.argv[2]+"/work",)); c.execute("insert into s values (2, ?)", (sys.argv[2]+"-other/work",)); c.commit()' "$INST/.state/code/sessions.db" "$INST"
   _mg_run > "$TMP/out" 2>&1
   assert_contains "$(cat "$TMP/out")" "too big, binary or not rewritable"; assert_eq "$(_get paths_left_behind)" 2
-  grep -q "big.log" "$NEW/.state/migrate/paths-left-behind.txt" && grep -q "blob.dat" "$NEW/.state/migrate/paths-left-behind.txt"
+  grep -q "big.log" "$NEW/.state/migrate/paths-left-behind.txt" || return 1; grep -q "blob.dat" "$NEW/.state/migrate/paths-left-behind.txt" || return 1
   assert_eq "$(python3 -I -c 'import sqlite3,sys; print(";".join(r[0] for r in sqlite3.connect(sys.argv[1]).execute("select cwd from s order by id")))' "$NEW/.state/code/sessions.db")" "$NEW/work;$INST-other/work"
 }
 

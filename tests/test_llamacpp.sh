@@ -96,9 +96,9 @@ json.dump({"id": "org/M-GGUF", "sha": sha, "siblings": sib}, open(os.path.join(r
 # --- the pins, and the container on Linux ---
 
 test_the_pins_name_one_build_for_the_mac_archives_and_the_linux_images() {
-  [[ $(rt_pin LLAMACPP_VERSION) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  [[ $(rt_pin LLAMACPP_VERSION) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   local b; b="$(rt_pin LLAMACPP_BUILD)"; [[ $b =~ ^b[0-9]+$ ]]
-  [[ $(rt_pin LLAMACPP_SHA256_MACOS_ARM64) =~ ^[0-9a-f]{64}$ ]] && [[ $(rt_pin LLAMACPP_SHA256_MACOS_X64) =~ ^[0-9a-f]{64}$ ]]
+  [[ $(rt_pin LLAMACPP_SHA256_MACOS_ARM64) =~ ^[0-9a-f]{64}$ ]] || return 1; [[ $(rt_pin LLAMACPP_SHA256_MACOS_X64) =~ ^[0-9a-f]{64}$ ]] || return 1
   grep -Eq "^    image: ghcr.io/ggml-org/llama.cpp:server-$b@sha256:[0-9a-f]{64}\$" "$STACK_DIR/compose.yaml"
   grep -Eq "^    image: ghcr.io/ggml-org/llama.cpp:server-cuda-$b@sha256:[0-9a-f]{64}\$" "$STACK_DIR/compose.llamacpp-gpu.yaml"
   uname() { case "${1:-}" in -s) echo Linux ;; *) command uname "$@" ;; esac; }
@@ -326,7 +326,7 @@ test_the_check_refuses_a_gated_model_a_missing_quantization_and_a_split_one_miss
   assert_eq "${v%$'\t'*}" "$(printf 'sha %s\tQ8_0/M-Q8_0-00001-of-00003.gguf' "$SHA_A")"
   assert_eq "${v##*$'\t'}" 9000
   assert_eq "$(cut -f1 "$TMP/man" | tr '\n' ' ')" "Q8_0/M-Q8_0-00001-of-00003.gguf Q8_0/M-Q8_0-00002-of-00003.gguf Q8_0/M-Q8_0-00003-of-00003.gguf "
-  [[ $(cut -f3 "$TMP/man" | head -n 1) =~ ^[0-9a-f]{64}$ ]]
+  [[ $(cut -f3 "$TMP/man" | head -n 1) =~ ^[0-9a-f]{64}$ ]] || return 1
   v="$(_local_gguf_vet org/M-GGUF Q4_K_M "$TMP/man")"
   assert_eq "$(cut -f1 "$TMP/man")" M-Q4_K_M.gguf
   kill "$HUB_PID"
@@ -387,7 +387,7 @@ test_on_linux_it_is_a_profile_container_run_as_you_and_stop_stops_it() {
   assert_contains "$(cat "$TMP/docker")" " pull -q llamacpp"
   assert_contains "$(cat "$TMP/docker")" " up -d llamacpp"
   assert_eq "$(cat "$d/user")" "$(id -u):$(id -g)"
-  [[ $(rt_llamacpp_key) =~ ^[0-9a-f]{64}$ ]] && [ -d "$d/hub" ] && [ ! -e "$d/gpu" ]
+  [[ $(rt_llamacpp_key) =~ ^[0-9a-f]{64}$ ]] || return 1; [ -d "$d/hub" ] || return 1; [ ! -e "$d/gpu" ] || return 1
   assert_eq "$(rt_state llamacpp)" running
   assert_eq "$(rt_kind llamacpp)" container
   assert_eq "$(rt_address llamacpp)" "llamacpp:8080 (the model gateway's network only)"

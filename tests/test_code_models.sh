@@ -213,7 +213,7 @@ test_validators_for_the_settings() {
   for v in '' claude-big or/google/gemma-4-31b-it:free; do valid_code_model "$v" || { echo "refused: $v" >&2; return 1; }; done
   for v in '-x' 'a b' 'a,b' "$(printf 'x%.0s' $(seq 1 129))"; do ! valid_code_model "$v" || { echo "taken: $v" >&2; return 1; }; done
   . "$STACK_DIR/lib/settings.sh"
-  setting_validate CODE_MODELS 'anthropic' && setting_validate CODE_DEFAULT_MODEL 'or/x/y:free'
+  setting_validate CODE_MODELS 'anthropic' || return 1; setting_validate CODE_DEFAULT_MODEL 'or/x/y:free' || return 1
   ! setting_validate CODE_MODELS 'a b' || return 1
   assert_contains "$SV_ERR" "CODE_MODELS must be all, anthropic or a comma list of model ids"
 }
