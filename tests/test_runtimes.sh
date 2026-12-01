@@ -395,26 +395,31 @@ test_on_linux_the_row_counts_how_often_docker_started_its_container_again() {
   _rt_env
   FAKE_OS=Linux
   mkdir -p "$(rt_dir ollama)"; echo 0.40.11 > "$(rt_dir ollama)/installed"; echo 0.40.11 > "$TMP/up"
-  # Docker: this project's Ollama container, running; TMP/restarts is how often Docker started it again (a crash, say)
+  # Docker: this project's Ollama container in compose's state TMP/state; TMP/restarts is how often Docker started it
+  # again (a crash, say); TMP/gone: Docker lists no container of it
   docker() {
     case "$*" in
-      compose\ *" ps -a --format {{.State}} ollama") echo running ;;
-      "ps -aq --filter label=com.docker.compose.project=$(project_name) --filter label=com.docker.compose.service=ollama") echo 0123456789ab ;;
+      compose\ *" ps -a --format {{.State}} ollama") cat "$TMP/state" ;;
+      "ps -aq --filter label=com.docker.compose.project=$(project_name) --filter label=com.docker.compose.service=ollama") [ -f "$TMP/gone" ] || echo 0123456789ab ;;
       "inspect -f {{.RestartCount}} 0123456789ab") cat "$TMP/restarts" ;;
     esac
   }
   _row() { python3 -I -c 'import json, sys
 r = [x for x in json.load(open(sys.argv[1]))["runtimes"] if x["id"] == "ollama"][0]
 print(r["state"], r["kind"], r["restarts"], r["last_exit"])' "$(rt_status_file)"; }
-  echo 0 > "$TMP/restarts"; rt_status_write
+  echo running > "$TMP/state"; echo 0 > "$TMP/restarts"; rt_status_write
   assert_eq "$(_row)" "running container 0 None"
   # (Home's row and Settings' then say it was started again; Docker keeps no exit code of the run before: none is made up)
   echo 2 > "$TMP/restarts"; rt_status_write
   assert_eq "$(_row)" "running container 2 None"
-  # (no container running: nothing to count, never a made-up 0)
-  docker() { case "$*" in compose\ *" ps -a --format {{.State}} ollama") echo exited ;; esac; }
-  rt_status_write
+  # (while Docker starts it again: counted too)
+  echo restarting > "$TMP/state"; echo 3 > "$TMP/restarts"; rt_status_write
+  assert_eq "$(_row)" "starting container 3 None"
+  # (stopped: no count, though its container still has one; and none Docker cannot find: never a made-up 0)
+  echo exited > "$TMP/state"; rt_status_write
   assert_eq "$(_row)" "stopped container None None"
+  echo running > "$TMP/state"; : > "$TMP/gone"; rt_status_write
+  assert_eq "$(_row)" "running container None None"
 }
 
 # --- where downloads go ---

@@ -1377,8 +1377,8 @@ _rt_status_one() {
     restarts="$(_rt_agent_field "$id" runs | tr -cd '0-9')"; [ -z "$restarts" ] || restarts=$((restarts - 1))
     code="$(_rt_agent_field "$id" "last exit code" | tr -cd '0-9')"
   elif rt_installed "$id" && [ "$(rt_kind "$id")" = container ]; then
-    # (Docker's count since the container was made. Docker keeps no exit code of the run before once it runs again: none
-    # is given)
+    # (Docker's count since it made this container: one made again, by an update or a changed setting, starts at 0.
+    # Docker keeps no exit code of the run before once it runs again: none is given)
     case "$st" in running | starting) restarts="$(_rt_container_restarts "$id")" ;; esac
   fi
   printf '{"id":"%s","name":%s,"state":"%s","managed":%s,"kind":"%s","version":%s,"pinned":%s,"address":"%s","loaded":[%s],"memory_bytes":%s,"gpu_bytes":%s,"restarts":%s,"last_exit":%s,"size":%s,"why_not":%s}' \
