@@ -17,10 +17,15 @@
 #   6  the log Settings shows, the portal's copy and a failed start's hint never have the key, a line with it written to
 #      its log too (and whether vLLM's own log printed it)
 #   7  it reaches nothing outside its network (huggingface.co, from inside its container)
+#   7b another download switches it, in a new container; the model before stays downloaded, not served
+#   7c Serve on that one switches back without fetching its files again
+#   7d a model it cannot load (an image classifier) fails to start, saying why, and stays downloaded; it serves the one
+#      before again
+#   7e Remove of the two it does not serve deletes their files; it goes on serving the first, in the same container
 #   8  Remove stops it and deletes the model's files: it waits for a model again
 #   9  Uninstall deletes its folder and its image
 # What the host needs: Linux, Docker with Compose, x86-64 with AVX2 (or Docker's NVIDIA runtime), about 2 GB of disk for
-# the CPU image (9 GB for the CUDA one) and 300 MB for the model, 6 GB of free memory (vLLM keeps 4 GB for its cache on a
+# the CPU image (9 GB for the CUDA one) and 600 MB for the models, 6 GB of free memory (vLLM keeps 4 GB for its cache on a
 # CPU), outbound access to Docker Hub and huggingface.co. No AWS, no Claude model, nothing on Opus. It makes a Docker
 # network: never run it while another end-to-end run uses this Docker (a browser check fails on a network change).
 #   --repo ORG/NAME   another small safetensors model (default HuggingFaceTB/SmolLM2-135M-Instruct)
@@ -36,7 +41,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:?--repo ORG/NAME}"; shift 2 ;;
     --keep-image) KEEP_IMAGE=1; shift ;;
     --out) OUT="${2:?--out DIR}"; shift 2 ;;
-    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (tests/e2e/vllm-linux.sh --help)" >&2; exit 2 ;;
   esac
 done
@@ -207,6 +212,50 @@ try:
 except OSError as e:
     print("refused: %s" % e.__class__.__name__)' 2>&1)"
 case "$OUTSIDE" in refused:*) ok "7 from its container huggingface.co is not reachable ($OUTSIDE)" ;; *) fail "7 from its container: $OUTSIDE" ;; esac
+
+# --- another model, Serve, and one vLLM cannot load (0.44.0, JON-859) ---
+# Another download switches vLLM to it, the model before staying downloaded; Serve on that one (Settings' Serve is that
+# download again) switches back without fetching its files again; a model vLLM cannot load (an image classifier: it has
+# a config.json and safetensors weights, so the check before the download takes it) fails to start, stays downloaded for
+# Remove, and vLLM serves the one before again. Then the two are removed: vLLM goes on serving the first, untouched.
+REPO2=HuggingFaceTB/SmolLM2-135M; REPO3=microsoft/resnet-18
+SNAP1="$D/hub/models--${REPO//\//--}"; SNAP2="$D/hub/models--${REPO2//\//--}"; SNAP3="$D/hub/models--${REPO3//\//--}"
+SHA1="$(cut -f3 "$D/serving" 2>/dev/null)"
+job_msg() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("message", ""))' "$(local_job_file)" 2>/dev/null || true; }
+lists() { local a; a="$(vllm_ask /v1/models "$K")"; [ "$(printf '%s\n' "$a" | head -n 1)" = 200 ] && printf '%s' "$a" | grep -F "\"$1\"" >/dev/null; }
+say "downloading $REPO2: vLLM switches to it"
+T0="$(date +%s)"
+( LOCAL_POLL_S=2 local_pull "$REPO2" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/pull2.log" 2>&1; R=$?
+C2="$(_RT_PROFILE=vllm dc ps -q vllm)"; M="$(job_msg)"
+if [ "$R" = 0 ] && [ "$(rt_vllm_serving)" = "$REPO2" ] && [ -n "$C2" ] && [ "$C2" != "$C" ] && lists "$REPO2" \
+   && [ -n "$SHA1" ] && [ -f "$SNAP1/snapshots/$SHA1/config.json" ] && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO2" ] \
+   && printf '%s' "$M" | grep -F "$REPO stays downloaded, not served (Serve switches back)" >/dev/null; then
+  ok "7b another download switched vLLM to $REPO2 in $(($(date +%s) - T0)) s, a new container; $REPO stays downloaded, not served"
+else fail "7b after downloading $REPO2: exit $R, serving '$(rt_vllm_serving)', container $([ "$C2" != "$C" ] && echo new || echo same), $REPO's files $([ -f "$SNAP1/snapshots/$SHA1/config.json" ] && echo kept || echo gone), LOCAL_MODELS '$(get_env LOCAL_MODELS)', '$M' $(tail -n 2 "$WORK/pull2.log" | tr '\n' ' ')"; fi
+B1="$(find "$SNAP1/blobs" -type f -printf '%i %s %T@ %f\n' 2>/dev/null | sort)"
+say "Serve $REPO: back to it, its files not fetched again"
+T0="$(date +%s)"
+( LOCAL_POLL_S=2 local_pull "$REPO" safetensors --tools no --params-m 135 --context 8192 --license apache-2.0 ) > "$WORK/serve.log" 2>&1; R=$?
+B2="$(find "$SNAP1/blobs" -type f -printf '%i %s %T@ %f\n' 2>/dev/null | sort)"
+if [ "$R" = 0 ] && [ "$(rt_vllm_serving)" = "$REPO" ] && lists "$REPO" && [ -n "$B1" ] && [ "$B1" = "$B2" ] \
+   && [ -f "$SNAP2/snapshots/$(ls "$SNAP2/snapshots" 2>/dev/null | head -n 1)/config.json" ] && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO" ]; then
+  ok "7c Serve switched back to $REPO in $(($(date +%s) - T0)) s without fetching it again (its $(printf '%s\n' "$B1" | wc -l) files untouched); $REPO2 stays downloaded"
+else fail "7c after Serve on $REPO: exit $R, serving '$(rt_vllm_serving)', its files $([ "$B1" = "$B2" ] && echo untouched || echo 'written again'), $REPO2's files $([ -d "$SNAP2" ] && echo kept || echo gone), LOCAL_MODELS '$(get_env LOCAL_MODELS)' $(tail -n 2 "$WORK/serve.log" | tr '\n' ' ')"; fi
+say "downloading $REPO3, which vLLM cannot load"
+( LOCAL_POLL_S=2 local_pull "$REPO3" safetensors --tools no --license apache-2.0 ) > "$WORK/pull3.log" 2>&1; R=$?
+M="$(job_msg)"
+for _ in $(seq 1 120); do lists "$REPO" && break; sleep 5; done   # (the one before loads again in the background)
+if [ "$R" != 0 ] && printf '%s' "$M" | grep -F "Downloaded, but vLLM could not serve it (" >/dev/null \
+   && printf '%s' "$M" | grep -F "It stays downloaded (Remove deletes it); vLLM serves $REPO again." >/dev/null \
+   && [ -d "$SNAP3" ] && [ "$(rt_vllm_serving)" = "$REPO" ] && lists "$REPO" && [ "$(get_env LOCAL_MODELS)" = "vllm:$REPO" ]; then
+  ok "7d $REPO3 (an image classifier) did not start, saying why ($(printf '%s' "$M" | sed 's/^Downloaded, but vLLM could not serve it (//' | cut -c1-120)…); it stays downloaded, and vLLM serves $REPO again"
+else fail "7d after downloading $REPO3: exit $R, '$M', its files $([ -d "$SNAP3" ] && echo kept || echo gone), serving '$(rt_vllm_serving)', LOCAL_MODELS '$(get_env LOCAL_MODELS)' $(tail -n 2 "$WORK/pull3.log" | tr '\n' ' ')"; fi
+C4="$(_RT_PROFILE=vllm dc ps -q vllm)"
+( local_rm "$REPO2" safetensors && local_rm "$REPO3" safetensors ) > "$WORK/rm23.log" 2>&1; R=$?
+if [ "$R" = 0 ] && [ ! -e "$SNAP2" ] && [ ! -e "$SNAP3" ] && [ -d "$SNAP1" ] && [ "$(rt_vllm_serving)" = "$REPO" ] && [ -n "$C4" ] \
+   && [ "$(_RT_PROFILE=vllm dc ps -q vllm)" = "$C4" ] && lists "$REPO"; then
+  ok "7e Remove deleted $REPO2 and $REPO3, not served; vLLM goes on serving $REPO in the same container"
+else fail "7e after removing $REPO2 and $REPO3: exit $R, their files $([ -e "$SNAP2" ] || [ -e "$SNAP3" ] && echo left || echo gone), serving '$(rt_vllm_serving)', container $([ "$(_RT_PROFILE=vllm dc ps -q vllm)" = "$C4" ] && echo same || echo changed) $(tail -n 2 "$WORK/rm23.log" | tr '\n' ' ')"; fi
 
 # --- Remove, Uninstall ---
 say "removing it"
