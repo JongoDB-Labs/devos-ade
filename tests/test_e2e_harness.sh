@@ -1614,3 +1614,38 @@ test_localgit_new_token_gives_up_after_its_tries_with_nothing() {
   rc=0; tok="$(new_token mint admin 2>/dev/null)" || rc=$?
   assert_eq "[$tok] $rc $(wc -l < "$S/calls" | tr -d ' ')" "[] 1 4"
 }
+
+# http/api-write-doors (tests/e2e/browser/checks_http.py API_WRITES) lists every state-changing route of the portal's
+# API, each with whether it keeps the Origin door: a new route joins the live check, a removed one leaves it (JON-859)
+test_e2e_api_write_doors_lists_every_state_changing_route_of_the_portal() {
+  command -v python3 >/dev/null 2>&1 || { echo "no python3" >&2; return 77; }
+  cat > "$TMP/doors.py" <<'PY'
+import ast, pathlib, sys
+sys.dont_write_bytecode = True
+root = pathlib.Path(sys.argv[1])
+
+def check(cond, what):
+    if not cond:
+        sys.exit(f"FAIL: {what}")
+
+routes = {}
+for f in sorted((root / "portal/portal").glob("*.py")):
+    for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "Route":
+            path = ast.literal_eval(n.args[0])
+            methods = next((ast.literal_eval(k.value) for k in n.keywords if k.arg == "methods"), ["GET"])
+            for m in methods:
+                if m in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/"):
+                    routes[(m, path)] = f"{f.name}:{n.lineno}"
+check(len(routes) >= 20, f"the portal's state-changing routes were not found ({len(routes)})")
+text = (root / "tests/e2e/browser/checks_http.py").read_text(encoding="utf-8")
+listed = next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(text))
+              if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "API_WRITES" for t in n.targets))
+check(all(isinstance(v, bool) for v in listed.values()), "API_WRITES: each route's value is whether it keeps the Origin door")
+missing = sorted(set(routes) - set(listed))
+gone = sorted(set(listed) - set(routes))
+check(not missing, "not in API_WRITES (tests/e2e/browser/checks_http.py): " + ", ".join(f"{m} {p} ({routes[(m, p)]})" for m, p in missing))
+check(not gone, "API_WRITES lists what the portal no longer has: " + ", ".join(f"{m} {p}" for m, p in gone))
+PY
+  python3 -I "$TMP/doors.py" "$STACK_DIR"
+}

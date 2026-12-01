@@ -354,6 +354,74 @@ def admin_request(ctx):
     return "no/foreign/app Origin 403, bad JSON/action 400, oversize 413, no helper 503 (with the ./stack hint)"
 
 
+# Every route of the portal's API that changes, starts, stops or hands on something (portal/portal/app.py and
+# settings_api.py), and whether it keeps the Origin door too: all of them refuse a request with no session (401) or
+# without X-Requested-With (400), and all but four refuse another site's Origin or an app's (403). Chat's rename, archive
+# and delete and the layout save keep the first two only: a browser cannot send the header from another origin without
+# a preflight the portal never answers. Every refusal comes before the body is read, so nothing here changes anything.
+# tests/test_e2e_harness.sh keeps this list the same as the portal's routes, so a new route joins it (JON-859).
+API_WRITES = {
+    ("POST", "/api/admin/request"): True,
+    ("POST", "/api/chat-handoff"): True,
+    ("POST", "/api/chats/{cid}/archive"): False,
+    ("POST", "/api/chats/{cid}/delete"): False,
+    ("POST", "/api/chats/{cid}/rename"): False,
+    ("POST", "/api/code-export"): True,
+    ("POST", "/api/local-models/change"): True,
+    ("POST", "/api/local-models/discover"): True,
+    ("POST", "/api/local-models/probe"): True,
+    ("POST", "/api/local-models/runtime"): True,
+    ("POST", "/api/local-models/runtime-stop"): True,
+    ("POST", "/api/local-models/server"): True,
+    ("POST", "/api/local-models/stop"): True,
+    ("POST", "/api/models/browse/plan"): True,
+    ("POST", "/api/models/try"): True,
+    ("POST", "/api/settings/action"): True,
+    ("POST", "/api/settings/apply"): True,
+    ("POST", "/api/settings/check-key"): True,
+    ("POST", "/api/settings/project"): True,
+    ("POST", "/api/settings/reveal"): True,
+    ("POST", "/api/settings/sessions"): True,
+    ("POST", "/api/settings/signout-others"): True,
+    ("POST", "/api/settings/subscriptions"): True,
+    ("POST", "/api/terminal/launch"): True,
+    ("PUT", "/api/ui/layout"): False,
+    ("POST", "/api/update/check"): True,
+}
+
+
+@check("http", "api-write-doors")
+def api_write_doors(ctx):
+    s = ctx.session()
+    body = "{}"
+    json_h = {"Content-Type": "application/json"}
+    bad = []
+
+    def ask(method, path, headers, cookie, want, error=None):
+        r = http(method, None, path, headers, body, cookie=cookie)
+        got = None
+        if error is not None:
+            try:
+                got = r.json().get("error")
+            except (ValueError, AttributeError):
+                got = r.text[:80]
+        if r.status != want or (error is not None and got != error):
+            bad.append(f"{method} {path}: {r.status} {got or r.text[:80]!r} (want {want}{f' {error!r}' if error else ''})")
+
+    origins = 0
+    for (method, route), keeps_origin in API_WRITES.items():
+        path = route.replace("{cid}", "e2e-door")
+        ask(method, path, {**API, **json_h, "Origin": origin()}, None, 401)
+        ask(method, path, {**json_h, "Origin": origin()}, s, 400, "missing X-Requested-With")
+        if keeps_origin:
+            origins += 1
+            for other in ("http://evil.example", origin("chat")):
+                ask(method, path, {**API, **json_h, "Origin": other}, s, 403, "cross-site request refused")
+    expect(not bad, f"{len(bad)} door(s) open or answering otherwise: " + "; ".join(bad[:6]) + (" …" if len(bad) > 6 else ""))
+    return (f"{len(API_WRITES)} routes: no session 401, no X-Requested-With 400; {origins} of them refuse another site's "
+            "and an app's Origin (403)")
+
+
 @check("http", "security-headers-per-host")
 def headers(ctx):
     s = ctx.session()
