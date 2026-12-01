@@ -1154,14 +1154,14 @@ print(*((r[0].get(k) for k in ("state", "managed", "version")) if r else ["none"
     img="$([ -z "$img" ] || docker inspect -f '{{.Image}}' "$img" 2>/dev/null)"
     if [ -z "$img" ]; then record cli bedrock-profiles FAIL 0 "no LiteLLM container of $PROJECT to take its image from"
     else
-      timeout 400 docker run --rm --network none --entrypoint python \
+      rc=0; timeout 420 docker run --rm --network none --entrypoint python \
         -v "$HERE/fake-bedrock.py:/e2e/fake-bedrock.py:ro" -v "$STACK/lib/model_browser_bedrock.py:/e2e/model_browser_bedrock.py:ro" \
-        "$img" -I /e2e/fake-bedrock.py run /e2e/model_browser_bedrock.py us-east-1 > "$fb/runs.jsonl" 2> "$fb/stderr.log"
+        "$img" -I /e2e/fake-bedrock.py run /e2e/model_browser_bedrock.py us-east-1 > "$fb/runs.jsonl" 2> "$fb/stderr.log" || rc=$?
       python3 -I "$HERE/fake-bedrock.py" check "$fb/runs.jsonl" > "$fb/verdicts.tsv" 2>> "$fb/stderr.log"
       for m in listed unlisted sealed; do
         v="$(awk -F '\t' -v m="$m" '$2 == m { print $1 "\t" $3 }' "$fb/verdicts.tsv")"
         case "$v" in PASS$'\t'*) record cli "bedrock-profiles-$m" PASS "$(( $(now) - t0 ))" "${v#PASS$'\t'}" ;;
-          *) record cli "bedrock-profiles-$m" FAIL "$(( $(now) - t0 ))" "${v#FAIL$'\t'}${v:+ }(runs $fb/runs.jsonl, log $fb/stderr.log)" ;; esac
+          *) record cli "bedrock-profiles-$m" FAIL "$(( $(now) - t0 ))" "${v#FAIL$'\t'}${v:+ }(docker run: exit $rc$([ "$rc" != 124 ] || echo ', its 420 s were up'); runs $fb/runs.jsonl, log $fb/stderr.log)" ;; esac
       done
     fi
   fi
