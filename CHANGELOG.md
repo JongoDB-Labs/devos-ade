@@ -6,6 +6,29 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.12] - 2026-12-01
+
+### Fixed
+
+- **A setting saved in Settings no longer makes the next Update now redo setup.** Settings applies a change at once,
+  but the update compared the settings with the ones the last setup saw. So after any saved setting, the next Update
+  now ran every setup step that reads the settings again: the keys, voice, web search, the git server, the sign-in,
+  Chat's syncs and the smoke test. It also started the services one group at a time instead of all at once. On the
+  test host, that made an update take about 45 seconds instead of about 20. Now an update skips those steps for a
+  setting that Settings applied. A setting changed any other way, such as by editing .env by hand or saving while
+  DevOS ADE was stopped, still runs them, as before. The first Update now to this release runs them once more, because
+  the update now compares settings by checksum. The record keeps checksums only, never a value. (JON-1884)
+
+### Tests
+
+- The upgrade test hides its model the way Settings does. When it updates from a release that has this fix, it checks
+  that no step runs again for that setting. Until now it wrote the setting into .env directly, so every release's test
+  timed an update that ran those steps again. (JON-1884)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.11] - 2026-12-01
 
 ### Fixed
