@@ -6,6 +6,29 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.6] - 2026-12-01
+
+### Fixed
+
+- **A model vLLM cannot load still says which model vLLM serves again.** When vLLM cannot start a model you
+  downloaded to it, Settings says why, then which model it went back to. A long reason pushed that last part out of
+  the message (it has room for 300 characters). The reason now gives way at its start instead, so its last words and
+  the model vLLM serves both stay. (JON-1817)
+
+### Tests
+
+- **Long project names are now checked live in the Code page's Projects list.** At 1280 px and on a phone, a name
+  that fits stays whole while its folder gives way, and the longest name a project can have (80 characters) is cut
+  with "…" inside its row, its marks and menu still in it. Until now nothing checked this. (JON-859)
+- **Switching vLLM's model is now tried for real.** The vLLM run on Linux (`tests/e2e/vllm-linux.sh`, run by hand)
+  downloads a second model, and vLLM switches to it. Serve on the first switches back without downloading it again. A
+  model vLLM cannot load leaves the one before served, and removing the models it does not serve leaves it serving.
+  (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.5] - 2026-12-01
 
 ### Fixed
