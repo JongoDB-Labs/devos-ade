@@ -327,6 +327,23 @@ test_logs_are_printable_and_the_portal_gets_a_copy() {
   ! ( cmd_runtimes logs ../x ) 2>/dev/null
 }
 
+# why a start failed, for Activity and the job (JON-1803): the last three lines of its log on one line, and when that is
+# over 200 characters its end, where a runtime says what went wrong; long lines before it never push that line out
+test_a_failed_starts_reason_keeps_the_line_that_says_what_went_wrong() {
+  _rt_env
+  mkdir -p "$(rt_dir ollama)"
+  local a b h
+  a="$(printf 'a%.0s' $(seq 1 180))"; b="$(printf 'b%.0s' $(seq 1 180))"
+  printf 'time=1 level=INFO msg=%s\ntime=2 level=INFO msg=%s\nError: listen tcp 127.0.0.1:11434: bind: address already in use\n' "$a" "$b" > "$(rt_dir ollama)/server.log"
+  h="$(_rt_log_hint ollama)"
+  assert_contains "$h" "Error: listen tcp 127.0.0.1:11434: bind: address already in use"
+  case "$h" in ...*) ;; *) echo "no ... where the start was cut: $h" >&2; return 1 ;; esac
+  [ "${#h}" -le 200 ] || { echo "${#h} characters: $h" >&2; return 1; }
+  # a short log is shown whole, as it was
+  printf 'time=1 level=INFO msg=up\nError: no model\n' > "$(rt_dir ollama)/server.log"
+  assert_eq "$(_rt_log_hint ollama)" "time=1 level=INFO msg=up Error: no model"
+}
+
 # the models loaded now, from Ollama's /api/ps as it answers (each model's details are an object of their own, before
 # size_vram): name, size and the part in GPU memory; a name is printable, a broken answer is nothing
 test_the_models_loaded_are_read_with_their_gpu_memory() {

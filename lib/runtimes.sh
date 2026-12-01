@@ -1118,7 +1118,7 @@ rt_vllm_serve() {
     _RT_VLLM_HINT="$(_rt_log_hint vllm)"
     [ -n "$_RT_VLLM_HINT" ] || _RT_VLLM_HINT="it ended before it answered, saying nothing (./stack runtimes logs vllm)"
   else
-    _RT_VLLM_HINT="Docker could not start it: $(tail -n 2 "$d/up.log" | rt_key_redact | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | sed 's/ *$//' | cut -c1-200)"
+    _RT_VLLM_HINT="Docker could not start it: $(tail -n 2 "$d/up.log" | rt_key_redact | LC_ALL=C tr -cd ' -~\n' | tr '\n' ' ' | sed 's/ *$//' | _rt_hint_end)"
   fi
   if [ -n "$prev" ] && [ -s "$d/etc/serve.yaml.prev" ]; then   # (back to the one it served before: it loads in the background)
     mv -f "$d/etc/serve.yaml.prev" "$d/etc/serve.yaml"; mv -f "$d/serving.prev" "$d/serving"
@@ -1200,7 +1200,10 @@ _rt_start_now() {
   while [ "$n" -lt "$max" ]; do [ -z "$(_rt_version "$id")" ] || return 0; sleep 1; n=$((n + 1)); done
   return 1
 }
-_rt_log_hint() { rt_logs_text "$1" 3 | tr '\n' ' ' | sed 's/ *$//' | cut -c1-200; }
+_rt_log_hint() { rt_logs_text "$1" 3 | tr '\n' ' ' | sed 's/ *$//' | _rt_hint_end; }
+# _rt_hint_end -> its one line, or "..." and its last 197 characters when it is longer than 200: a runtime's last line
+# says what went wrong, and long lines before it must not push that out (JON-1803)
+_rt_hint_end() { awk '{ print (length($0) > 200 ? "..." substr($0, length($0) - 196) : $0) }'; }
 # _rt_vllm_starting SECONDS — the job's message while vLLM loads its model (rt_install, rt_start)
 _rt_vllm_starting() {
   local j; j="$(cat "$(rt_job_file)" 2>/dev/null || true)"
