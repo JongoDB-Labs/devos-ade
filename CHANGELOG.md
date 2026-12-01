@@ -6,6 +6,21 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.2] - 2026-12-01
+
+### Tests
+
+- **The layout check now measures the Code page's terminal panel at every width.** The page keeps the panel open or
+  closed separately for its desktop and tablet layouts, and below 1100 px it uses the tablet layout, in a desktop window
+  too. The check opened the panel only in the desktop layout, so in a desktop window 800 to 1080 px wide it was never
+  measured. It is now opened in each layout and closed again afterwards. A state that a resize ends at some width, so it
+  is not measured there, now fails the check, as a state it cannot reach already did. So does a layout the check
+  changed and could not put back. (JON-1744)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.1] - 2026-11-30
 
 ### Tests
