@@ -365,6 +365,9 @@ export interface AppState {
   projects: Project[];
   /** the notices of the projects the backend added by itself (the Projects tab: Added from the workspace) */
   projectsAdded: AddedNotice[];
+  /** the projects whose git init is on its way: it can wait up to 30 s for another git change (JON-1841), and their
+   *  Start git buttons say so meanwhile (JON-1865) */
+  gitIniting: string[];
   projectsError: string | null;
   /** projectsError's words from the sandbox, when it is in them: apart */
   projectsSaid?: SandboxWords | null;
@@ -436,6 +439,7 @@ export const store: Store<AppState> = createStore<AppState>({
   budgetNext: nextBudget(),
   projects: [{ ...WORKSPACE }],
   projectsAdded: [],
+  gitIniting: [],
   projectsError: null,
   project: WORKSPACE_ID,
   where: {},
@@ -2832,15 +2836,37 @@ export async function dismissAddedNotice(id: string): Promise<void> {
   set((s) => ({ ...s, projectsAdded: s.projectsAdded.filter((n) => n.id !== id) }));
   try { await api.dismissAdded(id); } catch (e) { toast(`Not dismissed: ${errText(e)}`, 'error'); void refreshProjects(); }
 }
-/** Start git here: `git init` in a project's folder that has none (the backend then keeps it on the local git server when the rules say so). */
+/** A project's git init on its way, marked (gitIniting) until fn is done: its buttons show it, and say so. Its promise
+ *  is kept (initOnWay), so that Connect a git repository asked meanwhile waits for it rather than sending another. */
+const initOnWay = new Map<string, Promise<unknown>>();
+function gitIniting<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  set((s) => ({ ...s, gitIniting: [...s.gitIniting.filter((x) => x !== id), id] }));
+  // (fn starts after its promise is kept, so it always finds it; only its own end takes it away)
+  const run: Promise<T> = Promise.resolve().then(fn).finally(() => {
+    if (initOnWay.get(id) === run) initOnWay.delete(id);
+    set((s) => ({ ...s, gitIniting: s.gitIniting.filter((x) => x !== id) }));
+  });
+  initOnWay.set(id, run);
+  return run;
+}
+/** Until no git init of this project is on its way (whoever started it; how it ended is said by whoever did). */
+async function initDone(id: string): Promise<void> {
+  for (let p = initOnWay.get(id); p; p = initOnWay.get(id)) await p.catch(() => undefined);
+}
+
+/** Start git here: `git init` in a project's folder that has none (the backend then keeps it on the local git server when the rules say so).
+ *  One at a time per project: a second click while one is on its way does nothing more. */
 export async function startGitHere(id: string): Promise<void> {
-  try {
-    await api.projectGitInit(id);
-    toast('A git repository now (git init).', 'ok');
-  } catch (e) {
-    if (!(e instanceof api.ApiError && e.status === 409)) toast(`git init: ${errText(e)}`, 'error');
-  }
-  await refreshProjects();
+  if (initOnWay.has(id)) return;
+  await gitIniting(id, async () => {
+    try {
+      await api.projectGitInit(id);
+      toast('A git repository now (git init).', 'ok');
+    } catch (e) {
+      if (!(e instanceof api.ApiError && e.status === 409)) toast(`git init: ${errText(e)}`, 'error');
+    }
+    await refreshProjects();
+  });
 }
 
 /** Remove from Code: the record goes (its sessions are shown where their folder is); `trash` with the folder named
@@ -2987,22 +3013,44 @@ export async function openProjectTerminal(id: string): Promise<void> {
 
 /** Connect a git repository: the project shown, its Git panel; a folder that is no repository yet becomes one (git
  *  init) first — then the remote's URL (and Git hosts) to add or change. */
+const connecting = new Set<string>();
 export async function connectGitRepo(id: string): Promise<void> {
   setProject(id);
   showGit();
-  await refreshGit(true);
-  // (the project's own folder: a repository around it or inside it, which the panel may be showing, is not this one)
-  if (get().git.found !== 'self' || !get().git.status?.repo) {
-    try {
-      await api.projectGitInit(id);
-      toast('A git repository now (git init): add its remote.', 'ok');
-    } catch (e) {
-      if (!(e instanceof api.ApiError && e.status === 409)) return toast(`git init: ${errText(e)}`, 'error');
-    }
+  // (asked again while this one is on its way: this one opens the remote's dialog)
+  if (connecting.has(id)) return;
+  connecting.add(id);
+  try {
+    // (a git init of this project on its way already — Start git here's —: the panel says so; this one goes on after it)
+    await initDone(id);
     await refreshGit(true);
-    void refreshProjects();
+    // (the project's own folder: a repository around it or inside it, which the panel may be showing, is not this one)
+    const none = () => get().git.found !== 'self' || !get().git.status?.repo;
+    if (none() && initOnWay.has(id)) {
+      await initDone(id);
+      await refreshGit(true);
+    }
+    if (none()) {
+      const failed = await gitIniting(id, async () => {
+        try {
+          await api.projectGitInit(id);
+          toast('A git repository now (git init): add its remote.', 'ok');
+        } catch (e) {
+          if (!(e instanceof api.ApiError && e.status === 409)) {
+            toast(`git init: ${errText(e)}`, 'error');
+            return true;
+          }
+        }
+        await refreshGit(true);
+        void refreshProjects();
+        return false;
+      });
+      if (failed) return;
+    }
+    if (get().git.status?.repo) openGitDialog('remote');
+  } finally {
+    connecting.delete(id);
   }
-  if (get().git.status?.repo) openGitDialog('remote');
 }
 
 // ---------------------------------------------------------------- files

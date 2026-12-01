@@ -8,13 +8,14 @@ import { useEffect, useState } from 'preact/hooks';
 import { useSel } from '../store';
 import { store, refreshProjects, removeProjectById, dismissAddedNotice, startGitHere, keepOnLocalGit, toast } from '../app';
 import { label } from '../text';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
 
 export const ADDED_POLL_MS = 30000;
 
 export function AddedProjects() {
   const projects = useSel(store, (s) => s.projects);
   const notices = useSel(store, (s) => s.projectsAdded);
+  const initing = useSel(store, (s) => s.gitIniting);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     const t = setInterval(() => { if (document.visibilityState !== 'hidden') void refreshProjects(); }, ADDED_POLL_MS);
@@ -50,7 +51,10 @@ export function AddedProjects() {
               </button>
             )}
             {!git && (
-              <button type="button" class="btn small" disabled={busy !== null} onClick={() => void run(n.id, () => startGitHere(n.id))} data-testid="added-git">Start git here</button>
+              <button type="button" class="btn small" disabled={busy !== null || initing.includes(n.id)} aria-busy={initing.includes(n.id) || undefined}
+                onClick={() => void run(n.id, () => startGitHere(n.id))} data-testid="added-git">
+                {initing.includes(n.id) ? <><Spinner size={12} /> Starting git…</> : 'Start git here'}
+              </button>
             )}
             <button type="button" class="btn small ghost" disabled={busy !== null} onClick={() => void remove(n.id)} data-testid="added-remove">Remove from Code</button>
             <button type="button" class="icon-btn tiny" disabled={busy !== null} title="Dismiss this notice (the project stays)" aria-label={`Dismiss the notice about ${label(p.name, 60)}`}

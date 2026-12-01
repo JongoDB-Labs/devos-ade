@@ -302,6 +302,8 @@ const outcomeOf = (o) => (o && typeof o.message === 'string' && o.failureCode !=
 // a hostile sandbox's words (/__mock/git-said): its failures answered as main.mjs does — a fixed sentence of ours, its
 // words apart (said) — never in a sentence of ours
 let gitSaid = '';
+let gitInitMs = 0;   // (__mock/git-init?ms=: how long a git init waits, as for another git change)
+const addedRoots = new Set();   // (__mock/added?root=: the projects of these folders are notices "Added from the workspace")
 const NEVER_ASKS = 'DevOS ADE never asks you to enter a code except in Git hosts › Sign in, right after you press it.';
 const GIT_SAID = 'git in the sandbox refused';
 const sandboxWords = (said) => ({ error: GIT_SAID, said, saidBy: 'git', neverAsks: NEVER_ASKS });
@@ -535,6 +537,8 @@ async function gitPanel(p, m, url, req) {
     if (p === '/api/git/status') return [200, { repo: false, ...why, staged: [], unstaged: [], untracked: [], conflicts: [] }];
     if (p === '/api/git/log') return [200, { repo: false, ...why, commits: [] }];
     if (p === '/api/git/file') return [200, { repo: false, ...why, files: [] }];
+    // (as bn-coded's git.remote.state answers a folder that is no repository: a project's own folder's answer below too)
+    if (p === '/api/git/remote' && m === 'GET') return [200, { repo: false, ...why }];
     return [400, { error: 'not a git repository' }];
   }
   if (p === '/api/git/status' && m === 'GET') return [200, gitStatusMock()];
@@ -889,7 +893,7 @@ function projectsView() {
       { id: 'p_0bad0baf', name: HOSTILE.img, root: 'hostile', path: '/workspace/hostile', folder: 'dir', git: 'yes', settings: '<img src=x onerror=alert(1)>' },
       { id: 'p_0bad0bb0', name: `x${HOSTILE.bidi}`, root: 'hostile2', path: '/elsewhere', folder: 'gone' });
   }
-  return { projects: list, max: 64 };
+  return { projects: list, max: 64, added: projectsMock.filter((x) => addedRoots.has(x.root)).map((x) => ({ id: x.id })) };
 }
 function seedProject() {
   if (projectsMock.some((p) => p.root === 'website')) return projectsMock.find((p) => p.root === 'website');
@@ -2570,6 +2574,8 @@ async function api(req, res, url) {
       return json(res, 200, { ok: true, window: pr.root ? pr.root.split('/').pop() : 'workspace' });
     }
     if (what === 'git-init' && m === 'POST') {
+      // (a git init that waits for another git change, as the backend's does for up to 30 s: __mock/git-init?ms=)
+      if (gitInitMs) await sleep(gitInitMs);
       if (!pr.root) return json(res, 409, { error: 'it is a git repository already' });
       if (projectGit.has(pr.root)) return json(res, 409, { error: 'it is a git repository already' });
       projectGit.set(pr.root, { remote: null });
@@ -3177,6 +3183,15 @@ const server = http.createServer(async (req, res) => {
         if (locked) for (const ws of wss.clients) ws.terminate();
         return json(res, 200, { ok: true });
       }
+      if (url.pathname === '/__mock/added') {
+        const root = (url.searchParams.get('root') || '').slice(0, 160);
+        if (root) addedRoots.add(root);
+        return json(res, 200, { ok: true });
+      }
+      if (url.pathname === '/__mock/git-init') {
+        gitInitMs = Math.min(10_000, Math.max(0, Number(url.searchParams.get('ms')) || 0));
+        return json(res, 200, { ok: true });
+      }
       if (url.pathname === '/__mock/git-said') {
         gitSaid = (url.searchParams.get('text') || '').slice(0, 300);
         return json(res, 200, { ok: true });
@@ -3416,6 +3431,8 @@ const server = http.createServer(async (req, res) => {
         filedMock.clear();
         archivedMock.clear();
         projectGit.clear();
+        gitInitMs = 0;
+        addedRoots.clear();
         userPrefs = { model: null, settingsDefault: null, at: null };
         projectLog.length = 0;
         inTerminal.clear();

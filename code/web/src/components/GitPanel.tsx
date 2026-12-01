@@ -26,6 +26,7 @@ import {
   openProjectDialog,
   type GitDiffTab,
   goSetup,
+  currentProject,
 } from '../app';
 import { codeTitle, commitBlocker } from '../git';
 import { MOD } from '../shortcuts';
@@ -54,6 +55,9 @@ export function GitPanel() {
   const ro = useSel(store, (s) => readOnlyTopOf(s.git.repo));
   const busy = gitBusy ?? (ro ? '*read-only' : null);
   const [ask, setAsk] = useState<{ e: GitEntry; kind: Kind } | null>(null);
+  // (the project shown has a git init on its way: said here whichever repository the panel shows — one around its folder
+  // too — as it can wait up to 30 s for another git change, JON-1841, JON-1865)
+  const initing = useSel(store, (s) => (s.gitIniting.includes(currentProject(s).id) ? currentProject(s).name : null));
   // shown (also by a layout remembered from last time): git is asked now, and again after each turn
   useEffect(() => {
     if (!store.get().git.engaged) store.set((s) => ({ ...s, git: { ...s.git, engaged: true } }));
@@ -70,6 +74,12 @@ export function GitPanel() {
       </div>
       <RepoPicker />
       <FoundNote />
+      {initing !== null && (
+        <div class="banner subtle small" role="status" data-testid="git-initing">
+          <Spinner size={12} />
+          <span>Starting git in {label(initing, 80)}… When another git change is under way (an automatic push), it waits for it, up to half a minute.</span>
+        </div>
+      )}
       {error && (
         <div class="banner subtle small" role="alert" data-testid="git-error">
           {label(error, 300)}

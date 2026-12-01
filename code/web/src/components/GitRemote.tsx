@@ -244,6 +244,7 @@ export function NoRepoActions() {
   const hosts = useSel(store, (s) => s.git.hosts);
   const project = useSel(store, (s) => currentProject(s));
   const projects = useSel(store, (s) => s.projects);
+  const initing = useSel(store, (s) => s.gitIniting.includes(project.id));
   const [inside, setInside] = useState<string[]>([]);
   useEffect(() => {
     let gone = false;
@@ -260,8 +261,9 @@ export function NoRepoActions() {
           <Icon name="download" size={13} /> Clone a repository…
         </button>
         {!project.workspace && (
-          <button type="button" class="btn small" onClick={() => void connectGitRepo(project.id)} title="git init in this project's folder, then its remote's URL" data-testid="git-init">
-            <Icon name="branch" size={13} /> Start a git repository here
+          <button type="button" class="btn small" disabled={initing} aria-busy={initing || undefined} onClick={() => void connectGitRepo(project.id)} data-testid="git-init"
+            title={initing ? 'git init on its way: when another git change is under way (an automatic push), it waits for it, up to half a minute' : "git init in this project's folder, then its remote's URL"}>
+            {initing ? <Spinner size={12} /> : <Icon name="branch" size={13} />} {initing ? 'Starting git…' : 'Start a git repository here'}
           </button>
         )}
         <button type="button" class="btn small" onClick={() => openGitDialog('hosts')} title="Git hosts: tokens and SSH keys for push, pull and clone — or sign in with GitHub or GitLab" data-testid="git-hosts-open">
