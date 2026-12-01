@@ -1461,40 +1461,48 @@ _local_kill_tree() {
   pkill "-$2" -P "$1" 2>/dev/null || true; kill "-$2" "$1" 2>/dev/null || true
 }
 # _local_ollama_digests_keep — the layers Ollama named in the pull that just stopped (pull.log: it streams each layer's
-# digest) added to pull.digests: a download paused and resumed has them all there, as its pull.log starts over each time
+# digest) added to pull.digests: a download paused and resumed, or failed and tried again, has them all there, as its
+# pull.log starts over each time (local_pull starts the list over for another download). grep checks the length: not
+# every awk reads {64}
 _local_ollama_digests_keep() {
   local f; f="$(local_dir)/pull.digests"
   { cat "$f" 2>/dev/null || true; grep -oE '"digest":"sha256:[0-9a-f]{64}"' "$(local_dir)/pull.log" 2>/dev/null | sed 's/.*sha256:\([0-9a-f]*\)"/\1/' || true; } \
-    | awk '/^[0-9a-f]{64}$/ && !seen[$0]++' > "$f.new" 2>/dev/null && mv -f "$f.new" "$f" 2>/dev/null || rm -f "$f.new"
+    | { grep -E '^[0-9a-f]{64}$' || true; } | awk '!seen[$0]++' 2>/dev/null > "$f.new" && mv -f "$f.new" "$f" 2>/dev/null || rm -f "$f.new"
 }
 # _local_ollama_parts_rm — DevOS ADE's own Ollama: the unfinished parts of the layers its download named deleted
 # (pull.digests and pull.log; a part is sha256-HEX-partial and its sha256-HEX-partial-N records, never a whole blob).
 # A stopping Ollama writes its records once more: after LOCAL_PARTS_SETTLE_S seconds it looks again, until a look finds
 # none (four at most). An Ollama of yours is never touched; another pull of the same layer at that moment (by hand)
-# would start that layer over. 1: nothing deleted (not DevOS ADE's, its container not running, no layer known)
+# would start that layer over. The list goes either way: a cancelled download needs it no more. 1: nothing deleted
+# (not DevOS ADE's, its container not running, no layer known)
 _local_ollama_parts_rm() {
+  local rc=0
+  _local_ollama_parts_rm_now || rc=1
+  rm -f "$(local_dir)/pull.digests"
+  return "$rc"
+}
+_local_ollama_parts_rm_now() {
   local ds d c b p n x s="${LOCAL_PARTS_SETTLE_S:-2}"
   declare -F rt_installed >/dev/null && rt_installed ollama || return 1
   case "$s" in '' | *[!0-9]*) s=2 ;; esac
   _local_ollama_digests_keep
-  ds="$(tr '\n' ' ' < "$(local_dir)/pull.digests" 2>/dev/null)" || ds=''
+  ds="$(tr '\n' ' ' 2>/dev/null < "$(local_dir)/pull.digests")" || ds=''
   if [ "$(rt_kind ollama)" = container ]; then
     c="$(dc ps -q ollama 2>/dev/null | head -n 1)" || c=''
     [ -n "$c" ] && [ -n "${ds// /}" ] || return 1
     # shellcheck disable=SC2086  # one digest a word (each is 64 hex characters)
-    docker exec "$c" sh -c 's="$1"; shift; cd /root/.ollama/models/blobs || exit 0; p=0; while :; do n=0; for d in "$@"; do for x in "sha256-$d-partial" "sha256-$d-partial-"*; do [ ! -e "$x" ] || { rm -f -- "$x"; n=$((n + 1)); }; done; done; p=$((p + 1)); { [ "$p" = 1 ] || [ "$n" -gt 0 ]; } && [ "$p" -lt 4 ] || break; sleep "$s"; done' \
-      sh "$s" $ds >/dev/null 2>&1 || return 1
+    docker exec "$c" sh -c 's="$1"; cd "$2" || exit 0; shift 2; p=0; while :; do n=0; for d in "$@"; do for x in "sha256-$d-partial" "sha256-$d-partial-"*; do [ ! -e "$x" ] || { rm -f -- "$x"; n=$((n + 1)); }; done; done; p=$((p + 1)); { [ "$p" = 1 ] || [ "$n" -gt 0 ]; } && [ "$p" -lt 4 ] || break; sleep "$s"; done' \
+      sh "$s" /root/.ollama/models/blobs $ds >/dev/null 2>&1 || return 1
   else
     [ "$(rt_state ollama)" != external ] && [ -n "${ds// /}" ] || return 1
     b="$(rt_dir ollama)/models/blobs"; p=0
     while :; do
       n=0
-      for d in $ds; do for x in "$b/sha256-$d-partial" "$b/sha256-$d-partial-"*; do [ ! -e "$x" ] || { rm -f -- "$x"; n=$((n + 1)); }; done; done
+      for d in $ds; do for x in "$b/sha256-$d-partial" "$b/sha256-$d-partial-"*; do [ ! -e "$x" ] || { rm -f -- "$x" || true; n=$((n + 1)); }; done; done
       p=$((p + 1)); { [ "$p" = 1 ] || [ "$n" -gt 0 ]; } && [ "$p" -lt 4 ] || break
       sleep "$s"
     done
   fi
-  rm -f "$(local_dir)/pull.digests"
 }
 # _local_discard RUNTIME REPO — an unfinished download's files deleted: never a model this stack has whole (that is
 # Remove's; llama.cpp and LM Studio: another quantization of the same repo keeps its files, only this one's parts go).
@@ -1615,6 +1623,11 @@ local_pull() {
   if [ "$(_local_json_str "$val" state)" = paused ] && [ "$(printf '%s:%s' "$(_local_json_str "$val" repo)" "$(_local_json_str "$val" quant)" | tr 'A-Z' 'a-z')" != "$(printf '%s:%s' "$repo" "$quant" | tr 'A-Z' 'a-z')" ]; then
     die "$(_local_json_str "$val" repo) is paused: resume it (./stack local-models resume) or cancel it (./stack local-models cancel) first"
   fi
+  # (the layers an Ollama download named, for its Cancel: kept for a Resume or a retry of that same download only)
+  case "$(_local_json_str "$val" state)" in
+    paused | failed) [ "$(printf '%s:%s' "$(_local_json_str "$val" repo)" "$(_local_json_str "$val" quant)" | tr 'A-Z' 'a-z')" = "$(printf '%s:%s' "$repo" "$quant" | tr 'A-Z' 'a-z')" ] || rm -f "$(local_dir)/pull.digests" ;;
+    *) rm -f "$(local_dir)/pull.digests" ;;
+  esac
   printf '%s\n' "${BASHPID:-$$}" > "$(local_dir)/job.pid"   # (this process, also in a subshell: a forced stop kills only it)
   rm -f "$(local_stop_file)" "$(local_dl_pid_file)"
   printf '%s %s --bytes %s --tools %s --context %s --params-m %s --license %s\n' "$repo" "$quant" "$bytes" "$tools" "$ctx" "$pm" "$lic" > "$(local_dir)/job.args"
