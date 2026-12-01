@@ -6,6 +6,33 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.8] - 2026-12-01
+
+### Fixed
+
+- **On Linux, Home and Settings now say when a model runtime was started again after it ended by itself.** On Linux,
+  Ollama, llama.cpp, LM Studio and vLLM each run as a container, and Docker starts one again when it crashes. Their rows
+  never showed that, so a runtime that kept crashing still said "ready". Home's row now adds "restarted N×", and
+  Settings › Models & providers › Local models › Runtimes says how often, as a Mac's rows already did. Activity
+  already listed each restart. (JON-1843)
+
+### Tests
+
+- **Ollama on Linux has a real end-to-end check:** `tests/e2e/ollama-linux.sh`, run by hand on a Linux host. It
+  installs Ollama's pinned image and its gate, and checks that:
+  - Ollama is hardened, and the gate refuses any name but 127.0.0.1 and localhost;
+  - Home's row is right;
+  - a real Hugging Face download can be paused part way, then resumed from where it stopped;
+  - a chat goes through the model gateway;
+  - after a real crash, Docker starts Ollama again, the model is still there, and Home, Settings and Activity say so;
+  - Stop, Start, Cancel, Remove and Uninstall work.
+
+  It found the restart gap above. (JON-859)
+
+### To get it
+
+Existing installs: Home › Update now.
+
 ## [0.88.7] - 2026-12-01
 
 ### Tests
