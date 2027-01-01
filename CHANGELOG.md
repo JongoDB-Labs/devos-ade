@@ -6,6 +6,8 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+## [0.88.14] - 2027-01-01
+
 ### Security
 
 - **LiteLLM 1.111.0 → 1.115.1, which fixes two critical flaws. Update soon.** In the LiteLLM that v0.83.0 to v0.88.13
@@ -18,6 +20,10 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 ### Tests
 
 - The Experiential Labs refresh test no longer expects the year 2026.
+
+### To get it
+
+Existing installs: Home › Update now.
 
 ## [0.88.13] - 2026-12-01
 
