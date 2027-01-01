@@ -1247,7 +1247,7 @@ test_the_background_refresh_is_one_stoppable_and_said() {
   assert_not_contains "$(explabs_status_line)" "under way"
   # read in the background, not yet rendered: "./stack up applies them", not as if LiteLLM had them
   : > "$(xl_pending_file)"
-  assert_contains "$(explabs_status_line)" "— model details read 2026-"; assert_contains "$(explabs_status_line)" "; ./stack up applies them"
+  assert_contains "$(explabs_status_line)" "— model details read $(date -u +%Y)-"; assert_contains "$(explabs_status_line)" "; ./stack up applies them"
   # the stop points
   local f
   for f in cmd_update cmd_restore cmd_uninstall; do assert_contains "$(declare -f "$f")" "xl_bg_stop"; done

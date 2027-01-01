@@ -6,6 +6,19 @@ All notable changes to DevOS ADE (formerly bedrock-now) are documented here. The
 
 ## [Unreleased]
 
+### Security
+
+- **LiteLLM 1.111.0 → 1.115.1, which fixes two critical flaws. Update soon.** In the LiteLLM that v0.83.0 to v0.88.13
+  ship, any virtual key, the terminal sandbox's included, could make LiteLLM give out its master key and your AWS and
+  provider keys (GHSA-6g5v-v6mm-qqfv), and one flaw could be reached with no key at all (GHSA-pr9m-xfj5-j534). Earlier
+  releases have them too. DevOS ADE publishes LiteLLM on this computer only, which limits who could reach it, but code an
+  agent runs in the sandbox can. If you ran code you do not trust there, replace your AWS and provider keys after the
+  update.
+
+### Tests
+
+- The Experiential Labs refresh test no longer expects the year 2026.
+
 ## [0.88.13] - 2026-12-01
 
 ### Fixed

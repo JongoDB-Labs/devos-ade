@@ -71,7 +71,7 @@ services:
       context: ./litellm-image
       args:
         # the pinned LiteLLM, by digest (litellm-image/Dockerfile's default is the same: tests/test_litellm_image.sh)
-        image: ghcr.io/berriai/litellm:1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+        image: ghcr.io/berriai/litellm:1.115.1@sha256:77a5829661ef3bcf03ba661ce9e59668ceaab6e1d1dc6dc52b14811209c43110
     image: ${COMPOSE_PROJECT_NAME:-devos-ade}/litellm:local   # per project, like portal
     pull_policy: never
     restart: unless-stopped

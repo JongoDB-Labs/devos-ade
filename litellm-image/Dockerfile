@@ -9,7 +9,7 @@
 # Compose keeps LiteLLM's container — with Docker's containerd store the cache build's id differs, its content does not,
 # and Compose, measured, still keeps the container; a changed pin or Dockerfile is new content and recreates it).
 # The pin: compose.yaml passes `image` (the same as this default; tests/test_litellm_image.sh).
-ARG image=ghcr.io/berriai/litellm:1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+ARG image=ghcr.io/berriai/litellm:1.115.1@sha256:77a5829661ef3bcf03ba661ce9e59668ceaab6e1d1dc6dc52b14811209c43110
 FROM ${image}
 # (what ./stack update checks: the container runs a build on the base image this release pins — lib/versions.sh)
 ARG image
